@@ -2270,17 +2270,12 @@ export const AdminRegistrationManagement: React.FC<AdminRegistrationManagementPr
         m.phone !== chosenCandidate!.phone &&
         m.email.toLowerCase() !== chosenCandidate!.email.toLowerCase()
     );
-    const nextCapOrderIdx = Math.min(
-      Math.max(0, editTeamDraft.captainOrderIndex ?? 0),
-      nextMembers.length
-    );
-
     setEditTeamDraft({
       ...editTeamDraft,
       captainName: chosenCandidate.name,
       captainUniversity: chosenCandidate.university,
       captainVerified: chosenCandidate.isVerified,
-      captainOrderIndex: nextCapOrderIdx,
+      captainOrderIndex: 0,
       members: nextMembers,
     });
     setRemoveCaptainModalOpen(false);
@@ -2375,12 +2370,12 @@ export const AdminRegistrationManagement: React.FC<AdminRegistrationManagementPr
     const afterSnapshot = JSON.stringify({
       teamName: editTeamDraft.teamName,
       captainName: editTeamDraft.captainName,
-      captainOrderIndex: editTeamDraft.captainOrderIndex ?? 0,
+      captainOrderIndex: 0,
       captainRoles: formatCtfRolesText(editTeamDraft.captainCtfRoles, false),
       orderedContestants: insertCaptainAtOrderIndex(
         `${editTeamDraft.captainName}[队长]`,
         editTeamDraft.members.map((m) => `${m.name}[队员]`),
-        editTeamDraft.captainOrderIndex
+        0
       ),
       members: editTeamDraft.members.map(
         (m) => `${m.name}(${formatCtfRolesText(m.ctfRoles, false)})`
@@ -3045,14 +3040,14 @@ export const AdminRegistrationManagement: React.FC<AdminRegistrationManagementPr
             </div>
           </section>
 
-          {/* 2. 成员修改（含队长与队员顺位排序[上移/下移]、移除队长强制指定新队长、点击【编辑】增删角色标签、添加成员直接分配角色与 [√] 强行特批加入后门） */}
+          {/* 2. 成员修改（队长固定首位不参与排序，队员支持[上移/下移]顺位排序、移除队长强制指定新队长、点击【编辑】增删角色标签、添加成员直接分配角色与 [√] 强行特批加入后门） */}
           <section className="space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
               <h3 className="text-base font-bold text-slate-900">
-                二、成员、顺位排序与队内角色修改（支持【上移/下移】调整队长与队员顺位 · 点击【编辑】增删角色标签）
+                二、成员、顺位排序与队内角色修改（队长固定第 1 顺位 · 队员支持【上移/下移】排序 · 点击【编辑】增删角色标签）
               </h3>
               <span className="text-xs text-slate-500">
-                管理员可在此直接调整已锁定队伍的队长与队员顺位、成员名单及队内 CTF 角色
+                管理员可在此直接调整已锁定队伍的队员顺位、成员名单及队内 CTF 角色（队长始终排在第一位）
               </span>
             </div>
 
@@ -3061,7 +3056,7 @@ export const AdminRegistrationManagement: React.FC<AdminRegistrationManagementPr
               <Award className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
               <div className="leading-relaxed">
                 <span className="font-bold">获奖证书打印顺序提醒：</span>
-                管理员可通过卡片右侧【上移 / 下移】自由调整包括队长本人在内的所有参赛队员的排序（第 1 顺位、第 2 顺位……），
+                <strong>队长固定排在第 1 顺位，不参与排序</strong>；管理员可通过队员卡片右侧【上移 / 下移】自由调整其余参赛队员的顺位（第 2 顺位、第 3 顺位……），
                 <strong className="text-amber-800 underline underline-offset-2">
                   该报名人员顺序即为最终获奖证书上的姓名打印顺序
                 </strong>
@@ -3069,14 +3064,14 @@ export const AdminRegistrationManagement: React.FC<AdminRegistrationManagementPr
               </div>
             </div>
 
-            {/* 1. 参赛队员名单与证书打印顺位（含队长本人 + 团队成员，支持上移/下移排序） */}
+            {/* 1. 参赛队员名单与证书打印顺位（队长固定第 1 顺位，不参与排序；其余队员支持上移/下移排序） */}
             <div className="space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h4 className="text-sm font-bold text-slate-900">
                   参赛队员名单与证书打印顺位（含队长共 {1 + editTeamDraft.members.length} 人，其中队员 {editTeamDraft.members.length} 人）
                 </h4>
                 <span className="text-xs text-slate-500">
-                  点击右侧【上移 / 下移】即可调整队长与队员的先后顺位
+                  队长固定第 1 顺位不参与排序；点击队员右侧【上移 / 下移】调整其余队员先后顺位
                 </span>
               </div>
 
@@ -3087,7 +3082,7 @@ export const AdminRegistrationManagement: React.FC<AdminRegistrationManagementPr
                     kind: 'member' as const,
                     person: m,
                   })),
-                  editTeamDraft.captainOrderIndex
+                  0
                 );
                 const totalContestants = combinedContestants.length;
                 const capContact = resolveTeamCaptainContact(
@@ -3098,8 +3093,8 @@ export const AdminRegistrationManagement: React.FC<AdminRegistrationManagementPr
                 return (
                   <div className="space-y-2.5">
                     {combinedContestants.map((entry, idx) => {
-                      const isFirst = idx === 0;
-                      const isLast = idx === totalContestants - 1;
+                      const canMoveUp = idx > 1;
+                      const canMoveDown = idx < totalContestants - 1;
 
                       if (entry.kind === 'captain') {
                         return (
@@ -3110,7 +3105,7 @@ export const AdminRegistrationManagement: React.FC<AdminRegistrationManagementPr
                             <div className="flex items-start gap-3">
                               <div className="flex flex-col items-center gap-1 shrink-0 mt-0.5">
                                 <span className="px-2 py-0.5 rounded-md bg-[#0284C7] text-white text-[11px] font-mono-num font-bold">
-                                  第 {idx + 1} 顺位
+                                  第 1 顺位
                                 </span>
                                 <span className="px-1.5 py-0.5 rounded bg-sky-100 text-[#0369A1] text-[10px] font-bold">
                                   队长
@@ -3120,7 +3115,7 @@ export const AdminRegistrationManagement: React.FC<AdminRegistrationManagementPr
                                 <div className="text-sm font-bold text-slate-900 flex flex-wrap items-center gap-2">
                                   <span>{editTeamDraft.captainName}</span>
                                   <span className="px-2 py-0.5 rounded bg-[#0284C7]/10 text-[#0369A1] text-[11px] font-bold">
-                                    当前队长
+                                    当前队长 · 固定首位
                                   </span>
                                   <span className="text-xs text-slate-500">
                                     （{editTeamDraft.captainUniversity}）
@@ -3142,74 +3137,9 @@ export const AdminRegistrationManagement: React.FC<AdminRegistrationManagementPr
                             </div>
 
                             <div className="flex flex-wrap items-center gap-2.5 self-end sm:self-center shrink-0">
-                              {totalContestants > 1 && (
-                                <div className="inline-flex items-center gap-1 mr-1 pr-2 border-r border-sky-200">
-                                  <button
-                                    type="button"
-                                    disabled={isFirst}
-                                    onClick={() => {
-                                      const {
-                                        nextMembers,
-                                        nextCaptainOrderIndex,
-                                      } = reorderContestantsWithCaptain(
-                                        editTeamDraft.members,
-                                        editTeamDraft.captainOrderIndex,
-                                        idx,
-                                        -1
-                                      );
-                                      setEditTeamDraft({
-                                        ...editTeamDraft,
-                                        members: nextMembers,
-                                        captainOrderIndex: nextCaptainOrderIndex,
-                                      });
-                                      setBackdoorFeedback(
-                                        '已上移队长顺位！请注意：当前的报名人员顺序即为最终获奖证书的打印顺序。'
-                                      );
-                                    }}
-                                    title="上移顺位（调整获奖证书打印顺序）"
-                                    className={`px-2 py-1 rounded-lg border text-xs font-bold inline-flex items-center gap-1 transition-colors ${
-                                      isFirst
-                                        ? 'border-slate-200 bg-slate-100 text-slate-300 cursor-not-allowed'
-                                        : 'border-sky-200 bg-white hover:bg-sky-100 text-[#0284C7] cursor-pointer'
-                                    }`}
-                                  >
-                                    <ArrowUp className="w-3.5 h-3.5" />
-                                    <span>上移</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={isLast}
-                                    onClick={() => {
-                                      const {
-                                        nextMembers,
-                                        nextCaptainOrderIndex,
-                                      } = reorderContestantsWithCaptain(
-                                        editTeamDraft.members,
-                                        editTeamDraft.captainOrderIndex,
-                                        idx,
-                                        1
-                                      );
-                                      setEditTeamDraft({
-                                        ...editTeamDraft,
-                                        members: nextMembers,
-                                        captainOrderIndex: nextCaptainOrderIndex,
-                                      });
-                                      setBackdoorFeedback(
-                                        '已下移队长顺位！请注意：当前的报名人员顺序即为最终获奖证书的打印顺序。'
-                                      );
-                                    }}
-                                    title="下移顺位（调整获奖证书打印顺序）"
-                                    className={`px-2 py-1 rounded-lg border text-xs font-bold inline-flex items-center gap-1 transition-colors ${
-                                      isLast
-                                        ? 'border-slate-200 bg-slate-100 text-slate-300 cursor-not-allowed'
-                                        : 'border-sky-200 bg-white hover:bg-sky-100 text-[#0284C7] cursor-pointer'
-                                    }`}
-                                  >
-                                    <ArrowDown className="w-3.5 h-3.5" />
-                                    <span>下移</span>
-                                  </button>
-                                </div>
-                              )}
+                              <span className="px-2.5 py-1 rounded-lg bg-white border border-sky-200 text-[11px] font-bold text-[#0369A1]">
+                                固定首序 · 不参与排序
+                              </span>
 
                               <CtfRoleSelectorDropdown
                                 selectedRoles={editTeamDraft.captainCtfRoles || []}
@@ -3294,18 +3224,18 @@ export const AdminRegistrationManagement: React.FC<AdminRegistrationManagementPr
                           </div>
 
                           <div className="flex flex-wrap items-center gap-2 self-end sm:self-center shrink-0">
-                            {totalContestants > 1 && (
+                            {editTeamDraft.members.length > 1 && (
                               <div className="inline-flex items-center gap-1 mr-1 pr-2 border-r border-slate-200">
                                 <button
                                   type="button"
-                                  disabled={isFirst}
+                                  disabled={!canMoveUp}
                                   onClick={() => {
                                     const {
                                       nextMembers,
                                       nextCaptainOrderIndex,
                                     } = reorderContestantsWithCaptain(
                                       editTeamDraft.members,
-                                      editTeamDraft.captainOrderIndex,
+                                      0,
                                       idx,
                                       -1
                                     );
@@ -3320,7 +3250,7 @@ export const AdminRegistrationManagement: React.FC<AdminRegistrationManagementPr
                                   }}
                                   title="上移顺位（调整获奖证书打印顺序）"
                                   className={`px-2 py-1 rounded-lg border text-xs font-bold inline-flex items-center gap-1 transition-colors ${
-                                    isFirst
+                                    !canMoveUp
                                       ? 'border-slate-200 bg-slate-100 text-slate-300 cursor-not-allowed'
                                       : 'border-slate-300 bg-white hover:bg-sky-50 text-slate-700 hover:text-[#0284C7] cursor-pointer'
                                   }`}
@@ -3330,14 +3260,14 @@ export const AdminRegistrationManagement: React.FC<AdminRegistrationManagementPr
                                 </button>
                                 <button
                                   type="button"
-                                  disabled={isLast}
+                                  disabled={!canMoveDown}
                                   onClick={() => {
                                     const {
                                       nextMembers,
                                       nextCaptainOrderIndex,
                                     } = reorderContestantsWithCaptain(
                                       editTeamDraft.members,
-                                      editTeamDraft.captainOrderIndex,
+                                      0,
                                       idx,
                                       1
                                     );
@@ -3352,7 +3282,7 @@ export const AdminRegistrationManagement: React.FC<AdminRegistrationManagementPr
                                   }}
                                   title="下移顺位（调整获奖证书打印顺序）"
                                   className={`px-2 py-1 rounded-lg border text-xs font-bold inline-flex items-center gap-1 transition-colors ${
-                                    isLast
+                                    !canMoveDown
                                       ? 'border-slate-200 bg-slate-100 text-slate-300 cursor-not-allowed'
                                       : 'border-slate-300 bg-white hover:bg-sky-50 text-slate-700 hover:text-[#0284C7] cursor-pointer'
                                   }`}
@@ -3394,7 +3324,7 @@ export const AdminRegistrationManagement: React.FC<AdminRegistrationManagementPr
                                 const { nextMembers, nextCaptainOrderIndex } =
                                   removeMemberAdjustingCaptainOrder(
                                     editTeamDraft.members,
-                                    editTeamDraft.captainOrderIndex,
+                                    0,
                                     person.id
                                   );
                                 setEditTeamDraft({

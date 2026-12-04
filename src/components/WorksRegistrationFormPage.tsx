@@ -1,0 +1,1908 @@
+import React, { useState, useRef, useEffect } from 'react';
+import {
+  ArrowLeft,
+  ArrowUp,
+  ArrowDown,
+  Award,
+  Users,
+  UserPlus,
+  Search,
+  Upload,
+  Trash2,
+  CheckCircle2,
+  AlertTriangle,
+  FileText,
+  Video,
+  FileArchive,
+  Paperclip,
+  Sparkles,
+  Send,
+  Save,
+  Lock,
+  Pause,
+  Play,
+  X,
+} from 'lucide-react';
+import type { CompetitionCatalogItem } from '../data/competitionData';
+import type { UserProfileData } from './AuthAndUserCenter';
+import {
+  PLATFORM_DIRECTORY_USERS,
+  TeamLogoAvatar,
+  getEffectiveUserStatus,
+  maskPhone,
+  maskEmail,
+  type PlatformDirectoryUser,
+} from './TeamRegistrationSystem';
+import {
+  WORKS_PROPOSITION_DIRECTIONS,
+  WORKS_ATTACHMENT_SLOTS_META,
+  formatBytesReadable,
+  type WorksRegistrationConfig,
+  type WorksTeamRecord,
+  type WorksMemberItem,
+  type WorksTrackType,
+  type WorksAttachmentItem,
+  type WorksAttachmentSlot,
+} from '../data/worksCompetitionData';
+
+interface UploadTaskState {
+  id: string;
+  slot: Exclude<WorksAttachmentSlot, 'finalSupplement'>;
+  name: string;
+  sizeBytes: number;
+  ext: string;
+  progress: number; // 0..100
+  paused: boolean;
+  speedLabel: string;
+}
+
+interface WorksRegistrationFormPageProps {
+  competition: CompetitionCatalogItem;
+  worksConfig?: WorksRegistrationConfig;
+  currentUser: UserProfileData;
+  existingTeam?: WorksTeamRecord | null;
+  platformUsers?: PlatformDirectoryUser[];
+  onBack: () => void;
+  onSaveDraft: (team: WorksTeamRecord) => void;
+  onSaveAndInvite: (team: WorksTeamRecord) => void;
+  onSaveModifications?: (team: WorksTeamRecord) => void;
+  onDisbandTeam?: (team: WorksTeamRecord) => void;
+  onSubmitOfficial: (team: WorksTeamRecord) => void;
+}
+
+const MAX_TOTAL_BYTES = 6 * 1024 * 1024 * 1024; // 6GB 业务单作品总上限
+const MAX_SINGLE_RESUMABLE_BYTES = 10 * 1024 * 1024 * 1024; // 10GB 分片断点续传引擎上限
+
+export const WorksRegistrationFormPage: React.FC<WorksRegistrationFormPageProps> = ({
+  competition,
+  worksConfig,
+  currentUser,
+  existingTeam = null,
+  platformUsers = PLATFORM_DIRECTORY_USERS,
+  onBack,
+  onSaveDraft,
+  onSaveAndInvite,
+  onSaveModifications,
+  onDisbandTeam,
+  onSubmitOfficial,
+}) => {
+  const activeUsers = platformUsers.filter(
+    (u) => !u.isDeleted && getEffectiveUserStatus(u) === '正常'
+  );
+
+  const minTeamSize = worksConfig?.teamMinSize ?? 1;
+  const maxTeamSize = worksConfig?.teamMaxSize ?? 5;
+  const minAdvisorCount = worksConfig?.advisorMinCount ?? 0;
+  const maxAdvisorCount = worksConfig?.advisorMaxCount ?? 2;
+  const includeAdvisor = maxAdvisorCount > 0;
+  const allowCrossSchool = worksConfig?.allowCrossSchool ?? false;
+
+  const captainSchool =
+    existingTeam?.university || currentUser.university || '北京航空航天大学';
+  const captainEducation = currentUser.educationLevel || '本科';
+  const captainMajor = currentUser.majorOrDept || '网络空间安全';
+  const captainEnrollRange = `${currentUser.enrollmentDate || '2024-09'} 至 ${
+    currentUser.graduationDate || '2028-06'
+  }`;
+
+  // --- 一、队伍基础信息（与防护赛报名表保持完全一致的排版与字段） ---
+  const [teamName, setTeamName] = useState(existingTeam?.teamName || '');
+  const [teamLogo, setTeamLogo] = useState(existingTeam?.teamLogo || 'default-logo');
+  const [teamIntro, setTeamIntro] = useState(existingTeam?.teamIntro || '');
+  const [captainPhone, setCaptainPhone] = useState(
+    existingTeam?.captainPhone || currentUser.phone || '13810246921'
+  );
+  const [captainEmail, setCaptainEmail] = useState(
+    existingTeam?.captainEmail || currentUser.email || 'linyh@buaa.edu.cn'
+  );
+
+  // --- 二、队员与指导教师 + 成员分工（文本）；队长固定首位不参与排序，其余队员支持上下调整顺位 ---
+  const [members, setMembers] = useState<WorksMemberItem[]>(() => {
+    if (!existingTeam?.members) return [];
+    const students = existingTeam.members
+      .filter((m) => m.role === 'member')
+      .map((m) => ({ ...m }));
+    const advisors = existingTeam.members
+      .filter((m) => m.role === 'advisor')
+      .map((m) => ({ ...m }));
+    return [...students, ...advisors];
+  });
+  const [memberDivisionText, setMemberDivisionText] = useState(
+    existingTeam?.memberDivisionText || ''
+  );
+  const [memberSearchInput, setMemberSearchInput] = useState('');
+  const [advisorSearchInput, setAdvisorSearchInput] = useState('');
+  const [memberFeedback, setMemberFeedback] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+  const [advisorFeedback, setAdvisorFeedback] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+
+  // --- 三、作品赛专属信息（赛道、命题方向、作品名称、简介、创新点） ---
+  const [trackType, setTrackType] = useState<WorksTrackType>(
+    existingTeam?.trackType || '命题挑战赛'
+  );
+  const [propositionDirection, setPropositionDirection] = useState<string>(
+    existingTeam?.propositionDirection || ''
+  );
+  const [workTitle, setWorkTitle] = useState(existingTeam?.workTitle || '');
+  const [workSummary, setWorkSummary] = useState(existingTeam?.workSummary || '');
+  const [workInnovation, setWorkInnovation] = useState(existingTeam?.workInnovation || '');
+
+  // --- 四、作品附件上传（4个槽位，6GB总量限制 + 10GB断点续传模拟 + 强格式校验） ---
+  const [attachments, setAttachments] = useState<WorksAttachmentItem[]>(
+    existingTeam?.attachments ? existingTeam.attachments.map((a) => ({ ...a })) : []
+  );
+  const [uploadTasks, setUploadTasks] = useState<UploadTaskState[]>([]);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+
+  const [formFeedback, setFormFeedback] = useState<{
+    type: 'error' | 'success';
+    text: string;
+  } | null>(null);
+  const [showSubmitConfirmModal, setShowSubmitConfirmModal] = useState(false);
+  const [disbandConfirmOpen, setDisbandConfirmOpen] = useState(false);
+
+  const fileInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
+
+  // 模拟分片断点续传上传进度推进
+  useEffect(() => {
+    if (uploadTasks.length === 0) return;
+    const timer = window.setInterval(() => {
+      setUploadTasks((prev) => {
+        const next: UploadTaskState[] = [];
+        const completed: WorksAttachmentItem[] = [];
+        const now = new Date();
+        const ts = `2026-10-28 ${String(now.getHours()).padStart(2, '0')}:${String(
+          now.getMinutes()
+        ).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
+
+        prev.forEach((task) => {
+          if (task.paused) {
+            next.push(task);
+            return;
+          }
+          const step = task.sizeBytes > 100 * 1024 * 1024 ? 14 : 28;
+          const nextProg = Math.min(100, task.progress + step);
+          if (nextProg >= 100) {
+            completed.push({
+              id: task.id,
+              slot: task.slot,
+              name: task.name,
+              sizeBytes: task.sizeBytes,
+              sizeLabel: formatBytesReadable(task.sizeBytes),
+              ext: task.ext,
+              uploadedAt: ts,
+            });
+          } else {
+            next.push({ ...task, progress: nextProg });
+          }
+        });
+
+        if (completed.length > 0) {
+          setAttachments((curr) => [...curr, ...completed]);
+        }
+        return next;
+      });
+    }, 280);
+    return () => window.clearInterval(timer);
+  }, [uploadTasks.length]);
+
+  const studentMembers = members.filter((m) => m.role === 'member');
+  const advisorMembers = members.filter((m) => m.role === 'advisor');
+  const totalTeamCount = 1 + (maxTeamSize === 1 ? 0 : studentMembers.length); // 含队长
+  const totalUploadedBytes = attachments.reduce((sum, a) => sum + a.sizeBytes, 0);
+
+  // 仅调整非队长参赛队员的顺位（队长始终固定第 1 顺位，不参与排序）
+  const handleMoveStudentMember = (studentIdx: number, dir: -1 | 1) => {
+    const targetIdx = studentIdx + dir;
+    if (targetIdx < 0 || targetIdx >= studentMembers.length) return;
+    const nextStudents = [...studentMembers];
+    const [moved] = nextStudents.splice(studentIdx, 1);
+    nextStudents.splice(targetIdx, 0, moved);
+    setMembers([...nextStudents, ...advisorMembers]);
+  };
+
+  // 搜索并邀请队员或指导教师（支持手机号、邮箱、姓名查询）
+  const handleInvitePerson = (role: 'member' | 'advisor', presetQuery?: string) => {
+    const setFb = role === 'member' ? setMemberFeedback : setAdvisorFeedback;
+    setFb(null);
+    const raw = (
+      presetQuery !== undefined
+        ? presetQuery
+        : role === 'member'
+        ? memberSearchInput
+        : advisorSearchInput
+    ).trim();
+
+    if (!raw) {
+      setFb({
+        type: 'error',
+        text: `请输入受邀${role === 'member' ? '队员' : '指导教师'}已注册的手机号、邮箱或真实姓名进行检索`,
+      });
+      return;
+    }
+
+    if (role === 'member' && totalTeamCount >= maxTeamSize) {
+      setFb({
+        type: 'error',
+        text: `人数超限拦截：本赛事队伍人数上限为 ${maxTeamSize} 人（含队长），当前已达上限。`,
+      });
+      return;
+    }
+    if (role === 'advisor' && advisorMembers.length >= maxAdvisorCount) {
+      setFb({
+        type: 'error',
+        text: `人数超限拦截：本赛事配置指导教师人数上限为 ${maxAdvisorCount} 人，当前已达上限。`,
+      });
+      return;
+    }
+
+    const qLower = raw.toLowerCase();
+    const matched = activeUsers.find((u) => {
+      const displayName = u.realName || u.name || '';
+      return (
+        u.phone === raw ||
+        (u.email || '').toLowerCase() === qLower ||
+        displayName === raw ||
+        displayName.includes(raw)
+      );
+    });
+
+    if (!matched) {
+      setFb({
+        type: 'error',
+        text: `未查询到正常状态的账号「${raw}」：该用户尚未注册或账号已停用。`,
+      });
+      return;
+    }
+
+    const matchedName: string =
+      matched.realName || matched.name || matched.username || '参赛成员';
+
+    if (matchedName === currentUser.name || matched.phone === currentUser.phone) {
+      setFb({ type: 'error', text: '队长本人已在队伍第 1 顺位中，无需重复邀请。' });
+      return;
+    }
+
+    if (members.some((m) => m.phone === matched.phone || m.name === matchedName)) {
+      setFb({ type: 'error', text: `「${matchedName}」已在当前拟邀请名单中，请勿重复添加。` });
+      return;
+    }
+
+    const requiredIdentity = role === 'member' ? 'student' : 'teacher';
+    if (matched.identityType !== requiredIdentity) {
+      setFb({
+        type: 'error',
+        text:
+          role === 'member'
+            ? `「${matchedName}」当前认证身份为教师，不能添加为参赛队员。`
+            : `「${matchedName}」当前认证身份为学生，不能添加为指导教师。`,
+      });
+      return;
+    }
+
+    if (!matched.isRealNameVerified || !matched.isAcademicOrTeacherVerified) {
+      setFb({
+        type: 'error',
+        text: `校验拦截：「${matchedName}」尚未完成实名认证或${
+          role === 'member' ? '学生' : '指导教师'
+        }认证，无法添加。`,
+      });
+      return;
+    }
+
+    if (!allowCrossSchool && matched.university !== captainSchool) {
+      setFb({
+        type: 'error',
+        text: `同校校验拦截：本赛事仅限邀请与队长同一所属院校（${captainSchool}）的师生，「${matchedName}（${matched.university}）」无法添加。`,
+      });
+      return;
+    }
+
+    const newItem: WorksMemberItem = {
+      id: `wm-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name: matchedName,
+      phone: matched.phone,
+      email: matched.email || `${matched.username}@edu.cn`,
+      university: matched.university,
+      role,
+      confirmStatus: 'pending',
+    };
+
+    if (role === 'member') {
+      setMembers([...studentMembers, newItem, ...advisorMembers]);
+      setMemberSearchInput('');
+    } else {
+      setMembers([...studentMembers, ...advisorMembers, newItem]);
+      setAdvisorSearchInput('');
+    }
+
+    setFb({
+      type: 'success',
+      text: `已将${role === 'member' ? '队员' : '指导教师'}「${matchedName}（${
+        matched.university
+      }）」加入拟邀请名单（点击底部【保存并发出邀请】后正式发送通知）。`,
+    });
+  };
+
+  const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!/\.(png|jpe?g|svg|webp)$/i.test(file.name)) {
+      setFormFeedback({
+        type: 'error',
+        text: '队伍 LOGO 仅支持 PNG / JPG / SVG / WebP 格式图片',
+      });
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') setTeamLogo(reader.result);
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
+
+  // 处理附件上传（强校验文件格式 + 6GB 总容量限制 + 分片断点续传进度条）
+  const handleSlotFileChange = (
+    slot: Exclude<WorksAttachmentSlot, 'finalSupplement'>,
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    setUploadError(null);
+
+    const slotMeta = WORKS_ATTACHMENT_SLOTS_META.find((m) => m.slot === slot)!;
+    const queued: UploadTaskState[] = [];
+    let pendingBytes =
+      totalUploadedBytes + uploadTasks.reduce((acc, t) => acc + t.sizeBytes, 0);
+
+    for (const file of Array.from(files)) {
+      const extMatch = file.name.toLowerCase().match(/\.([a-z0-9]+)$/);
+      const ext = extMatch ? extMatch[1] : '';
+      if (!ext || !slotMeta.acceptExts.includes(ext)) {
+        setUploadError(
+          `格式校验失败：【${slotMeta.label}】仅支持 ${slotMeta.acceptExts
+            .map((x) => `.${x}`)
+            .join(' / ')} 格式，文件「${file.name}」不被允许。`
+        );
+        continue;
+      }
+      if (file.size > MAX_SINGLE_RESUMABLE_BYTES) {
+        setUploadError(
+          `文件过大：「${file.name}」超出 10GB 断点续传单文件极限，无法上传。`
+        );
+        continue;
+      }
+      if (pendingBytes + file.size > MAX_TOTAL_BYTES) {
+        setUploadError(
+          `总容量超限：当前作品附件总大小不可超过 6GB，添加「${file.name}」后将超出配额。`
+        );
+        continue;
+      }
+      pendingBytes += file.size;
+      queued.push({
+        id: `watt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        slot,
+        name: file.name,
+        sizeBytes: Math.max(file.size, 1024 * 512),
+        ext,
+        progress: 6,
+        paused: false,
+        speedLabel:
+          file.size > 50 * 1024 * 1024
+            ? '42.6 MB/s · 分片断点续传中'
+            : '18.4 MB/s · 上传中',
+      });
+    }
+
+    if (queued.length > 0) {
+      setUploadTasks((prev) => [...prev, ...queued]);
+    }
+    e.target.value = '';
+  };
+
+  // 一键模拟上传全套演示附件（带真实分片断点续传进度条体验）
+  const handleQuickDemoUploadAll = () => {
+    setUploadError(null);
+    const demoSpecs: {
+      slot: Exclude<WorksAttachmentSlot, 'finalSupplement'>;
+      name: string;
+      sizeBytes: number;
+      ext: string;
+    }[] = [
+      {
+        slot: 'techDoc',
+        name: `${workTitle.trim() || '作品赛技术方案'}_技术方案白皮书.pdf`,
+        sizeBytes: 15800000,
+        ext: 'pdf',
+      },
+      {
+        slot: 'demoVideo',
+        name: `${workTitle.trim() || '作品赛系统'}_高清演示视频_1080P.mp4`,
+        sizeBytes: 486000000,
+        ext: 'mp4',
+      },
+      {
+        slot: 'codePackage',
+        name: `${teamName.trim() || 'works-team'}_source_code.zip`,
+        sizeBytes: 128000000,
+        ext: 'zip',
+      },
+    ];
+    const tasks: UploadTaskState[] = [];
+    demoSpecs.forEach((spec) => {
+      const alreadyHas =
+        attachments.some((a) => a.slot === spec.slot) ||
+        uploadTasks.some((t) => t.slot === spec.slot);
+      if (!alreadyHas) {
+        tasks.push({
+          id: `watt-demo-${Date.now()}-${spec.slot}`,
+          slot: spec.slot,
+          name: spec.name,
+          sizeBytes: spec.sizeBytes,
+          ext: spec.ext,
+          progress: 12,
+          paused: false,
+          speedLabel: '54.2 MB/s · 10GB断点续传通道',
+        });
+      }
+    });
+    if (tasks.length > 0) {
+      setUploadTasks((prev) => [...prev, ...tasks]);
+    }
+  };
+
+  // 检查【正式提交审核】全亮条件
+  const hasTechDoc = attachments.some((a) => a.slot === 'techDoc');
+  const hasDemoVideo = attachments.some((a) => a.slot === 'demoVideo');
+  const hasCodePackage = attachments.some((a) => a.slot === 'codePackage');
+  const allMembersAccepted = members.every((m) => m.confirmStatus === 'accepted');
+  const teamSizeOk = totalTeamCount >= minTeamSize && totalTeamCount <= maxTeamSize;
+  const advisorCountOk =
+    advisorMembers.length >= minAdvisorCount && advisorMembers.length <= maxAdvisorCount;
+  const trackValid =
+    trackType === '自由作品赛' ||
+    (trackType === '命题挑战赛' && propositionDirection.trim() !== '');
+
+  const submitBlockReasons: string[] = [];
+  if (!teamName.trim()) submitBlockReasons.push('未填写队伍名称');
+  if (!trackValid) submitBlockReasons.push('选择命题挑战赛时必须选择命题方向');
+  if (!teamSizeOk) submitBlockReasons.push(`队伍总人数需在 ${minTeamSize}~${maxTeamSize} 人（含队长）`);
+  if (!advisorCountOk)
+    submitBlockReasons.push(`指导教师需在 ${minAdvisorCount}~${maxAdvisorCount} 名`);
+  if (!allMembersAccepted) submitBlockReasons.push('仍有队员或指导教师未同意加入');
+  if (!workTitle.trim() || !workSummary.trim() || !workInnovation.trim()) {
+    submitBlockReasons.push('作品名称、作品简介、创新点须填写完整');
+  }
+  if (!hasTechDoc) submitBlockReasons.push('缺少必传附件：技术方案文档');
+  if (!hasDemoVideo) submitBlockReasons.push('缺少必传附件：演示视频');
+  if (!hasCodePackage) submitBlockReasons.push('缺少必传附件：代码包');
+  if (uploadTasks.length > 0) submitBlockReasons.push('仍有附件正在分片上传中');
+
+  const canOfficialSubmit = submitBlockReasons.length === 0;
+
+  const buildRecord = (
+    targetStatus: WorksTeamRecord['status'],
+    generateVersion = false
+  ): WorksTeamRecord => {
+    const now = new Date();
+    const ts = `2026-10-28 ${String(now.getHours()).padStart(2, '0')}:${String(
+      now.getMinutes()
+    ).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
+
+    const prevVersions = existingTeam?.versions || [];
+    const nextVersionNumber = prevVersions.length + 1;
+    const versions = generateVersion
+      ? [
+          ...prevVersions,
+          {
+            version: `V${nextVersionNumber}.0`,
+            submittedAt: ts,
+            summary:
+              nextVersionNumber === 1
+                ? '队长正式提交审核，生成 V1.0 锁定版本'
+                : `队长修改作品后重新提交审核，生成 V${nextVersionNumber}.0 锁定版本`,
+            fileCount: attachments.length,
+          },
+        ]
+      : prevVersions;
+
+    return {
+      id: existingTeam?.id || `wteam-${Date.now()}`,
+      competitionId: competition.id,
+      competitionTitle: competition.title,
+      teamName: teamName.trim() || '未命名作品赛战队',
+      teamLogo,
+      teamIntro: teamIntro.trim(),
+      university: captainSchool,
+      captainName: existingTeam?.captainName || currentUser.name,
+      captainUsername: existingTeam?.captainUsername || currentUser.username,
+      captainPhone,
+      captainEmail,
+      captainStudentId: existingTeam?.captainStudentId || currentUser.studentId,
+      members: [...studentMembers, ...advisorMembers],
+      memberDivisionText: memberDivisionText.trim(),
+      trackType,
+      propositionDirection: trackType === '命题挑战赛' ? propositionDirection : undefined,
+      workTitle: workTitle.trim(),
+      workSummary: workSummary.trim(),
+      workInnovation: workInnovation.trim(),
+      attachments,
+      finalSupplementAttachments: existingTeam?.finalSupplementAttachments || [],
+      versions,
+      status: targetStatus,
+      rejectReason: targetStatus === 'pending_review' ? undefined : existingTeam?.rejectReason,
+      schoolAuditedAt: targetStatus === 'pending_review' ? undefined : existingTeam?.schoolAuditedAt,
+      secretariatAuditStatus: targetStatus === 'pending_review' ? 'none' : existingTeam?.secretariatAuditStatus,
+      submittedAt: generateVersion ? ts : existingTeam?.submittedAt,
+      createdAt: existingTeam?.createdAt || ts,
+      updatedAt: ts,
+      schoolAssignedExperts: existingTeam?.schoolAssignedExperts || [],
+      prelimAssignedExperts: existingTeam?.prelimAssignedExperts || [],
+    };
+  };
+
+  // 【暂存】：不校验完整度，状态为“组建中”
+  const handleClickSaveDraft = () => {
+    setFormFeedback(null);
+    const rec = buildRecord('draft', false);
+    onSaveDraft(rec);
+  };
+
+  // 【保存并发出邀请】：校验队伍名称和赛道必填，状态为“邀请中”
+  const handleClickSaveAndInvite = () => {
+    if (!teamName.trim()) {
+      setFormFeedback({
+        type: 'error',
+        text: '请先填写【队伍名称】后再保存并发出邀请。',
+      });
+      return;
+    }
+    if (teamName.trim().length > 20) {
+      setFormFeedback({
+        type: 'error',
+        text: '队伍名称不能超过 20 个字符。',
+      });
+      return;
+    }
+    if (!trackValid) {
+      setFormFeedback({
+        type: 'error',
+        text: '您选择了“命题挑战赛”，请先下拉选择对应的【命题方向】后再发出邀请。',
+      });
+      return;
+    }
+    setFormFeedback(null);
+    const rec = buildRecord('inviting', false);
+    onSaveAndInvite(rec);
+  };
+
+  // 【保存以上修改】（邀请中 / 已驳回状态编辑时）：保留原状态，同步更新信息与拟邀请名单
+  const handleClickSaveModifications = () => {
+    if (!existingTeam) return;
+    if (!teamName.trim()) {
+      setFormFeedback({
+        type: 'error',
+        text: '队伍名称不能为空，请填写后保存修改。',
+      });
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    if (teamName.trim().length > 20) {
+      setFormFeedback({
+        type: 'error',
+        text: '队伍名称不能超过 20 个字符。',
+      });
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    const targetStatus = existingTeam.status === 'rejected' ? 'rejected' : 'inviting';
+    const rec = buildRecord(targetStatus, false);
+    onSaveModifications?.(rec);
+    setFormFeedback({
+      type: 'success',
+      text: '已保存当前修改内容（队伍信息、成员顺位及作品附件已更新，尚未正式提交高校审核）。',
+    });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  // 【正式提交高校审核】/【重新提交审核】：严格校验全部前置条件
+  const handleClickOfficialSubmit = () => {
+    if (!canOfficialSubmit) {
+      setFormFeedback({
+        type: 'error',
+        text: `暂不满足提交审核条件：${submitBlockReasons.join('；')}。`,
+      });
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    setFormFeedback(null);
+    setShowSubmitConfirmModal(true);
+  };
+
+  // 【正式提交审核】：二次确认后生成 V1.0 / V2.0 并流转至阶段3「已提交（待高校审核）」
+  const handleConfirmOfficialSubmit = () => {
+    setShowSubmitConfirmModal(false);
+    const rec = buildRecord('pending_review', true);
+    onSubmitOfficial(rec);
+  };
+
+  const isCustomUploadedLogo =
+    teamLogo.startsWith('data:image') || teamLogo.startsWith('http');
+  const isDraftMode = !existingTeam || existingTeam.status === 'draft';
+  const isInvitingOrRejectedMode =
+    existingTeam?.status === 'inviting' || existingTeam?.status === 'rejected';
+
+  return (
+    <main className="max-w-6xl xl:max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 pb-28 flex-1 w-full">
+      {/* 顶部返回导航（与防护赛报名页完全一致） */}
+      <div className="mb-6 flex items-center justify-between">
+        <button
+          type="button"
+          onClick={onBack}
+          className="inline-flex items-center gap-2 text-xs sm:text-sm font-semibold text-slate-600 hover:text-[#0284C7] cursor-pointer"
+        >
+          <ArrowLeft className="w-4 h-4" />
+          <span>返回上一页</span>
+        </button>
+        <span className="text-xs text-slate-400">
+          {existingTeam ? '编辑作品赛队伍与作品报名信息' : '首次填写作品赛报名表'}
+        </span>
+      </div>
+
+      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">
+        {/* 页面标题 Banner（与防护赛报名页视觉完全一致） */}
+        <div className="px-6 sm:px-8 py-5 bg-gradient-to-r from-[#072A47] via-[#0369A1] to-[#0284C7] text-white">
+          <div className="text-xs text-sky-200 font-medium mb-1">
+            “XX杯”全国网数智安全大赛 · 作品赛队长建队、成员邀请与作品提交
+          </div>
+          <h1 className="text-lg sm:text-xl font-extrabold tracking-tight">
+            赛事报名表填写（作品赛）
+          </h1>
+        </div>
+
+        <div className="p-6 sm:p-8 space-y-8">
+          {/* 驳回原因提示 */}
+          {existingTeam?.status === 'rejected' && existingTeam.rejectReason && (
+            <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-xs sm:text-sm text-red-800 flex items-start gap-2.5">
+              <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+              <div>
+                <div className="font-extrabold text-red-700">
+                  上次审核驳回意见（请针对性修改后重新提交）：
+                </div>
+                <p className="mt-1 leading-relaxed">{existingTeam.rejectReason}</p>
+              </div>
+            </div>
+          )}
+
+          {formFeedback && (
+            <div
+              className={`p-4 rounded-xl border text-xs sm:text-sm font-semibold flex items-center justify-between gap-2.5 ${
+                formFeedback.type === 'success'
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                  : 'bg-red-50 border-red-200 text-red-700'
+              }`}
+            >
+              <div className="flex items-center gap-2.5">
+                {formFeedback.type === 'success' ? (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                ) : (
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                )}
+                <span>{formFeedback.text}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setFormFeedback(null)}
+                className="text-slate-400 hover:text-slate-700 cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
+          {/* 第一部分：赛事与队伍基本信息（与防护赛字段及排版完全一致） */}
+          <section className="space-y-5">
+            <h2 className="text-base font-bold text-slate-900 pb-2.5 border-b border-slate-100 flex items-center gap-2">
+              <Award className="w-4 h-4 text-[#0284C7]" />
+              <span>一、赛事与队伍基本信息</span>
+            </h2>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+              {/* 赛事名称 */}
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1.5">
+                  赛事名称
+                </label>
+                <input
+                  type="text"
+                  readOnly
+                  value={competition.title}
+                  className="w-full px-3.5 py-2.5 text-xs sm:text-sm bg-slate-100 border border-slate-200 rounded-xl text-slate-700 font-semibold cursor-not-allowed"
+                />
+              </div>
+
+              {/* 所属院校 */}
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1.5">
+                  所属院校
+                </label>
+                <input
+                  type="text"
+                  readOnly
+                  value={captainSchool}
+                  className="w-full px-3.5 py-2.5 text-xs sm:text-sm bg-slate-100 border border-slate-200 rounded-xl text-slate-800 font-bold cursor-not-allowed"
+                />
+              </div>
+
+              {/* 队长学历层次 */}
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1.5">
+                  学历层次
+                </label>
+                <input
+                  type="text"
+                  readOnly
+                  value={captainEducation}
+                  className="w-full px-3.5 py-2.5 text-xs sm:text-sm bg-slate-100 border border-slate-200 rounded-xl text-slate-800 font-bold cursor-not-allowed"
+                />
+              </div>
+
+              {/* 队长专业及就读周期 */}
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1.5">
+                  就读专业 / 入学-毕业时间
+                </label>
+                <input
+                  type="text"
+                  readOnly
+                  value={`${captainMajor}（${captainEnrollRange}）`}
+                  className="w-full px-3.5 py-2.5 text-xs sm:text-sm bg-slate-100 border border-slate-200 rounded-xl text-slate-800 font-bold cursor-not-allowed"
+                />
+              </div>
+
+              {/* 队伍名称（输入框，20字，与防护赛一致） */}
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="text-xs font-bold text-slate-700">
+                    队伍名称 <span className="text-red-500">*</span>
+                  </label>
+                  <span className="text-[11px] font-mono-num text-slate-400">
+                    {teamName.length}/20 字
+                  </span>
+                </div>
+                <input
+                  type="text"
+                  maxLength={20}
+                  value={teamName}
+                  onChange={(e) => setTeamName(e.target.value)}
+                  placeholder="请输入队伍名称（20字以内）"
+                  className="w-full px-3.5 py-2.5 text-sm bg-white border border-slate-300 rounded-xl focus:border-[#0284C7] focus:outline-none"
+                />
+              </div>
+
+              {/* 队长联系电话 / 邮箱 */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    队长联系电话
+                  </label>
+                  <input
+                    type="text"
+                    value={captainPhone}
+                    onChange={(e) => setCaptainPhone(e.target.value)}
+                    className="w-full px-3.5 py-2.5 text-xs sm:text-sm bg-white border border-slate-300 rounded-xl focus:border-[#0284C7] focus:outline-none font-mono-num"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    队长联系邮箱
+                  </label>
+                  <input
+                    type="email"
+                    value={captainEmail}
+                    onChange={(e) => setCaptainEmail(e.target.value)}
+                    className="w-full px-3.5 py-2.5 text-xs sm:text-sm bg-white border border-slate-300 rounded-xl focus:border-[#0284C7] focus:outline-none"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* 队伍 LOGO 上传（占 5 列） + 简短队伍介绍（占 7 列），与防护赛完全一致 */}
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-5 pt-2">
+              <div className="sm:col-span-5">
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  队伍 LOGO <span className="text-red-500">*</span>
+                </label>
+                <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 flex items-center gap-4 h-[106px]">
+                  <TeamLogoAvatar logo={teamLogo} teamName={teamName || '战队'} size="lg" />
+                  <div className="space-y-1.5 flex-1 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold cursor-pointer transition-colors">
+                        <span>上传本地LOGO</span>
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/svg+xml,image/webp"
+                          onChange={handleLogoUpload}
+                          className="hidden"
+                        />
+                      </label>
+                      {isCustomUploadedLogo ? (
+                        <button
+                          type="button"
+                          onClick={() => setTeamLogo('default-logo')}
+                          className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-600 text-xs font-semibold cursor-pointer"
+                        >
+                          恢复默认LOGO
+                        </button>
+                      ) : (
+                        <span className="text-[11px] font-semibold text-slate-500">
+                          当前使用系统默认LOGO
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[11px] text-slate-400 leading-snug">
+                      支持 PNG / JPG / SVG，建议尺寸 200×200px，不超过 2MB
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="sm:col-span-7 flex flex-col">
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="text-xs font-bold text-slate-700">
+                    队伍介绍（简短介绍） <span className="text-red-500">*</span>
+                  </label>
+                  <span className="text-[11px] font-mono-num text-slate-400">
+                    {teamIntro.length}/100 字
+                  </span>
+                </div>
+                <textarea
+                  rows={3}
+                  maxLength={100}
+                  value={teamIntro}
+                  onChange={(e) => setTeamIntro(e.target.value)}
+                  placeholder="请填写一段简短的队伍介绍（如团队技术背景、研究方向与参赛目标，100字以内）..."
+                  className="w-full flex-1 px-3.5 py-2.5 text-xs sm:text-sm bg-white border border-slate-300 rounded-xl focus:border-[#0284C7] focus:outline-none leading-relaxed resize-none"
+                />
+              </div>
+            </div>
+          </section>
+
+          {/* 第二部分：成员管理（与防护赛完全一致：队长固定第 1 顺位不参与排序，其余队员支持上下移动，指导教师独立分区） */}
+          <section className="space-y-6">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
+              <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                <Users className="w-4 h-4 text-[#0284C7]" />
+                <span>二、成员管理（队长、团队成员、指导教师）</span>
+              </h2>
+              <span className="text-xs text-amber-700 bg-amber-50 px-3 py-1 rounded-lg border border-amber-200/80">
+                注意：此时添加的成员仅代表拟邀请名单，点击底部【保存并发出邀请】后才会正式发送通知
+              </span>
+            </div>
+
+            {/* 赛事报名配置规则提示条 */}
+            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/90 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-600">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                <span>
+                  队伍人数限制：
+                  <strong className="font-mono-num text-slate-900">
+                    {minTeamSize} ~ {maxTeamSize} 人（含队长）
+                  </strong>
+                </span>
+                <span className="text-slate-300">|</span>
+                <span>
+                  所属院校要求：
+                  <strong className="text-[#0369A1]">
+                    {allowCrossSchool
+                      ? '允许跨校联合组队'
+                      : `仅限本校（${captainSchool}）师生组队`}
+                  </strong>
+                </span>
+                <span className="text-slate-300">|</span>
+                <span>
+                  指导教师：
+                  <strong className="text-slate-900">
+                    {includeAdvisor
+                      ? minAdvisorCount > 0
+                        ? `需邀请 ${minAdvisorCount} ~ ${maxAdvisorCount} 人`
+                        : `可邀请（上限 ${maxAdvisorCount} 人）`
+                      : '本赛事无需指导教师'}
+                  </strong>
+                </span>
+              </div>
+              {members.some((m) => m.confirmStatus !== 'accepted') && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setMembers((prev) =>
+                      prev.map((m) => ({
+                        ...m,
+                        confirmStatus: 'accepted',
+                        declineReason: undefined,
+                      }))
+                    )
+                  }
+                  className="text-[11px] font-bold text-[#0284C7] hover:underline cursor-pointer"
+                >
+                  [演示辅助] 模拟全体受邀成员已同意
+                </button>
+              )}
+            </div>
+
+            {/* 获奖证书打印顺序醒目提醒横幅（队长固定第 1 顺位不参与排序） */}
+            <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200/90 flex items-start gap-2.5 text-xs text-amber-900">
+              <Award className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <div className="leading-relaxed">
+                <span className="font-bold">获奖证书打印顺序提醒：</span>
+                <strong>队长固定排在第 1 顺位，不参与排序</strong>；其余参赛队员可通过卡片右侧的【上移】/【下移】按钮自由调整先后顺位，
+                <strong className="text-amber-800 underline underline-offset-2">
+                  当前的报名人员顺序即为最终获奖证书上的姓名打印顺序
+                </strong>
+                。
+              </div>
+            </div>
+
+            {/* 1. 参赛队员名单与证书打印顺位 */}
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs font-bold text-slate-700">
+                  1. 参赛队员名单与证书打印顺位（含队长共 {totalTeamCount}/{maxTeamSize} 人，最少需{' '}
+                  {minTeamSize} 人）
+                </div>
+                <span className="text-xs text-slate-500">
+                  赛事报名要求：队伍总人数 {minTeamSize}~{maxTeamSize} 人（含队长，队长固定第 1 顺位）
+                </span>
+              </div>
+
+              <div className="space-y-2.5">
+                {/* 队长卡片：固定第 1 顺位，不展示上下移排序按钮 */}
+                <div className="p-4 rounded-xl bg-sky-50/70 border border-sky-200/90 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-start gap-3">
+                    <div className="flex flex-col items-center gap-1 shrink-0 mt-0.5">
+                      <span className="px-2 py-0.5 rounded-md bg-[#0284C7] text-white text-[11px] font-mono-num font-bold">
+                        第 1 顺位
+                      </span>
+                      <span className="px-1.5 py-0.5 rounded bg-sky-100 text-[#0369A1] text-[10px] font-bold">
+                        队长
+                      </span>
+                    </div>
+                    <div className="space-y-1">
+                      <div className="text-sm font-bold text-slate-900 flex flex-wrap items-center gap-2">
+                        <span>{existingTeam?.captainName || currentUser.name}</span>
+                        <span className="px-2 py-0.5 rounded bg-[#0284C7]/10 text-[#0369A1] text-[11px] font-bold">
+                          队长本人 · 固定首位
+                        </span>
+                        <span className="text-xs font-normal text-slate-500">·</span>
+                        <span className="text-xs font-semibold text-[#0369A1]">
+                          {captainSchool}
+                        </span>
+                        <span className="px-2 py-0.5 rounded bg-white text-[#0284C7] border border-sky-200 text-[11px] font-bold">
+                          {captainEducation}
+                        </span>
+                        <span className="text-xs text-slate-600 font-semibold">
+                          {captainMajor}
+                        </span>
+                      </div>
+                      <div className="text-xs text-slate-500 font-mono-num">
+                        手机：{maskPhone(captainPhone)} | 邮箱：{maskEmail(captainEmail)} | 学籍周期：
+                        {captainEnrollRange}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2.5 self-end sm:self-center shrink-0">
+                    <span className="px-2.5 py-1 rounded-lg bg-white border border-sky-200 text-[11px] font-bold text-[#0369A1]">
+                      固定首序 · 不参与排序
+                    </span>
+                    <div className="text-xs font-bold text-emerald-700 flex items-center gap-1.5">
+                      <CheckCircle2 className="w-4 h-4" />
+                      <span>已实名 · 已学生认证</span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* 非队长参赛队员卡片（第 2..N 顺位，仅在队员数 > 1 时支持上下调整顺位） */}
+                {(maxTeamSize === 1 ? [] : studentMembers).map((m, sIdx) => {
+                  const canMoveUp = sIdx > 0;
+                  const canMoveDown = sIdx < studentMembers.length - 1;
+                  return (
+                    <div
+                      key={m.id}
+                      className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    >
+                      <div className="flex items-start gap-3">
+                        <div className="flex flex-col items-center gap-1 shrink-0 mt-0.5">
+                          <span className="px-2 py-0.5 rounded-md bg-slate-200 text-slate-700 text-[11px] font-mono-num font-bold">
+                            第 {sIdx + 2} 顺位
+                          </span>
+                          <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-bold">
+                            队员
+                          </span>
+                        </div>
+                        <div className="space-y-1">
+                          <div className="text-sm font-bold text-slate-900 flex flex-wrap items-center gap-2">
+                            <span>{m.name}</span>
+                            <span className="text-xs text-slate-400">·</span>
+                            <span className="text-xs font-semibold text-slate-700">
+                              {m.university}
+                            </span>
+                          </div>
+                          <div className="text-xs text-slate-500 font-mono-num">
+                            手机：{maskPhone(m.phone)} | 邮箱：{maskEmail(m.email)}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2.5 self-end sm:self-center shrink-0">
+                        {studentMembers.length > 1 && (
+                          <div className="inline-flex items-center gap-1 mr-1 pr-2 border-r border-slate-200">
+                            <button
+                              type="button"
+                              disabled={!canMoveUp}
+                              onClick={() => handleMoveStudentMember(sIdx, -1)}
+                              title="上移顺位（调整获奖证书打印顺序）"
+                              className={`px-2 py-1 rounded-lg border text-xs font-bold inline-flex items-center gap-1 transition-colors ${
+                                !canMoveUp
+                                  ? 'border-slate-200 bg-slate-100 text-slate-300 cursor-not-allowed'
+                                  : 'border-slate-300 bg-white hover:bg-sky-50 text-slate-700 hover:text-[#0284C7] cursor-pointer'
+                              }`}
+                            >
+                              <ArrowUp className="w-3.5 h-3.5" />
+                              <span>上移</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={!canMoveDown}
+                              onClick={() => handleMoveStudentMember(sIdx, 1)}
+                              title="下移顺位（调整获奖证书打印顺序）"
+                              className={`px-2 py-1 rounded-lg border text-xs font-bold inline-flex items-center gap-1 transition-colors ${
+                                !canMoveDown
+                                  ? 'border-slate-200 bg-slate-100 text-slate-300 cursor-not-allowed'
+                                  : 'border-slate-300 bg-white hover:bg-sky-50 text-slate-700 hover:text-[#0284C7] cursor-pointer'
+                              }`}
+                            >
+                              <ArrowDown className="w-3.5 h-3.5" />
+                              <span>下移</span>
+                            </button>
+                          </div>
+                        )}
+
+                        {m.confirmStatus === 'accepted' ? (
+                          <span className="text-xs font-bold text-emerald-700">已同意</span>
+                        ) : m.confirmStatus === 'declined' ? (
+                          <span className="text-xs font-bold text-red-600">
+                            已拒绝{m.declineReason ? `（${m.declineReason}）` : ''}
+                          </span>
+                        ) : (
+                          <span className="text-xs text-amber-600 font-semibold">
+                            待成员同意
+                          </span>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setMembers((prev) => prev.filter((item) => item.id !== m.id))
+                          }
+                          className="text-xs font-semibold text-red-600 hover:text-red-700 inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>移除</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* 【 + 邀请队员】查询框（与防护赛完全一致） */}
+              {maxTeamSize > 1 ? (
+                <div className="p-4 rounded-xl border border-dashed border-sky-300 bg-sky-50/30 space-y-3">
+                  <div className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                    <UserPlus className="w-4 h-4 text-[#0284C7]" />
+                    <span>
+                      【 + 邀请队员】输入手机号、邮箱或姓名查询并添加（
+                      {allowCrossSchool
+                        ? '支持跨校已认证学生'
+                        : `仅限${captainSchool}本校学生`}
+                      ）
+                    </span>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row gap-2.5">
+                    <div className="relative flex-1">
+                      <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={memberSearchInput}
+                        onChange={(e) => setMemberSearchInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleInvitePerson('member');
+                          }
+                        }}
+                        placeholder="请输入队员已注册的手机号、邮箱或姓名（如：苏沐宸）"
+                        className="w-full pl-9 pr-4 py-2 text-xs sm:text-sm bg-white border border-slate-300 rounded-lg focus:border-[#0284C7] focus:outline-none"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleInvitePerson('member')}
+                      className="px-4 py-2 bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold rounded-lg cursor-pointer shrink-0"
+                    >
+                      + 查询并添加队员
+                    </button>
+                  </div>
+
+                  {/* 快捷测试账号点击即填 */}
+                  <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
+                    <span>快捷测试查询：</span>
+                    {activeUsers
+                      .filter(
+                        (u) =>
+                          u.identityType === 'student' &&
+                          (allowCrossSchool || u.university === captainSchool) &&
+                          u.phone !== currentUser.phone &&
+                          u.username !== currentUser.username
+                      )
+                      .slice(0, 6)
+                      .map((stu) => (
+                        <button
+                          key={stu.id}
+                          type="button"
+                          onClick={() => handleInvitePerson('member', stu.phone)}
+                          className="px-2.5 py-1 rounded bg-white hover:bg-sky-50 text-[#0369A1] border border-sky-200 font-mono-num cursor-pointer"
+                        >
+                          + {stu.realName || stu.name} ({stu.university})
+                        </button>
+                      ))}
+                  </div>
+
+                  {memberFeedback && (
+                    <div
+                      className={`p-2.5 rounded-lg text-xs font-medium ${
+                        memberFeedback.type === 'error'
+                          ? 'bg-red-50 text-red-700 border border-red-200'
+                          : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                      }`}
+                    >
+                      {memberFeedback.text}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 flex items-center gap-2">
+                  <Users className="w-4 h-4 text-[#0284C7] shrink-0" />
+                  <span>
+                    本赛事报名配置队伍人数上限为 <strong>1 人（单人赛制）</strong>，已自动隐藏“邀请队员”模块。
+                  </span>
+                </div>
+              )}
+            </div>
+
+            {/* 2. 指导教师（不参与顺位排序，与防护赛完全一致） */}
+            {includeAdvisor && (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-xs font-bold text-slate-700">
+                    2. 指导教师（已添加 {advisorMembers.length}/{maxAdvisorCount}{' '}
+                    人，不参与队员顺位排序）
+                  </div>
+                  <span className="text-xs text-slate-500">
+                    赛事报名要求：可邀请 {minAdvisorCount}~{maxAdvisorCount} 名指导教师
+                  </span>
+                </div>
+
+                {advisorMembers.length > 0 && (
+                  <div className="space-y-2">
+                    {advisorMembers.map((adv) => (
+                      <div
+                        key={adv.id}
+                        className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      >
+                        <div className="flex items-center gap-3">
+                          <span className="px-2 py-0.5 rounded bg-sky-100 text-[#0369A1] text-xs font-bold shrink-0">
+                            指导教师
+                          </span>
+                          <div>
+                            <div className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                              <span>{adv.name}</span>
+                              <span className="text-xs text-slate-400">·</span>
+                              <span className="text-xs font-semibold text-slate-700">
+                                {adv.university}
+                              </span>
+                            </div>
+                            <div className="text-xs text-slate-500 font-mono-num mt-0.5">
+                              手机：{maskPhone(adv.phone)} | 邮箱：{maskEmail(adv.email)}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-3 self-end sm:self-auto">
+                          {adv.confirmStatus === 'accepted' ? (
+                            <span className="text-xs text-emerald-700 font-bold">已同意</span>
+                          ) : adv.confirmStatus === 'declined' ? (
+                            <span className="text-xs text-red-600 font-bold">
+                              已拒绝{adv.declineReason ? `（${adv.declineReason}）` : ''}
+                            </span>
+                          ) : (
+                            <span className="text-xs text-amber-600 font-semibold">
+                              待教师同意
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setMembers((prev) => prev.filter((item) => item.id !== adv.id))
+                            }
+                            className="text-xs font-semibold text-red-600 hover:text-red-700 inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>移除</span>
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="p-4 rounded-xl border border-dashed border-slate-300 bg-slate-50/70 space-y-3">
+                  <div className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                    <UserPlus className="w-4 h-4 text-slate-600" />
+                    <span>
+                      【 + 邀请指导教师】输入教师已注册的手机号、邮箱或姓名查询并添加（
+                      {allowCrossSchool
+                        ? '支持跨校已认证教师'
+                        : `仅限${captainSchool}本校认证教师`}
+                      ）
+                    </span>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row gap-2.5">
+                    <div className="relative flex-1">
+                      <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={advisorSearchInput}
+                        onChange={(e) => setAdvisorSearchInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleInvitePerson('advisor');
+                          }
+                        }}
+                        placeholder="请输入指导教师已注册的手机号、邮箱或姓名（如：陈明远）"
+                        className="w-full pl-9 pr-4 py-2 text-xs sm:text-sm bg-white border border-slate-300 rounded-lg focus:border-[#0284C7] focus:outline-none"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleInvitePerson('advisor')}
+                      className="px-4 py-2 bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold rounded-lg cursor-pointer shrink-0"
+                    >
+                      + 查询并添加指导教师
+                    </button>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
+                    <span>快捷测试查询：</span>
+                    {activeUsers
+                      .filter(
+                        (u) =>
+                          u.identityType === 'teacher' &&
+                          (allowCrossSchool || u.university === captainSchool)
+                      )
+                      .slice(0, 5)
+                      .map((tea) => (
+                        <button
+                          key={tea.id}
+                          type="button"
+                          onClick={() => handleInvitePerson('advisor', tea.phone)}
+                          className="px-2.5 py-1 rounded bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 font-mono-num cursor-pointer"
+                        >
+                          + {tea.realName || tea.name} ({tea.university})
+                        </button>
+                      ))}
+                  </div>
+
+                  {advisorFeedback && (
+                    <div
+                      className={`p-2.5 rounded-lg text-xs font-medium ${
+                        advisorFeedback.type === 'error'
+                          ? 'bg-red-50 text-red-700 border border-red-200'
+                          : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                      }`}
+                    >
+                      {advisorFeedback.text}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* 3. 成员分工说明（文本）—— 作品赛专属字段，替代防护赛 CTF 角色标签 */}
+            <div className="space-y-2 pt-1">
+              <label className="block text-xs font-bold text-slate-700">
+                3. 成员分工说明（文本）
+              </label>
+              <textarea
+                rows={3}
+                value={memberDivisionText}
+                onChange={(e) => setMemberDivisionText(e.target.value)}
+                placeholder="请以文本清晰描述每位队员的职责分工，例如：林远航-负责核心算法与安全引擎研发，苏沐宸-负责前端可视化展示与接口联调，陆景行-负责测试验证与技术白皮书撰写"
+                className="w-full px-3.5 py-2.5 text-xs sm:text-sm bg-white border border-slate-300 rounded-xl focus:border-[#0284C7] focus:outline-none leading-relaxed"
+              />
+            </div>
+          </section>
+
+          {/* 第三部分：作品赛道与作品核心信息 */}
+          <section className="space-y-5">
+            <h2 className="text-base font-bold text-slate-900 pb-2.5 border-b border-slate-100 flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-[#0284C7]" />
+              <span>三、赛道选择与作品核心信息</span>
+            </h2>
+
+            {/* 参赛赛道（单选） + 命题方向（联动出现） */}
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-5">
+              <div className="md:col-span-6">
+                <label className="block text-xs font-bold text-slate-700 mb-2">
+                  参赛赛道 <span className="text-red-500">*</span>
+                </label>
+                <div className="grid grid-cols-2 gap-3">
+                  {(['命题挑战赛', '自由作品赛'] as WorksTrackType[]).map((opt) => {
+                    const active = trackType === opt;
+                    return (
+                      <button
+                        key={opt}
+                        type="button"
+                        onClick={() => {
+                          setTrackType(opt);
+                          if (opt === '自由作品赛') setPropositionDirection('');
+                        }}
+                        className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                          active
+                            ? 'bg-sky-50/80 border-[#0284C7] ring-1 ring-[#0284C7]/20'
+                            : 'bg-white border-slate-300 hover:bg-slate-50'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`w-4 h-4 rounded-full border flex items-center justify-center ${
+                              active ? 'border-[#0284C7]' : 'border-slate-300'
+                            }`}
+                          >
+                            {active && <span className="w-2 h-2 rounded-full bg-[#0284C7]" />}
+                          </span>
+                          <span
+                            className={`text-sm font-extrabold ${
+                              active ? 'text-[#0369A1]' : 'text-slate-800'
+                            }`}
+                          >
+                            {opt}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-500 mt-1 pl-6">
+                          {opt === '命题挑战赛'
+                            ? '按今年配置的 9 大官方安全命题方向选题参赛'
+                            : '围绕网数智安全自由选题提交原创系统或工具作品'}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {trackType === '命题挑战赛' && (
+                <div className="md:col-span-6">
+                  <label className="block text-xs font-bold text-slate-700 mb-2">
+                    命题方向（9类官方方向） <span className="text-red-500">*</span>
+                  </label>
+                  <select
+                    value={propositionDirection}
+                    onChange={(e) => setPropositionDirection(e.target.value)}
+                    className="w-full px-3.5 py-3 text-sm bg-white border border-slate-300 rounded-xl focus:border-[#0284C7] focus:outline-none cursor-pointer"
+                  >
+                    <option value="">请选择命题方向（必选）...</option>
+                    {WORKS_PROPOSITION_DIRECTIONS.map((dir, i) => (
+                      <option key={dir} value={dir}>
+                        {i + 1}. {dir}
+                      </option>
+                    ))}
+                  </select>
+                  <p className="text-[11px] text-slate-500 mt-1.5">
+                    初赛阶段秘书处将依据所选命题方向精准匹配同方向评审专家（且自动回避同校专家）。
+                  </p>
+                </div>
+              )}
+            </div>
+
+            {/* 作品名称、作品简介、核心创新点 */}
+            <div className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  作品名称 <span className="text-red-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  value={workTitle}
+                  onChange={(e) => setWorkTitle(e.target.value)}
+                  placeholder="请输入完整作品名称，例如：LLM-GuardMesh：面向多智能体系统的内生安全围栏平台"
+                  className="w-full px-3.5 py-2.5 text-sm bg-white border border-slate-300 rounded-xl focus:border-[#0284C7] focus:outline-none"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    作品简介 <span className="text-red-500">*</span>
+                  </label>
+                  <textarea
+                    rows={4}
+                    value={workSummary}
+                    onChange={(e) => setWorkSummary(e.target.value)}
+                    placeholder="详细介绍作品解决的安全痛点、系统总体架构、核心功能模块与应用落地场景..."
+                    className="w-full px-3.5 py-2.5 text-xs sm:text-sm bg-white border border-slate-300 rounded-xl focus:border-[#0284C7] focus:outline-none leading-relaxed"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    核心创新点 <span className="text-red-500">*</span>
+                  </label>
+                  <textarea
+                    rows={4}
+                    value={workInnovation}
+                    onChange={(e) => setWorkInnovation(e.target.value)}
+                    placeholder="分条凝练阐述作品在算法机理、架构设计、防御性能或工程实践方面的原创突破..."
+                    className="w-full px-3.5 py-2.5 text-xs sm:text-sm bg-white border border-slate-300 rounded-xl focus:border-[#0284C7] focus:outline-none leading-relaxed"
+                  />
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {/* 第四部分：作品附件上传（4 类标准材料槽位 · 6GB上限 · 10GB断点续传） */}
+          <section className="space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-2.5 border-b border-slate-100">
+              <div>
+                <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                  <Upload className="w-4 h-4 text-[#0284C7]" />
+                  <span>四、作品附件上传（4 类标准材料槽位）</span>
+                </h2>
+                <p className="text-xs text-slate-500 mt-1">
+                  请依次上传<strong>技术方案文档、演示视频、代码包</strong>（必传）及
+                  <strong>其他补充材料</strong>（选传）；总大小不超过 <strong>6GB</strong>，支持{' '}
+                  <strong>10GB 大文件分片断点续传</strong> 与强格式校验。
+                </p>
+              </div>
+              <div className="flex items-center gap-3">
+                <span className="text-xs font-mono-num px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 font-bold">
+                  已用容量：{formatBytesReadable(totalUploadedBytes)} / 6.00 GB
+                </span>
+                <button
+                  type="button"
+                  onClick={handleQuickDemoUploadAll}
+                  className="px-3 py-1.5 rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-200 text-[#0284C7] text-xs font-bold cursor-pointer"
+                >
+                  [演示辅助] 一键模拟上传必传附件
+                </button>
+              </div>
+            </div>
+
+            {uploadError && (
+              <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-red-700 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  <span>{uploadError}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setUploadError(null)}
+                  className="text-red-500 hover:text-red-800 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
+            {/* 正在分片上传的任务进度条 */}
+            {uploadTasks.length > 0 && (
+              <div className="space-y-2.5 p-4 rounded-xl bg-sky-50/70 border border-sky-200">
+                <div className="text-xs font-extrabold text-[#0369A1]">
+                  正在传输队列（支持 10GB 大文件分片断点续传 · {uploadTasks.length} 个任务）
+                </div>
+                {uploadTasks.map((task) => (
+                  <div
+                    key={task.id}
+                    className="bg-white rounded-lg border border-sky-200/80 p-3 space-y-2"
+                  >
+                    <div className="flex items-center justify-between gap-3 text-xs">
+                      <div className="font-bold text-slate-800 truncate">
+                        {task.name}{' '}
+                        <span className="text-slate-400 font-normal font-mono-num">
+                          ({formatBytesReadable(task.sizeBytes)})
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="text-[11px] font-mono-num text-[#0284C7] font-bold">
+                          {task.paused
+                            ? '已暂停（已保留断点）'
+                            : `${task.progress}% · ${task.speedLabel}`}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setUploadTasks((prev) =>
+                              prev.map((t) =>
+                                t.id === task.id ? { ...t, paused: !t.paused } : t
+                              )
+                            )
+                          }
+                          className="p-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
+                          title={task.paused ? '继续断点续传' : '暂停传输'}
+                        >
+                          {task.paused ? (
+                            <Play className="w-3.5 h-3.5" />
+                          ) : (
+                            <Pause className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setUploadTasks((prev) => prev.filter((t) => t.id !== task.id))
+                          }
+                          className="p-1 rounded bg-red-50 hover:bg-red-100 text-red-600 cursor-pointer"
+                          title="取消上传"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                    <div className="w-full h-2 rounded-full bg-slate-100 overflow-hidden">
+                      <div
+                        className={`h-full transition-all duration-200 ${
+                          task.paused ? 'bg-amber-400' : 'bg-[#0284C7]'
+                        }`}
+                        style={{ width: `${task.progress}%` }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* 4个附件槽位卡片 */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {WORKS_ATTACHMENT_SLOTS_META.map((slotMeta) => {
+                const slotFiles = attachments.filter((a) => a.slot === slotMeta.slot);
+                const SlotIcon =
+                  slotMeta.slot === 'techDoc'
+                    ? FileText
+                    : slotMeta.slot === 'demoVideo'
+                    ? Video
+                    : slotMeta.slot === 'codePackage'
+                    ? FileArchive
+                    : Paperclip;
+
+                return (
+                  <div
+                    key={slotMeta.slot}
+                    className="p-4 rounded-xl border border-slate-200 bg-slate-50/60 flex flex-col justify-between gap-3"
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-sm font-extrabold text-slate-900">
+                          <SlotIcon className="w-4 h-4 text-[#0284C7]" />
+                          <span>{slotMeta.label}</span>
+                          {slotMeta.required ? (
+                            <span className="px-1.5 py-0.5 rounded bg-red-50 text-red-600 border border-red-200 text-[10px] font-bold">
+                              必传
+                            </span>
+                          ) : (
+                            <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 text-[10px] font-semibold">
+                              选传
+                            </span>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => fileInputRefs.current[slotMeta.slot]?.click()}
+                          className="px-2.5 py-1 rounded-lg bg-white hover:bg-sky-50 border border-slate-300 hover:border-[#0284C7] text-xs font-bold text-[#0284C7] inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Upload className="w-3.5 h-3.5" />
+                          <span>选择文件</span>
+                        </button>
+                        <input
+                          ref={(el) => {
+                            fileInputRefs.current[slotMeta.slot] = el;
+                          }}
+                          type="file"
+                          multiple
+                          accept={slotMeta.acceptExts.map((ext) => `.${ext}`).join(',')}
+                          onChange={(e) => handleSlotFileChange(slotMeta.slot, e)}
+                          className="hidden"
+                        />
+                      </div>
+                      <p className="text-[11px] text-slate-500 mt-1.5 leading-relaxed">
+                        {slotMeta.hint}
+                      </p>
+                    </div>
+
+                    {slotFiles.length === 0 ? (
+                      <div className="py-4 text-center rounded-lg border border-dashed border-slate-300 bg-white/70 text-[11px] text-slate-400">
+                        暂未上传{slotMeta.label}
+                      </div>
+                    ) : (
+                      <div className="space-y-1.5">
+                        {slotFiles.map((f) => (
+                          <div
+                            key={f.id}
+                            className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-white border border-slate-200 text-xs"
+                          >
+                            <div className="min-w-0 flex items-center gap-2">
+                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                              <span className="font-semibold text-slate-800 truncate" title={f.name}>
+                                {f.name}
+                              </span>
+                              <span className="text-[11px] text-slate-400 font-mono-num shrink-0">
+                                ({f.sizeLabel})
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setAttachments((prev) => prev.filter((item) => item.id !== f.id))
+                              }
+                              className="text-slate-400 hover:text-red-600 p-0.5 cursor-pointer shrink-0"
+                              title="删除附件"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        </div>
+      </div>
+
+      {/* 底部吸底操作栏（严格按阶段 1 / 阶段 2 / 阶段 5 对应按钮展示，与防护赛操作体系完全一致） */}
+      <div className="fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200 shadow-lg">
+        <div className="max-w-6xl xl:max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="text-xs text-slate-500">
+            {isDraftMode ? (
+              <span>
+                点击【暂存】将保持「组建中」状态（不发邀请）；点击【保存并发出邀请】将向成员发送邀请并流转至「邀请中」。
+              </span>
+            ) : canOfficialSubmit ? (
+              <span className="inline-flex items-center gap-1.5 text-emerald-700 font-bold">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                <span>
+                  全部成员已同意且必传作品材料齐备，可点击【
+                  {existingTeam?.status === 'rejected' ? '重新提交高校审核' : '正式提交高校审核'}
+                  】进入高校审核流程
+                </span>
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 text-amber-700 font-medium">
+                <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0" />
+                <span className="line-clamp-1" title={submitBlockReasons.join('；')}>
+                  正式提交高校审核尚缺：{submitBlockReasons.slice(0, 2).join('、')}
+                  {submitBlockReasons.length > 2 ? ` 等 ${submitBlockReasons.length} 项` : ''}
+                </span>
+              </span>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            {existingTeam && onDisbandTeam && (
+              <button
+                type="button"
+                onClick={() => setDisbandConfirmOpen(true)}
+                className="px-4 py-2 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-red-600 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>解散队伍</span>
+              </button>
+            )}
+
+            {isDraftMode && (
+              <>
+                <button
+                  type="button"
+                  onClick={handleClickSaveDraft}
+                  className="px-4 py-2 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>暂存</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleClickSaveAndInvite}
+                  className="px-5 py-2 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>保存并发出邀请</span>
+                </button>
+              </>
+            )}
+
+            {isInvitingOrRejectedMode && (
+              <>
+                <button
+                  type="button"
+                  onClick={handleClickSaveModifications}
+                  className="px-4 py-2 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>保存以上修改</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleClickOfficialSubmit}
+                  className={`px-5 py-2 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 transition-all cursor-pointer ${
+                    canOfficialSubmit
+                      ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm'
+                      : 'bg-emerald-600/85 hover:bg-emerald-700 text-white'
+                  }`}
+                >
+                  <Lock className="w-3.5 h-3.5" />
+                  <span>
+                    {existingTeam?.status === 'rejected'
+                      ? '重新提交高校审核'
+                      : '正式提交高校审核'}
+                  </span>
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* 解散队伍二次确认弹窗（编辑组建中/邀请中/已驳回队伍时可用） */}
+      {disbandConfirmOpen && existingTeam && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 max-w-md w-full overflow-hidden shadow-2xl">
+            <div className="px-6 py-4 bg-red-600 text-white font-bold text-sm flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4" />
+                <span>确认解散作品赛队伍</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDisbandConfirmOpen(false)}
+                className="text-white/80 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-6 space-y-4">
+              <p className="text-sm text-slate-800 leading-relaxed">
+                您确定要解散当前队伍 <strong>【{teamName || existingTeam.teamName}】</strong> 吗？
+              </p>
+              <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-800 space-y-1.5 leading-relaxed">
+                <div>1. 解散后，该队伍对应的报名数据将在“我的报名”（含“我发起的”及“我参与的”）中直接删除，不再显示；</div>
+                <div>2. 系统将向已邀请的队员和指导教师发送【队伍已解散】站内消息通知。</div>
+              </div>
+              <div className="flex justify-end gap-3 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setDisbandConfirmOpen(false)}
+                  className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer"
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDisbandConfirmOpen(false);
+                    onDisbandTeam?.(existingTeam);
+                  }}
+                  className="px-5 py-2 bg-red-600 hover:bg-red-700 text-white text-xs font-bold rounded-lg cursor-pointer"
+                >
+                  确认解散队伍
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 正式提交高校审核二次确认弹窗 */}
+      {showSubmitConfirmModal && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 max-w-md w-full shadow-2xl overflow-hidden">
+            <div className="px-6 py-4 bg-gradient-to-r from-[#072A47] via-[#0369A1] to-[#0284C7] text-white flex items-center justify-between">
+              <div className="flex items-center gap-2 font-extrabold text-sm">
+                <Lock className="w-4 h-4" />
+                <span>确认正式提交高校审核</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowSubmitConfirmModal(false)}
+                className="text-white/80 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-6 space-y-4 text-xs sm:text-sm text-slate-700">
+              <p className="font-bold text-slate-900 text-base">
+                提交后作品将锁定并进入高校审核，确认提交？
+              </p>
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5 text-xs text-slate-600">
+                <div>
+                  作品名称：<strong className="text-slate-900">{workTitle}</strong>
+                </div>
+                <div>
+                  赛道与方向：
+                  <strong className="text-[#0369A1]">
+                    {trackType === '命题挑战赛'
+                      ? `命题挑战赛 - ${propositionDirection}`
+                      : '自由作品赛'}
+                  </strong>
+                </div>
+                <div>
+                  生成版本号：
+                  <strong className="text-[#0284C7] font-mono-num">
+                    V{(existingTeam?.versions?.length || 0) + 1}.0
+                  </strong>
+                  （共 {attachments.length} 份附件）
+                </div>
+              </div>
+              <div className="flex justify-end gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowSubmitConfirmModal(false)}
+                  className="px-4 py-2 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer"
+                >
+                  取消再检查
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmOfficialSubmit}
+                  className="px-5 py-2 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold cursor-pointer"
+                >
+                  确认提交并锁定
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </main>
+  );
+};

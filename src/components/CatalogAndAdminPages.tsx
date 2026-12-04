@@ -42,6 +42,7 @@ import {
 } from 'lucide-react';
 import {
   type CompetitionCatalogItem,
+  type CompetitionType,
   type CompetitionSubTrack,
   type CompetitionScheduleStage,
   type CompetitionRegistrationMode,
@@ -66,6 +67,15 @@ import {
   createDefaultRegistrationConfig,
   AdminRegistrationManagement,
 } from './AdminRegistrationManagement';
+import { AdminWorksRegistrationManagement } from './AdminWorksRegistrationManagement';
+import {
+  INITIAL_WORKS_REGISTRATION_CONFIGS,
+  INITIAL_WORKS_TEAMS,
+  INITIAL_WORKS_PROMOTION_BATCHES,
+  type WorksRegistrationConfig,
+  type WorksTeamRecord,
+  type WorksSchoolPromotionBatch,
+} from '../data/worksCompetitionData';
 import type { CaptainTeamRecord, PlatformDirectoryUser } from './TeamRegistrationSystem';
 import type { AuditLogEntry } from './AuthAndUserCenter';
 import {
@@ -84,6 +94,19 @@ import {
   type VerificationApplicationRecord,
 } from './InstitutionAndContentManagement';
 import { AdminUserManagement } from './AdminUserManagement';
+import { AdminExcellentWorksManagement } from './ExcellentWorksPortal';
+import {
+  INITIAL_PAST_REVIEWS,
+  INITIAL_EXCELLENT_WORKS,
+  type PastReviewItem,
+  type ExcellentWorkItem,
+} from '../data/excellentWorksData';
+import {
+  INITIAL_EXPERT_CERT_RECORDS,
+  type ExpertCertApplicationRecord,
+} from '../data/expertAndReviewData';
+import { AdminExpertCertificationManagement } from './AdminExpertCertificationManagement';
+import { AdminWorksReviewManagement } from './AdminWorksReviewManagement';
 import {
   Settings,
   UserCog,
@@ -94,6 +117,8 @@ import {
   Sparkles,
   MapPin,
   HelpCircle,
+  Award,
+  ClipboardCheck,
 } from 'lucide-react';
 
 // ============================================================================
@@ -400,6 +425,7 @@ export const CompetitionDirectoryPage: React.FC<CompetitionDirectoryPageProps> =
 }) => {
   const [searchKeyword, setSearchKeyword] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | CompetitionCalculatedStatus>('all');
+  const [typeFilter, setTypeFilter] = useState<'all' | CompetitionType>('all');
   const [currentPage, setCurrentPage] = useState(1);
   const pageSize = 10;
 
@@ -413,17 +439,20 @@ export const CompetitionDirectoryPage: React.FC<CompetitionDirectoryPageProps> =
     const matched = publicCompetitions.filter((item) => {
       const calcStatus = computeCompetitionStatus(item.startDate, item.endDate);
       if (statusFilter !== 'all' && calcStatus !== statusFilter) return false;
+      const compType = item.competitionType || '防护赛';
+      if (typeFilter !== 'all' && compType !== typeFilter) return false;
       if (searchKeyword.trim()) {
         const kw = searchKeyword.trim().toLowerCase();
         const matchTitle = item.title.toLowerCase().includes(kw);
+        const matchType = compType.toLowerCase().includes(kw);
         const matchSummary = item.summary.toLowerCase().includes(kw);
         const matchTag = item.customTags.some((t) => t.toLowerCase().includes(kw));
-        return matchTitle || matchSummary || matchTag;
+        return matchTitle || matchType || matchSummary || matchTag;
       }
       return true;
     });
     return sortCompetitionCatalogItems(matched);
-  }, [publicCompetitions, statusFilter, searchKeyword]);
+  }, [publicCompetitions, statusFilter, typeFilter, searchKeyword]);
 
   const totalPages = Math.max(1, Math.ceil(filteredCompetitions.length / pageSize));
   const safeCurrentPage = Math.min(currentPage, totalPages);
@@ -435,37 +464,68 @@ export const CompetitionDirectoryPage: React.FC<CompetitionDirectoryPageProps> =
   return (
     <main className="flex-1 w-full">
       <div className="max-w-[1600px] 2xl:max-w-[1680px] mx-auto px-4 sm:px-6 lg:px-8 xl:px-12 py-8 sm:py-10">
-        {/* 状态筛选与关键词搜索（参考 aicomp.cn/tracks/tracks-1 的 .sort-list 磨砂胶囊筛选栏） */}
-        <div className="mb-8 flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div className="aic-sort-list self-start">
-            {(
-              [
-                { key: 'all', label: '全部赛事' },
-                { key: 'ongoing', label: '进行中' },
-                { key: 'upcoming', label: '未开始' },
-                { key: 'ended', label: '已结束' },
-              ] as const
-            ).map((tab) => {
-              const active = statusFilter === tab.key;
-              return (
-                <button
-                  key={tab.key}
-                  type="button"
-                  onClick={() => {
-                    setStatusFilter(tab.key);
-                    setCurrentPage(1);
-                  }}
-                  className={`aic-sort-item whitespace-nowrap ${
-                    active ? 'aic-sort-item-active' : ''
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              );
-            })}
+        {/* 状态筛选、赛事类型筛选与关键词搜索（参考 aicomp.cn/tracks/tracks-1 的 .sort-list 磨砂胶囊筛选栏） */}
+        <div className="mb-8 flex flex-col xl:flex-row xl:items-center justify-between gap-4">
+          <div className="flex flex-wrap items-center gap-3">
+            {/* 赛事状态筛选 */}
+            <div className="aic-sort-list self-start">
+              {(
+                [
+                  { key: 'all', label: '全部赛事' },
+                  { key: 'ongoing', label: '进行中' },
+                  { key: 'upcoming', label: '未开始' },
+                  { key: 'ended', label: '已结束' },
+                ] as const
+              ).map((tab) => {
+                const active = statusFilter === tab.key;
+                return (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    onClick={() => {
+                      setStatusFilter(tab.key);
+                      setCurrentPage(1);
+                    }}
+                    className={`aic-sort-item whitespace-nowrap ${
+                      active ? 'aic-sort-item-active' : ''
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* 赛事类型筛选（作品赛 / 防护赛） */}
+            <div className="aic-sort-list self-start">
+              {(
+                [
+                  { key: 'all', label: '全部类型' },
+                  { key: '防护赛', label: '防护赛' },
+                  { key: '作品赛', label: '作品赛' },
+                ] as const
+              ).map((tab) => {
+                const active = typeFilter === tab.key;
+                return (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    onClick={() => {
+                      setTypeFilter(tab.key);
+                      setCurrentPage(1);
+                    }}
+                    className={`aic-sort-item whitespace-nowrap ${
+                      active ? 'aic-sort-item-active' : ''
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
-          <div className="relative w-full md:w-80">
+          <div className="relative w-full xl:w-80 shrink-0">
             <Search className="w-4 h-4 text-[#165CCC]/60 absolute left-4 top-1/2 -translate-y-1/2" />
             <input
               type="text"
@@ -515,9 +575,23 @@ export const CompetitionDirectoryPage: React.FC<CompetitionDirectoryPageProps> =
                     <div>
                       {/* 顶部状态元信息行 */}
                       <div className="flex flex-wrap items-center justify-between gap-2 text-xs mb-2.5">
-                        <div className="flex items-center gap-2">
-                          <span className={`w-2 h-2 rounded-full ${getStatusDotClass(calcStatus)}`} />
-                          <span className={getStatusTextClass(calcStatus)}>状态：{statusLabel}</span>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span
+                            className={`inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold border ${
+                              (comp.competitionType || '防护赛') === '防护赛'
+                                ? 'bg-sky-50 text-[#0284C7] border-sky-200'
+                                : 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                            }`}
+                          >
+                            {comp.competitionType || '防护赛'}
+                          </span>
+                          <span className="text-slate-300" aria-hidden="true">
+                            ·
+                          </span>
+                          <span className="inline-flex items-center gap-1.5">
+                            <span className={`w-2 h-2 rounded-full ${getStatusDotClass(calcStatus)}`} />
+                            <span className={getStatusTextClass(calcStatus)}>状态：{statusLabel}</span>
+                          </span>
                           <span className="text-slate-300" aria-hidden="true">
                             ·
                           </span>
@@ -721,8 +795,20 @@ export const CompetitionDetailPage: React.FC<CompetitionDetailPageProps> = ({
           {/* 右侧：赛事核心信息 + 立即报名按钮 */}
           <div className="lg:col-span-7 p-4 sm:p-6 flex flex-col justify-between gap-6">
             <div className="space-y-4">
-              {/* 状态与起止时间 */}
+              {/* 状态、赛事类型与起止时间 */}
               <div className="flex flex-wrap items-center gap-3 text-xs">
+                <span
+                  className={`inline-flex items-center px-2.5 py-0.5 rounded-md text-xs font-bold border ${
+                    (competition.competitionType || '防护赛') === '防护赛'
+                      ? 'bg-sky-50 text-[#0284C7] border-sky-200'
+                      : 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                  }`}
+                >
+                  赛事类型：{competition.competitionType || '防护赛'}
+                </span>
+                <span className="text-slate-300" aria-hidden="true">
+                  |
+                </span>
                 <span className="inline-flex items-center gap-2">
                   <span className={`w-2.5 h-2.5 rounded-full ${getStatusDotClass(calcStatus)}`} />
                   <span className={getStatusTextClass(calcStatus)}>当前状态：{statusLabel}</span>
@@ -963,6 +1049,12 @@ interface AdminDashboardPageProps {
   onUpdateRegistrationConfigs: (next: EventRegistrationConfig[]) => void;
   captainTeams: CaptainTeamRecord[];
   onUpdateCaptainTeams: (next: CaptainTeamRecord[]) => void;
+  worksConfigs?: WorksRegistrationConfig[];
+  onUpdateWorksConfigs?: (next: WorksRegistrationConfig[]) => void;
+  worksTeams?: WorksTeamRecord[];
+  onUpdateWorksTeams?: React.Dispatch<React.SetStateAction<WorksTeamRecord[]>>;
+  worksPromotionBatches?: WorksSchoolPromotionBatch[];
+  onUpdateWorksPromotionBatches?: (next: WorksSchoolPromotionBatch[]) => void;
   institutions: InstitutionRecord[];
   onUpdateInstitutions: React.Dispatch<React.SetStateAction<InstitutionRecord[]>>;
   managedNews: ManagedNewsItem[];
@@ -977,6 +1069,17 @@ interface AdminDashboardPageProps {
   >;
   onApproveVerificationSync?: (record: VerificationApplicationRecord) => void;
   onRejectVerificationSync?: (record: VerificationApplicationRecord, reason: string) => void;
+  expertCertRecords?: ExpertCertApplicationRecord[];
+  onUpdateExpertCertRecords?: React.Dispatch<React.SetStateAction<ExpertCertApplicationRecord[]>>;
+  onApproveExpertCertSync?: (
+    record: ExpertCertApplicationRecord,
+    isChangeApproval: boolean
+  ) => void;
+  onRejectExpertCertSync?: (
+    record: ExpertCertApplicationRecord,
+    reason: string,
+    isChangeReject: boolean
+  ) => void;
   onAddAuditLog: (entry: Omit<AuditLogEntry, 'id' | 'time'>) => void;
   onSendSystemNotification: (title: string, desc: string) => void;
   onBackToFrontend: () => void;
@@ -990,6 +1093,10 @@ interface AdminDashboardPageProps {
   onChangeHomeBanners?: React.Dispatch<React.SetStateAction<HomeBannerConfig[]>>;
   recommendedCompIds?: string[];
   onChangeRecommendedCompIds?: React.Dispatch<React.SetStateAction<string[]>>;
+  pastReviews?: PastReviewItem[];
+  onChangePastReviews?: React.Dispatch<React.SetStateAction<PastReviewItem[]>>;
+  excellentWorks?: ExcellentWorkItem[];
+  onChangeExcellentWorks?: React.Dispatch<React.SetStateAction<ExcellentWorkItem[]>>;
   divisions?: DivisionRecord[];
   onChangeDivisions?: React.Dispatch<React.SetStateAction<DivisionRecord[]>>;
   helpCenterContent?: string;
@@ -1003,6 +1110,12 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   onUpdateRegistrationConfigs,
   captainTeams,
   onUpdateCaptainTeams,
+  worksConfigs = INITIAL_WORKS_REGISTRATION_CONFIGS,
+  onUpdateWorksConfigs = () => {},
+  worksTeams = INITIAL_WORKS_TEAMS,
+  onUpdateWorksTeams = () => {},
+  worksPromotionBatches = INITIAL_WORKS_PROMOTION_BATCHES,
+  onUpdateWorksPromotionBatches = () => {},
   institutions,
   onUpdateInstitutions,
   managedNews,
@@ -1015,6 +1128,10 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   onUpdateVerificationRecords,
   onApproveVerificationSync,
   onRejectVerificationSync,
+  expertCertRecords = INITIAL_EXPERT_CERT_RECORDS,
+  onUpdateExpertCertRecords = () => {},
+  onApproveExpertCertSync,
+  onRejectExpertCertSync,
   onAddAuditLog,
   onSendSystemNotification,
   onBackToFrontend,
@@ -1028,6 +1145,10 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   onChangeHomeBanners,
   recommendedCompIds = INITIAL_RECOMMENDED_COMP_IDS,
   onChangeRecommendedCompIds,
+  pastReviews = INITIAL_PAST_REVIEWS,
+  onChangePastReviews,
+  excellentWorks = INITIAL_EXCELLENT_WORKS,
+  onChangeExcellentWorks,
   divisions = INITIAL_DIVISIONS,
   onChangeDivisions,
   helpCenterContent = HELP_CENTER_MARKDOWN_DOC,
@@ -1048,10 +1169,14 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
 
   const [activeMenu, setActiveMenu] = useState<
     | 'competitions'
-    | 'registrations'
+    | 'registrations-defense'
+    | 'registrations-works'
+    | 'works-review-school'
+    | 'works-review-prelim'
     | 'verify-student'
     | 'verify-teacher'
     | 'verify-univ-admin'
+    | 'verify-expert'
     | 'institutions'
     | 'users'
     | 'divisions'
@@ -1059,8 +1184,11 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     | 'content-announcements'
     | 'content-news'
     | 'content-moments'
+    | 'content-excellent-works'
     | 'content-help'
-  >(initialDetectedRole === 'school_admin' ? 'registrations' : 'competitions');
+  >(initialDetectedRole === 'school_admin' ? 'registrations-defense' : 'competitions');
+  const [regMenuExpanded, setRegMenuExpanded] = useState<boolean>(true);
+  const [reviewMenuExpanded, setReviewMenuExpanded] = useState<boolean>(true);
   const [verifyMenuExpanded, setVerifyMenuExpanded] = useState<boolean>(true);
   const [contentMenuExpanded, setContentMenuExpanded] = useState<boolean>(true);
   const [systemMenuExpanded, setSystemMenuExpanded] = useState<boolean>(true);
@@ -1110,6 +1238,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   // --- 列表筛选、搜索与多选状态 ---
   const [searchName, setSearchName] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | CompetitionCalculatedStatus>('all');
+  const [typeFilter, setTypeFilter] = useState<'all' | CompetitionType>('all');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
   const [adminToast, setAdminToast] = useState<string | null>(null);
@@ -1117,6 +1246,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   // --- 新增 / 编辑表单状态 ---
   const [editingId, setEditingId] = useState<string | null>(null);
   const [formTitle, setFormTitle] = useState('');
+  const [formCompetitionType, setFormCompetitionType] = useState<CompetitionType>('防护赛');
   const [formCoverTheme, setFormCoverTheme] = useState<'network' | 'data' | 'ai'>('network');
   const [formCustomCoverUrl, setFormCustomCoverUrl] = useState('');
   const [coverUploadHint, setCoverUploadHint] = useState<string | null>(null);
@@ -1148,13 +1278,14 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     const matched = competitions.filter((item) => {
       const calcStatus = computeCompetitionStatus(item.startDate, item.endDate);
       if (statusFilter !== 'all' && calcStatus !== statusFilter) return false;
+      if (typeFilter !== 'all' && (item.competitionType || '防护赛') !== typeFilter) return false;
       if (searchName.trim()) {
         return item.title.toLowerCase().includes(searchName.trim().toLowerCase());
       }
       return true;
     });
     return sortCompetitionCatalogItems(matched);
-  }, [competitions, statusFilter, searchName]);
+  }, [competitions, statusFilter, typeFilter, searchName]);
 
   // 全选 / 取消全选当前筛选结果
   const isAllFilteredSelected =
@@ -1229,6 +1360,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   const handleOpenCreateForm = () => {
     setEditingId(null);
     setFormTitle('');
+    setFormCompetitionType('防护赛');
     setFormCoverTheme('network');
     setFormCustomCoverUrl('');
     setCoverUploadHint(null);
@@ -1289,6 +1421,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   const handleOpenEditForm = (comp: CompetitionCatalogItem) => {
     setEditingId(comp.id);
     setFormTitle(comp.title);
+    setFormCompetitionType(comp.competitionType || '防护赛');
     setFormCoverTheme(comp.coverTheme || 'network');
     setFormCustomCoverUrl(comp.customCoverUrl || '');
     setCoverUploadHint(null);
@@ -1416,6 +1549,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           ? {
               ...item,
               title: formTitle.trim(),
+              competitionType: formCompetitionType,
               coverTheme: formCoverTheme,
               customCoverUrl: formCustomCoverUrl.trim() || undefined,
               summary: formSummary.trim(),
@@ -1442,6 +1576,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
       const newComp: CompetitionCatalogItem = {
         id: newId,
         title: formTitle.trim(),
+        competitionType: formCompetitionType,
         coverTheme: 'network',
         customCoverUrl: formCustomCoverUrl.trim() || undefined,
         summary: formSummary.trim(),
@@ -1520,39 +1655,170 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               </button>
             )}
 
-            <button
-              type="button"
-              onClick={() => {
-                setActiveMenu('registrations');
-              }}
-              className={`w-full px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-between transition-colors cursor-pointer ${
-                activeMenu === 'registrations'
-                  ? 'bg-[#0284C7] text-white shadow-xs'
-                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-              }`}
-            >
-              <span className="flex items-center gap-2.5">
-                <Users className="w-4 h-4" />
-                <span>报名管理</span>
-              </span>
-              <span
-                className={`text-xs font-mono-num px-2 py-0.5 rounded-md ${
-                  activeMenu === 'registrations'
-                    ? 'bg-white/20 text-white'
-                    : 'bg-slate-100 text-slate-600 border border-slate-200/80'
+            {/* 报名管理（展开式二级子菜单：防护赛报名管理、作品赛报名管理） */}
+            <div className="pt-1">
+              <button
+                type="button"
+                onClick={() => setRegMenuExpanded((v) => !v)}
+                className={`w-full px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-between transition-colors cursor-pointer ${
+                  activeMenu === 'registrations-defense' || activeMenu === 'registrations-works'
+                    ? 'bg-sky-50 text-[#0284C7] border border-sky-200/80'
+                    : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
                 }`}
               >
-                {registrationConfigs.length}
-              </span>
-            </button>
+                <span className="flex items-center gap-2.5">
+                  <Users className="w-4 h-4 text-[#0284C7]" />
+                  <span>报名管理</span>
+                </span>
+                <ChevronDown
+                  className={`w-4 h-4 text-slate-400 transition-transform ${
+                    regMenuExpanded ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
 
-            {/* 认证管理（报名管理后新增一级菜单，含二级子菜单：学生认证、教师认证；高校管理员视角下仅统计与审核本校师生） */}
+              {regMenuExpanded && (
+                <div className="mt-1.5 ml-4 pl-3 border-l-2 border-slate-200 space-y-1">
+                  <button
+                    type="button"
+                    onClick={() => setActiveMenu('registrations-defense')}
+                    className={`w-full px-3 py-2 rounded-lg text-xs font-bold flex items-center justify-between transition-colors cursor-pointer ${
+                      activeMenu === 'registrations-defense'
+                        ? 'bg-[#0284C7] text-white shadow-xs'
+                        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2">
+                      <Shield className="w-3.5 h-3.5" />
+                      <span>防护赛报名管理</span>
+                    </span>
+                    <span
+                      className={`text-[11px] font-mono-num px-1.5 py-0.5 rounded ${
+                        activeMenu === 'registrations-defense'
+                          ? 'bg-white/20 text-white'
+                          : 'bg-slate-100 text-slate-600 border border-slate-200/80'
+                      }`}
+                    >
+                      {registrationConfigs.length}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setActiveMenu('registrations-works')}
+                    className={`w-full px-3 py-2 rounded-lg text-xs font-bold flex items-center justify-between transition-colors cursor-pointer ${
+                      activeMenu === 'registrations-works'
+                        ? 'bg-[#0284C7] text-white shadow-xs'
+                        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2">
+                      <Layers className="w-3.5 h-3.5" />
+                      <span>作品赛报名管理</span>
+                    </span>
+                    <span
+                      className={`text-[11px] font-mono-num px-1.5 py-0.5 rounded ${
+                        activeMenu === 'registrations-works'
+                          ? 'bg-white/20 text-white'
+                          : 'bg-slate-100 text-slate-600 border border-slate-200/80'
+                      }`}
+                    >
+                      {worksConfigs.length}
+                    </span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* 作品评审（报名管理后同级一级菜单，包含二级子菜单：校内评审、初赛评审） */}
+            <div className="pt-1">
+              <button
+                type="button"
+                onClick={() => setReviewMenuExpanded((v) => !v)}
+                className={`w-full px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-between transition-colors cursor-pointer ${
+                  activeMenu === 'works-review-school' || activeMenu === 'works-review-prelim'
+                    ? 'bg-sky-50 text-[#0284C7] border border-sky-200/80'
+                    : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <ClipboardCheck className="w-4 h-4 text-[#0284C7]" />
+                  <span>作品评审</span>
+                </span>
+                <ChevronDown
+                  className={`w-4 h-4 text-slate-400 transition-transform ${
+                    reviewMenuExpanded ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+
+              {reviewMenuExpanded && (
+                <div className="mt-1.5 ml-4 pl-3 border-l-2 border-slate-200 space-y-1">
+                  {adminRole !== 'secretariat_admin' && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveMenu('works-review-school')}
+                      className={`w-full px-3 py-2 rounded-lg text-xs font-bold flex items-center justify-between transition-colors cursor-pointer ${
+                        activeMenu === 'works-review-school'
+                          ? 'bg-[#0284C7] text-white shadow-xs'
+                          : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2">
+                        <Building2 className="w-3.5 h-3.5" />
+                        <span>校内评审</span>
+                      </span>
+                      <span
+                        className={`text-[11px] font-mono-num px-1.5 py-0.5 rounded ${
+                          activeMenu === 'works-review-school'
+                            ? 'bg-white/20 text-white'
+                            : 'bg-slate-100 text-slate-600 border border-slate-200/80'
+                        }`}
+                      >
+                        {worksConfigs.length}
+                      </span>
+                    </button>
+                  )}
+
+                  {adminRole !== 'school_admin' && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveMenu('works-review-prelim')}
+                      className={`w-full px-3 py-2 rounded-lg text-xs font-bold flex items-center justify-between transition-colors cursor-pointer ${
+                        activeMenu === 'works-review-prelim'
+                          ? 'bg-[#0284C7] text-white shadow-xs'
+                          : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2">
+                        <Award className="w-3.5 h-3.5" />
+                        <span>初赛评审</span>
+                      </span>
+                      <span
+                        className={`text-[11px] font-mono-num px-1.5 py-0.5 rounded ${
+                          activeMenu === 'works-review-prelim'
+                            ? 'bg-white/20 text-white'
+                            : 'bg-slate-100 text-slate-600 border border-slate-200/80'
+                        }`}
+                      >
+                        {worksConfigs.length}
+                      </span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* 认证管理（含二级子菜单：学生认证、教师认证、高校管理员认证、专家认证） */}
             <div className="pt-2">
               <button
                 type="button"
                 onClick={() => setVerifyMenuExpanded((v) => !v)}
                 className={`w-full px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-between transition-colors cursor-pointer ${
-                  activeMenu === 'verify-student' || activeMenu === 'verify-teacher'
+                  activeMenu === 'verify-student' ||
+                  activeMenu === 'verify-teacher' ||
+                  activeMenu === 'verify-univ-admin' ||
+                  activeMenu === 'verify-expert'
                     ? 'bg-sky-50 text-[#0284C7] border border-sky-200/80'
                     : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
                 }`}
@@ -1660,6 +1926,32 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                             (r) => r.applicantType === 'univ_admin'
                           ).length
                         }
+                      </span>
+                    </button>
+                  )}
+
+                  {adminRole !== 'school_admin' && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveMenu('verify-expert')}
+                      className={`w-full px-3 py-2 rounded-lg text-xs font-bold flex items-center justify-between transition-colors cursor-pointer ${
+                        activeMenu === 'verify-expert'
+                          ? 'bg-[#0284C7] text-white shadow-xs'
+                          : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2">
+                        <Award className="w-3.5 h-3.5" />
+                        <span>专家认证</span>
+                      </span>
+                      <span
+                        className={`text-[11px] font-mono-num px-1.5 py-0.5 rounded ${
+                          activeMenu === 'verify-expert'
+                            ? 'bg-white/20 text-white'
+                            : 'bg-slate-100 text-slate-600 border border-slate-200/80'
+                        }`}
+                      >
+                        {expertCertRecords.length}
                       </span>
                     </button>
                   )}
@@ -1790,6 +2082,30 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                           }`}
                         >
                           {managedMoments.length}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setActiveMenu('content-excellent-works')}
+                        className={`w-full px-3 py-2 rounded-lg text-xs font-bold flex items-center justify-between transition-colors cursor-pointer ${
+                          activeMenu === 'content-excellent-works'
+                            ? 'bg-[#0284C7] text-white shadow-xs'
+                            : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2">
+                          <Award className="w-3.5 h-3.5" />
+                          <span>优秀作品管理</span>
+                        </span>
+                        <span
+                          className={`text-[11px] font-mono-num px-1.5 py-0.5 rounded ${
+                            activeMenu === 'content-excellent-works'
+                              ? 'bg-white/20 text-white'
+                              : 'bg-slate-100 text-slate-600 border border-slate-200/80'
+                          }`}
+                        >
+                          {excellentWorks.length}
                         </span>
                       </button>
 
@@ -1951,8 +2267,14 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           <div className="flex items-center gap-2 text-sm">
             <span className="text-slate-400">后台管理</span>
             <ChevronRight className="w-4 h-4 text-slate-400" />
-            {activeMenu === 'registrations' ? (
-              <span className="font-bold text-slate-900">报名管理</span>
+            {activeMenu === 'registrations-defense' ? (
+              <span className="font-bold text-slate-900">报名管理 &rsaquo; 防护赛报名管理</span>
+            ) : activeMenu === 'registrations-works' ? (
+              <span className="font-bold text-slate-900">报名管理 &rsaquo; 作品赛报名管理</span>
+            ) : activeMenu === 'works-review-school' ? (
+              <span className="font-bold text-slate-900">作品评审 &rsaquo; 校内评审</span>
+            ) : activeMenu === 'works-review-prelim' ? (
+              <span className="font-bold text-slate-900">作品评审 &rsaquo; 初赛评审</span>
             ) : activeMenu === 'competitions' ? (
               <>
                 <button
@@ -1979,6 +2301,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               <span className="font-bold text-slate-900">认证管理 &rsaquo; 教师认证</span>
             ) : activeMenu === 'verify-univ-admin' ? (
               <span className="font-bold text-slate-900">认证管理 &rsaquo; 高校管理员认证</span>
+            ) : activeMenu === 'verify-expert' ? (
+              <span className="font-bold text-slate-900">认证管理 &rsaquo; 专家认证</span>
             ) : activeMenu === 'institutions' ? (
               <span className="font-bold text-slate-900">系统管理 &rsaquo; 院校管理</span>
             ) : activeMenu === 'users' ? (
@@ -1991,6 +2315,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               <span className="font-bold text-slate-900">内容管理 &rsaquo; 通知公告</span>
             ) : activeMenu === 'content-news' ? (
               <span className="font-bold text-slate-900">内容管理 &rsaquo; 赛事新闻</span>
+            ) : activeMenu === 'content-excellent-works' ? (
+              <span className="font-bold text-slate-900">内容管理 &rsaquo; 优秀作品管理</span>
             ) : activeMenu === 'content-help' ? (
               <span className="font-bold text-slate-900">内容管理 &rsaquo; 帮助中心</span>
             ) : (
@@ -2020,11 +2346,13 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                 onClick={() => {
                   setAdminRole('school_admin');
                   if (
-                    activeMenu !== 'registrations' &&
+                    activeMenu !== 'registrations-defense' &&
+                    activeMenu !== 'registrations-works' &&
+                    activeMenu !== 'works-review-school' &&
                     activeMenu !== 'verify-student' &&
                     activeMenu !== 'verify-teacher'
                   ) {
-                    setActiveMenu('verify-student');
+                    setActiveMenu('registrations-defense');
                   }
                 }}
                 className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
@@ -2039,7 +2367,15 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                 type="button"
                 onClick={() => {
                   setAdminRole('secretariat_admin');
-                  setActiveMenu('registrations');
+                  if (
+                    activeMenu !== 'registrations-defense' &&
+                    activeMenu !== 'registrations-works' &&
+                    activeMenu !== 'works-review-prelim' &&
+                    activeMenu !== 'verify-expert' &&
+                    activeMenu !== 'verify-univ-admin'
+                  ) {
+                    setActiveMenu('registrations-defense');
+                  }
                 }}
                 className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
                   adminRole === 'secretariat_admin'
@@ -2103,7 +2439,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
 
         {/* 主内容切换：报名管理 / 认证管理 / 院校管理 / 内容管理(赛事新闻/赛事动态) / 赛事管理 */}
         <main className="p-6 xl:p-8 2xl:p-10 flex-1 overflow-y-auto">
-          {activeMenu === 'registrations' ? (
+          {activeMenu === 'registrations-defense' ? (
             <AdminRegistrationManagement
               competitions={competitions}
               registrationConfigs={registrationConfigs}
@@ -2121,6 +2457,51 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               }
               onAddAuditLog={onAddAuditLog}
               onSendSystemNotification={onSendSystemNotification}
+              onToast={showToast}
+            />
+          ) : activeMenu === 'registrations-works' ? (
+            <AdminWorksRegistrationManagement
+              competitions={competitions}
+              worksConfigs={worksConfigs}
+              onUpdateWorksConfigs={onUpdateWorksConfigs}
+              worksTeams={worksTeams}
+              onUpdateWorksTeams={onUpdateWorksTeams}
+              promotionBatches={worksPromotionBatches}
+              onUpdatePromotionBatches={onUpdateWorksPromotionBatches}
+              adminRole={adminRole}
+              adminName={effectiveAdminDisplayName}
+              adminInstitutionName={
+                currentSchoolInstitution?.name || '北京航空航天大学'
+              }
+              expertCertRecords={expertCertRecords}
+              onAddAuditLog={onAddAuditLog}
+              onSendSystemNotification={onSendSystemNotification}
+              onToast={showToast}
+            />
+          ) : activeMenu === 'works-review-school' ? (
+            <AdminWorksReviewManagement
+              reviewStage="school"
+              competitions={competitions}
+              worksConfigs={worksConfigs}
+              worksTeams={worksTeams}
+              onUpdateWorksTeams={onUpdateWorksTeams}
+              adminName={effectiveAdminDisplayName}
+              adminInstitutionName={
+                currentSchoolInstitution?.name || '北京航空航天大学'
+              }
+              onToast={showToast}
+            />
+          ) : activeMenu === 'works-review-prelim' ? (
+            <AdminWorksReviewManagement
+              reviewStage="prelim"
+              competitions={competitions}
+              worksConfigs={worksConfigs}
+              worksTeams={worksTeams}
+              onUpdateWorksTeams={onUpdateWorksTeams}
+              adminName={effectiveAdminDisplayName}
+              adminInstitutionName={
+                currentSchoolInstitution?.name || '北京航空航天大学'
+              }
               onToast={showToast}
             />
           ) : activeMenu === 'verify-student' ? (
@@ -2172,6 +2553,16 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               onApproveSyncUser={onApproveVerificationSync}
               onRejectSyncUser={onRejectVerificationSync}
             />
+          ) : activeMenu === 'verify-expert' ? (
+            <AdminExpertCertificationManagement
+              records={expertCertRecords}
+              onChangeRecords={onUpdateExpertCertRecords}
+              worksTeams={worksTeams}
+              reviewerName={effectiveAdminDisplayName}
+              onApproveSyncExpert={onApproveExpertCertSync}
+              onRejectSyncExpert={onRejectExpertCertSync}
+              onToast={showToast}
+            />
           ) : activeMenu === 'institutions' ? (
             <AdminInstitutionManagement
               institutions={institutions}
@@ -2204,7 +2595,11 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               onChangeHomeBanners={onChangeHomeBanners || (() => {})}
               recommendedCompIds={recommendedCompIds}
               onChangeRecommendedCompIds={onChangeRecommendedCompIds || (() => {})}
+              pastReviews={pastReviews}
+              onChangePastReviews={onChangePastReviews}
               competitions={competitions}
+              onAddAuditLog={onAddAuditLog}
+              operatorName={effectiveAdminDisplayName}
             />
           ) : activeMenu === 'content-announcements' ? (
             <AdminNoticesManagement
@@ -2220,6 +2615,13 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
             <AdminMomentsManagement
               momentsList={managedMoments}
               onChangeMomentsList={onUpdateManagedMoments}
+            />
+          ) : activeMenu === 'content-excellent-works' ? (
+            <AdminExcellentWorksManagement
+              works={excellentWorks}
+              onChangeWorks={onChangeExcellentWorks || (() => {})}
+              onAddAuditLog={onAddAuditLog}
+              operatorName={effectiveAdminDisplayName}
             />
           ) : activeMenu === 'content-help' ? (
             <AdminHelpCenterManagement
@@ -2251,6 +2653,24 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                         <option value="ongoing">进行中</option>
                         <option value="upcoming">未开始</option>
                         <option value="ended">已结束</option>
+                      </select>
+                    </div>
+
+                    {/* 赛事类型筛选 */}
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-semibold text-slate-600 whitespace-nowrap">
+                        赛事类型：
+                      </span>
+                      <select
+                        value={typeFilter}
+                        onChange={(e) =>
+                          setTypeFilter(e.target.value as 'all' | CompetitionType)
+                        }
+                        className="px-3 py-2 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-lg text-slate-800 focus:border-[#0284C7] focus:outline-none cursor-pointer"
+                      >
+                        <option value="all">全部类型</option>
+                        <option value="防护赛">防护赛</option>
+                        <option value="作品赛">作品赛</option>
                       </select>
                     </div>
 
@@ -2342,6 +2762,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                           </button>
                         </th>
                         <th className="py-3.5 px-4 min-w-[260px]">赛事名称</th>
+                        <th className="py-3.5 px-4 whitespace-nowrap">赛事类型</th>
                         <th className="py-3.5 px-4 whitespace-nowrap">起止时间</th>
                         <th className="py-3.5 px-4 whitespace-nowrap">状态</th>
                         <th className="py-3.5 px-4 whitespace-nowrap">公开 / 隐藏</th>
@@ -2352,7 +2773,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                     <tbody className="divide-y divide-slate-100 text-xs">
                       {filteredList.length === 0 ? (
                         <tr>
-                          <td colSpan={7} className="py-12 text-center text-slate-400">
+                          <td colSpan={8} className="py-12 text-center text-slate-400">
                             未找到匹配的赛事记录
                           </td>
                         </tr>
@@ -2409,6 +2830,19 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                                     </div>
                                   </div>
                                 </div>
+                              </td>
+
+                              {/* 赛事类型 */}
+                              <td className="py-4 px-4 align-middle whitespace-nowrap">
+                                <span
+                                  className={`inline-flex items-center px-2.5 py-1 rounded-md text-xs font-bold border ${
+                                    (comp.competitionType || '防护赛') === '防护赛'
+                                      ? 'bg-sky-50 text-[#0284C7] border-sky-200'
+                                      : 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                                  }`}
+                                >
+                                  {comp.competitionType || '防护赛'}
+                                </span>
                               </td>
 
                               {/* 起止时间 */}
@@ -2552,9 +2986,9 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                   </div>
                 )}
 
-                {/* 1. 赛事名称、主办单位 & 公开状态 */}
+                {/* 1. 赛事名称、赛事类型、主办单位 & 公开状态 */}
                 <div className="grid grid-cols-1 md:grid-cols-12 gap-5">
-                  <div className="md:col-span-6">
+                  <div className="md:col-span-8">
                     <label className="block text-xs font-bold text-slate-700 mb-1.5">
                       赛事名称 <span className="text-red-500">*</span>
                     </label>
@@ -2567,7 +3001,38 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                       className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl focus:border-[#0284C7] focus:outline-none"
                     />
                   </div>
-                  <div className="md:col-span-3">
+                  <div className="md:col-span-4">
+                    <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                      赛事类型 <span className="text-red-500">*</span>
+                    </label>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      {(['防护赛', '作品赛'] as CompetitionType[]).map((typeOption) => {
+                        const isSelected = formCompetitionType === typeOption;
+                        return (
+                          <button
+                            key={typeOption}
+                            type="button"
+                            onClick={() => setFormCompetitionType(typeOption)}
+                            className={`px-3 py-2.5 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                              isSelected
+                                ? typeOption === '防护赛'
+                                  ? 'bg-sky-50 border-[#0284C7] text-[#0284C7] ring-1 ring-[#0284C7]/20'
+                                  : 'bg-indigo-50 border-indigo-600 text-indigo-700 ring-1 ring-indigo-600/20'
+                                : 'bg-white border-slate-300 text-slate-600 hover:bg-slate-50'
+                            }`}
+                          >
+                            {typeOption === '防护赛' ? (
+                              <Shield className="w-3.5 h-3.5" />
+                            ) : (
+                              <Layers className="w-3.5 h-3.5" />
+                            )}
+                            <span>{typeOption}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  <div className="md:col-span-8">
                     <label className="block text-xs font-bold text-slate-700 mb-1.5">
                       主办单位
                     </label>
@@ -2579,7 +3044,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                       className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl focus:border-[#0284C7] focus:outline-none"
                     />
                   </div>
-                  <div className="md:col-span-3">
+                  <div className="md:col-span-4">
                     <label className="block text-xs font-bold text-slate-700 mb-1.5">
                       前台展示状态
                     </label>
@@ -3158,6 +3623,21 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                   {/* 右侧结构化字段网格 */}
                   <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-3 content-between">
                     <div className="p-3 rounded-xl bg-white border border-slate-200/80">
+                      <div className="text-[11px] text-slate-400">赛事类型</div>
+                      <div className="mt-1">
+                        <span
+                          className={`inline-flex items-center px-2.5 py-0.5 rounded-md text-xs font-bold border ${
+                            (viewingCompetitionDetail.competitionType || '防护赛') === '防护赛'
+                              ? 'bg-sky-50 text-[#0284C7] border-sky-200'
+                              : 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                          }`}
+                        >
+                          {viewingCompetitionDetail.competitionType || '防护赛'}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="p-3 rounded-xl bg-white border border-slate-200/80">
                       <div className="text-[11px] text-slate-400">赛事计算状态</div>
                       <div className="mt-1 inline-flex items-center gap-1.5 text-xs">
                         <span className={`w-2 h-2 rounded-full ${getStatusDotClass(detailStatus)}`} />
@@ -3183,6 +3663,13 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                     </div>
 
                     <div className="p-3 rounded-xl bg-white border border-slate-200/80">
+                      <div className="text-[11px] text-slate-400">创建时间</div>
+                      <div className="font-mono-num font-semibold text-slate-700 mt-1">
+                        {viewingCompetitionDetail.createdAt}
+                      </div>
+                    </div>
+
+                    <div className="p-3 rounded-xl bg-white border border-slate-200/80">
                       <div className="text-[11px] text-slate-400">开始时间（精确到时分秒）</div>
                       <div className="font-mono-num font-bold text-slate-900 mt-1">
                         {fromDatetimeLocalValue(viewingCompetitionDetail.startDate, '09:00:00')}
@@ -3196,17 +3683,10 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                       </div>
                     </div>
 
-                    <div className="p-3 rounded-xl bg-white border border-slate-200/80">
+                    <div className="sm:col-span-2 p-3 rounded-xl bg-white border border-slate-200/80">
                       <div className="text-[11px] text-slate-400">主办 / 承办单位</div>
                       <div className="font-bold text-slate-800 mt-1 line-clamp-1" title={viewingCompetitionDetail.organizer}>
                         {viewingCompetitionDetail.organizer || '“XX杯”全国网数智安全大赛组委会'}
-                      </div>
-                    </div>
-
-                    <div className="p-3 rounded-xl bg-white border border-slate-200/80">
-                      <div className="text-[11px] text-slate-400">创建时间</div>
-                      <div className="font-mono-num font-semibold text-slate-700 mt-1">
-                        {viewingCompetitionDetail.createdAt}
                       </div>
                     </div>
 

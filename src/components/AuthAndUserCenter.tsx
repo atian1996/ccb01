@@ -34,6 +34,8 @@ import {
   Calendar,
   Bell,
   Building2,
+  Layers,
+  Award,
 } from 'lucide-react';
 import {
   computeCompetitionStatus,
@@ -62,6 +64,18 @@ import type {
   VerificationApplicationRecord,
   VerificationAttachmentItem,
 } from './InstitutionAndContentManagement';
+import { WorksMyRegistrationsPanel } from './WorksMyRegistrationsPanel';
+import type {
+  WorksTeamRecord,
+  WorksRegistrationConfig,
+} from '../data/worksCompetitionData';
+import {
+  DEFAULT_USER_EXPERT_STATE,
+  type UserExpertCertState,
+  type ExpertProfilePayload,
+  type ExpertKeywordRow,
+} from '../data/expertAndReviewData';
+import { FrontendExpertCertificationTab } from './FrontendExpertCertificationTab';
 
 // ============================================================================
 // 站内消息中心（顶部铃铛下拉面板 + 个人中心“我的消息”TAB 100% 同步数据结构）
@@ -554,7 +568,7 @@ export const INITIAL_PLATFORM_MESSAGES: PlatformMessageItem[] = [
     id: 'msg-invite-advisor',
     title: '郭晨阳 邀请您担任指导教师',
     shortTitle: '郭晨阳邀请您担任指导教师',
-    desc: '邀请您加入【2027第六届“XX杯”高校网安拔尖人才冬季特训营暨资格邀请赛】的【北航网安冬训卓越战队】担任【指导教师】。',
+    desc: '邀请您加入【2026“XX杯”云原生与零信任架构安全攻防挑战赛】的【北航网安冬训卓越战队】担任【指导教师】。',
     time: '35分钟前',
     unread: true,
     category: 'invite',
@@ -3804,7 +3818,13 @@ export const StandaloneAuthPage: React.FC<{
 // ============================================================================
 export const StandaloneUserCenterPage: React.FC<{
   user: UserProfileData;
-  initialTab?: 'profile' | 'certification' | 'registrations' | 'competitions' | 'messages';
+  initialTab?:
+    | 'profile'
+    | 'certification'
+    | 'expert-cert'
+    | 'registrations'
+    | 'competitions'
+    | 'messages';
   onUpdateUser: (updated: UserProfileData) => void;
   onBackHome: () => void;
   onLogout: () => void;
@@ -3823,6 +3843,13 @@ export const StandaloneUserCenterPage: React.FC<{
   onSubmitVerificationApplication?: (
     record: Omit<VerificationApplicationRecord, 'id' | 'reviewStatus'>
   ) => void;
+  expertCertState?: UserExpertCertState;
+  onUpdateExpertCertState?: (next: UserExpertCertState) => void;
+  onSubmitExpertCertApplication?: (
+    payload: ExpertProfilePayload,
+    isChangeModification: boolean
+  ) => void;
+  onSaveExpertKeywords?: (rows: ExpertKeywordRow[], customKeywords: string[]) => void;
   messages?: PlatformMessageItem[];
   onMarkAllMessagesRead?: () => void;
   onMarkMessageRead?: (msgId: string) => void;
@@ -3830,6 +3857,12 @@ export const StandaloneUserCenterPage: React.FC<{
   onRejectInviteMessage?: (msg: PlatformMessageItem) => void;
   onGoToAdminBackend?: () => void;
   onDisbandTeamNotify?: (team: CaptainTeamRecord) => void;
+  worksTeams?: WorksTeamRecord[];
+  worksConfigs?: WorksRegistrationConfig[];
+  onUpdateWorksTeams?: (next: WorksTeamRecord[]) => void;
+  onEditWorksTeam?: (team: WorksTeamRecord) => void;
+  onDisbandWorksTeamNotify?: (team: WorksTeamRecord) => void;
+  initialRegistrationCategoryTab?: 'defense' | 'works';
 }> = ({
   user,
   initialTab = 'profile',
@@ -3848,6 +3881,10 @@ export const StandaloneUserCenterPage: React.FC<{
   registrationConfigs,
   onViewCompetitionDetail,
   onSubmitVerificationApplication,
+  expertCertState = DEFAULT_USER_EXPERT_STATE,
+  onUpdateExpertCertState = () => {},
+  onSubmitExpertCertApplication = () => {},
+  onSaveExpertKeywords = () => {},
   messages = INITIAL_PLATFORM_MESSAGES,
   onMarkAllMessagesRead,
   onMarkMessageRead,
@@ -3855,14 +3892,62 @@ export const StandaloneUserCenterPage: React.FC<{
   onRejectInviteMessage,
   onGoToAdminBackend,
   onDisbandTeamNotify,
+  worksTeams = [],
+  worksConfigs = [],
+  onUpdateWorksTeams,
+  onEditWorksTeam,
+  onDisbandWorksTeamNotify,
+  initialRegistrationCategoryTab = 'defense',
 }) => {
   const [activeTab, setActiveTab] = useState<
-    'profile' | 'certification' | 'registrations' | 'competitions' | 'messages'
+    'profile' | 'certification' | 'expert-cert' | 'registrations' | 'competitions' | 'messages'
   >(initialTab);
+  const [regCategoryTab, setRegCategoryTab] = useState<'defense' | 'works'>(
+    initialRegistrationCategoryTab
+  );
 
   useEffect(() => {
     setActiveTab(initialTab);
   }, [initialTab]);
+
+  useEffect(() => {
+    if (initialRegistrationCategoryTab) {
+      setRegCategoryTab(initialRegistrationCategoryTab);
+    }
+  }, [initialRegistrationCategoryTab]);
+
+  const myDefenseRegistrationsCount = React.useMemo(() => {
+    const isDefense = (compId: string) => {
+      const matched = competitions.find((c) => c.id === compId);
+      return matched?.competitionType ? matched.competitionType === '防护赛' : true;
+    };
+    return (
+      captainTeams.filter((t) => isTeamOwnedByUser(t, user) && isDefense(t.competitionId))
+        .length +
+      participatedTeams.filter((p) => isDefense(p.competitionId)).length
+    );
+  }, [captainTeams, participatedTeams, competitions, user]);
+
+  const myWorksRegistrationsCount = React.useMemo(() => {
+    const uname = (user.username || '').toLowerCase();
+    const ureal = user.name || '';
+    const uphone = user.phone || '';
+    const isWorks = (compId: string) => {
+      const matched = competitions.find((c) => c.id === compId);
+      return matched?.competitionType ? matched.competitionType === '作品赛' : true;
+    };
+    return worksTeams.filter((t) => {
+      if (t.status === 'disbanded' || !isWorks(t.competitionId)) return false;
+      const isCap =
+        t.captainUsername.toLowerCase() === uname ||
+        t.captainName === ureal ||
+        (Boolean(uphone) && t.captainPhone === uphone);
+      const isMem = t.members.some(
+        (m) => m.name === ureal || (Boolean(uphone) && m.phone === uphone)
+      );
+      return isCap || isMem;
+    }).length;
+  }, [worksTeams, competitions, user]);
 
   // “我的消息”页面内部筛选状态：分类Tab（全部 / 组队邀请 / 审核与反馈 / 系统通知）与角色视角筛选
   const [msgCategoryTab, setMsgCategoryTab] = useState<'all' | MessageCategoryTab>('all');
@@ -3897,6 +3982,7 @@ export const StandaloneUserCenterPage: React.FC<{
 
   const [snapshotDrawerItem, setSnapshotDrawerItem] = useState<{
     competitionTitle: string;
+    competitionType: '防护赛' | '作品赛';
     myRole: '队长' | '队员' | '指导教师';
     snapshot: TeamApprovedSnapshot;
   } | null>(null);
@@ -3908,6 +3994,7 @@ export const StandaloneUserCenterPage: React.FC<{
       id: string;
       competitionId: string;
       competitionTitle: string;
+      competitionType: '防护赛' | '作品赛';
       startDate: string;
       endDate: string;
       subTrackName: string;
@@ -3987,6 +4074,7 @@ export const StandaloneUserCenterPage: React.FC<{
         id: `my-comp-cap-${team.id}`,
         competitionId: team.competitionId,
         competitionTitle: comp?.title || team.competitionTitle,
+        competitionType: comp?.competitionType || '防护赛',
         startDate: comp?.startDate || '2026-06-01',
         endDate: comp?.endDate || '2026-11-25',
         subTrackName: snapshot.subTrackName,
@@ -4084,6 +4172,7 @@ export const StandaloneUserCenterPage: React.FC<{
           id: `my-comp-part-${pt.id}`,
           competitionId: pt.competitionId,
           competitionTitle: comp?.title || pt.competitionTitle,
+          competitionType: comp?.competitionType || '防护赛',
           startDate: comp?.startDate || '2025-10-01',
           endDate: comp?.endDate || '2025-12-20',
           subTrackName: fallbackSnapshot.subTrackName,
@@ -4338,6 +4427,7 @@ export const StandaloneUserCenterPage: React.FC<{
     user.identityType || 'student'
   );
   const [academicModalOpen, setAcademicModalOpen] = useState<'student' | 'teacher' | null>(null);
+  const [isModifyingAcademicCert, setIsModifyingAcademicCert] = useState(false);
 
   // 学生认证表单状态（所属院校、学历层次、专业、学号、入学时间、毕业时间（预计）、身份辅助证明[选填]）
   const [stuSchool, setStuSchool] = useState(user.university || '');
@@ -4412,8 +4502,11 @@ export const StandaloneUserCenterPage: React.FC<{
     setFiles((prev) => [...prev, ...nextItems]);
   };
 
-  // 点击模块二【去验证】或驳回后的【重新验证】（带着原数据回显到表单）
-  const handleOpenAcademicModal = (forceIdentity?: 'student' | 'teacher') => {
+  // 点击模块二【去验证】、驳回后的【重新验证】或已认证的【修改认证信息（需重新审核）】
+  const handleOpenAcademicModal = (
+    forceIdentity?: 'student' | 'teacher',
+    isModifyMode = false
+  ) => {
     if (!isAcademicPrereqMet) {
       const missingItems: string[] = [];
       if (!isRealNameDone) missingItems.push('实名认证');
@@ -4427,34 +4520,53 @@ export const StandaloneUserCenterPage: React.FC<{
     setStuFormError(null);
     setTeaFormError(null);
     const targetIdentity = forceIdentity || selectedIdentityRadio;
-    if (targetIdentity === 'student') {
-      // 回显原数据到表单，支持驳回后根据原因修改再提交
-      setStuSchool(user.university || '');
-      setStuEducation(
+    setSelectedIdentityRadio(targetIdentity);
+    setIsModifyingAcademicCert(isModifyMode);
+
+    // 同步预填学生与教师两套表单数据，方便修改认证信息时在弹窗顶部切换身份
+    const isCurrentlyStudent = (user.identityType || 'student') === 'student';
+    setStuSchool(user.university || '');
+    setStuEducation(
+      isCurrentlyStudent &&
         user.educationLevel &&
-          ['专科', '本科', '硕士', '博士及以上'].includes(user.educationLevel)
-          ? user.educationLevel
-          : '本科'
-      );
-      setStuMajor(user.majorOrDept || '');
-      setStuStudentId(user.studentId || '');
-      setStuEnrollDate(user.enrollmentDate || '2024-09');
-      setStuGradDate(user.graduationDate || '2028-06');
-      setStuManualFiles(user.studentProofFiles || []);
-      setAcademicModalOpen('student');
-    } else {
-      setTeaSchool(user.university || '');
-      setTeaDept(user.majorOrDept || '');
-      setTeaMajor(user.teacherMajor || '网络空间安全');
-      setTeaEducation(
+        ['专科', '本科', '硕士', '博士及以上'].includes(user.educationLevel)
+        ? user.educationLevel
+        : '本科'
+    );
+    setStuMajor(isCurrentlyStudent ? user.majorOrDept || '' : '');
+    setStuStudentId(isCurrentlyStudent ? user.studentId || '' : '');
+    setStuEnrollDate(user.enrollmentDate || '2024-09');
+    setStuGradDate(user.graduationDate || '2028-06');
+    setStuManualFiles(isCurrentlyStudent ? user.studentProofFiles || [] : []);
+
+    setTeaSchool(user.university || '');
+    setTeaDept(!isCurrentlyStudent ? user.majorOrDept || '' : '');
+    setTeaMajor(user.teacherMajor || '网络空间安全');
+    setTeaEducation(
+      !isCurrentlyStudent &&
         user.educationLevel &&
-          ['专科', '本科', '硕士', '博士及以上'].includes(user.educationLevel)
-          ? user.educationLevel
-          : '博士及以上'
-      );
-      setTeaStaffId(user.studentId || '');
-      setAcademicModalOpen('teacher');
-    }
+        ['专科', '本科', '硕士', '博士及以上'].includes(user.educationLevel)
+        ? user.educationLevel
+        : '博士及以上'
+    );
+    setTeaStaffId(!isCurrentlyStudent ? user.studentId || '' : '');
+    setTeaFiles([]);
+
+    setAcademicModalOpen(targetIdentity);
+  };
+
+  const handleCloseAcademicModal = () => {
+    setAcademicModalOpen(null);
+    setIsModifyingAcademicCert(false);
+    setStuFormError(null);
+    setTeaFormError(null);
+  };
+
+  const handleSwitchAcademicModalIdentity = (nextIdentity: 'student' | 'teacher') => {
+    setStuFormError(null);
+    setTeaFormError(null);
+    setSelectedIdentityRadio(nextIdentity);
+    setAcademicModalOpen(nextIdentity);
   };
 
   // 学生认证【提交审核】 -> 状态变为“审核中”（橙色），直接将数据推送到该院校绑定的【高校管理员】后台
@@ -4551,6 +4663,7 @@ export const StandaloneUserCenterPage: React.FC<{
       detail: `院校：${stuSchool}，学历：${stuEducation}，专业：${stuMajor.trim()}，学号：${stuStudentId.trim()}，入学-毕业：${stuEnrollDate} 至 ${stuGradDate}`,
     });
     setAcademicModalOpen(null);
+    setIsModifyingAcademicCert(false);
   };
 
   // 教师认证表单提交（直接变为“审核中”，并推送至后台【认证管理 -> 教师认证】）
@@ -4638,6 +4751,7 @@ export const StandaloneUserCenterPage: React.FC<{
       detail: `学校：${teaSchool}，院系：${teaDept.trim()}，专业：${teaMajor.trim()}，学历：${teaEducation}，教工号：${teaStaffId.trim()}，附件数：${teaFiles.length}，状态已更新为【审核中】`,
     });
     setAcademicModalOpen(null);
+    setIsModifyingAcademicCert(false);
   };
 
   // 高校管理员认证申请状态与逻辑
@@ -4725,6 +4839,8 @@ export const StandaloneUserCenterPage: React.FC<{
                 ? '个人信息'
                 : activeTab === 'certification'
                 ? '用户认证'
+                : activeTab === 'expert-cert'
+                ? '专家认证'
                 : activeTab === 'registrations'
                 ? '我的报名'
                 : activeTab === 'competitions'
@@ -4796,14 +4912,10 @@ export const StandaloneUserCenterPage: React.FC<{
             {[
               { id: 'profile', label: '个人信息', icon: User },
               { id: 'certification', label: '用户认证', icon: BadgeCheck },
+              { id: 'expert-cert', label: '专家认证', icon: Award },
               {
                 id: 'registrations',
-                label: `我的报名 (${
-                  captainTeams.filter((t) => isTeamOwnedByUser(t, user)).length +
-                  (user.username === 'linyuanhang' || user.name === '林远航'
-                    ? participatedTeams.length
-                    : 0)
-                })`,
+                label: `我的报名 (${myDefenseRegistrationsCount + myWorksRegistrationsCount})`,
                 icon: FileText,
               },
               {
@@ -5412,7 +5524,7 @@ export const StandaloneUserCenterPage: React.FC<{
                   {isAcademicPrereqMet && user.academicStatus === 'verified' && (
                     <button
                       type="button"
-                      onClick={() => handleOpenAcademicModal(user.identityType || 'student')}
+                      onClick={() => handleOpenAcademicModal(user.identityType || 'student', true)}
                       className="px-3.5 py-1.5 bg-slate-100 hover:bg-sky-50 hover:text-[#0284C7] border border-slate-200 text-slate-600 text-xs font-bold rounded-lg cursor-pointer transition-colors"
                     >
                       修改认证信息（需重新审核）
@@ -5943,23 +6055,108 @@ export const StandaloneUserCenterPage: React.FC<{
             </div>
           )}
 
-          {/* Tab 3：我的报名（四页面完整闭环：我发起的[队长视角] / 我参与的[队员与指导教师视角]） */}
-          {activeTab === 'registrations' && (
-            <MyRegistrationsClosedLoopModule
-              currentUser={user}
-              captainTeams={captainTeams}
-              onUpdateCaptainTeams={onUpdateCaptainTeams}
-              participatedTeams={participatedTeams}
-              onUpdateParticipatedTeams={onUpdateParticipatedTeams}
-              platformUsers={platformUsers}
-              competitions={competitions}
-              registrationConfigs={registrationConfigs}
-              onContinueEditDraft={onContinueEditDraft}
-              onJumpToCertification={() => setActiveTab('certification')}
-              initialRoleViewTab={registrationRoleTab}
-              onRoleViewTabChange={setRegistrationRoleTab}
-              onDisbandTeamNotify={onDisbandTeamNotify}
+          {/* Tab 2.5：专家认证（位于“用户认证”下方，含专家认证状态区 + 赛事关键词配置区） */}
+          {activeTab === 'expert-cert' && (
+            <FrontendExpertCertificationTab
+              user={user}
+              expertState={expertCertState}
+              enabledSchools={enabledSchools}
+              onUpdateUser={onUpdateUser}
+              onUpdateExpertState={onUpdateExpertCertState}
+              onSubmitExpertApplication={onSubmitExpertCertApplication}
+              onSaveExpertKeywords={onSaveExpertKeywords}
+              onJumpToTab={(tab) => setActiveTab(tab)}
             />
+          )}
+
+          {/* Tab 3：我的报名（统一顶部标题栏与外层卡片，下方一级大Tab：防护赛报名 | 作品赛报名，二级Tab布局完全一致） */}
+          {activeTab === 'registrations' && (
+            <div className="bg-white rounded-xl border border-slate-200 shadow-2xs p-6 space-y-5">
+              {/* 顶部标题栏（与其他 Tab 保持完全一致排版） */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-100">
+                <div>
+                  <h2 className="text-xl font-bold text-slate-900">我的报名</h2>
+                  <p className="text-xs text-slate-500 mt-1">
+                    管理我作为队长发起的战队，或处理我作为队员/指导教师收到的组队邀请
+                  </p>
+                </div>
+              </div>
+
+              {/* 一级大 Tab：防护赛报名 | 作品赛报名 */}
+              <div className="flex items-center gap-6 border-b border-slate-200">
+                <button
+                  type="button"
+                  onClick={() => setRegCategoryTab('defense')}
+                  className={`pb-3 px-1 text-sm font-bold flex items-center gap-2 border-b-2 -mb-px transition-colors cursor-pointer ${
+                    regCategoryTab === 'defense'
+                      ? 'border-[#0284C7] text-[#0284C7]'
+                      : 'border-transparent text-slate-500 hover:text-slate-900'
+                  }`}
+                >
+                  <Shield className="w-4 h-4" />
+                  <span>防护赛报名</span>
+                  <span
+                    className={`text-xs font-mono-num px-2 py-0.5 rounded-full ${
+                      regCategoryTab === 'defense'
+                        ? 'bg-sky-50 text-[#0284C7] border border-sky-200'
+                        : 'bg-slate-100 text-slate-500'
+                    }`}
+                  >
+                    {myDefenseRegistrationsCount}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRegCategoryTab('works')}
+                  className={`pb-3 px-1 text-sm font-bold flex items-center gap-2 border-b-2 -mb-px transition-colors cursor-pointer ${
+                    regCategoryTab === 'works'
+                      ? 'border-[#0284C7] text-[#0284C7]'
+                      : 'border-transparent text-slate-500 hover:text-slate-900'
+                  }`}
+                >
+                  <Layers className="w-4 h-4" />
+                  <span>作品赛报名</span>
+                  <span
+                    className={`text-xs font-mono-num px-2 py-0.5 rounded-full ${
+                      regCategoryTab === 'works'
+                        ? 'bg-sky-50 text-[#0284C7] border border-sky-200'
+                        : 'bg-slate-100 text-slate-500'
+                    }`}
+                  >
+                    {myWorksRegistrationsCount}
+                  </span>
+                </button>
+              </div>
+
+              {regCategoryTab === 'defense' ? (
+                <MyRegistrationsClosedLoopModule
+                  currentUser={user}
+                  captainTeams={captainTeams}
+                  onUpdateCaptainTeams={onUpdateCaptainTeams}
+                  participatedTeams={participatedTeams}
+                  onUpdateParticipatedTeams={onUpdateParticipatedTeams}
+                  platformUsers={platformUsers}
+                  competitions={competitions}
+                  registrationConfigs={registrationConfigs}
+                  onContinueEditDraft={onContinueEditDraft}
+                  onJumpToCertification={() => setActiveTab('certification')}
+                  initialRoleViewTab={registrationRoleTab}
+                  onRoleViewTabChange={setRegistrationRoleTab}
+                  onDisbandTeamNotify={onDisbandTeamNotify}
+                  embeddedInParentCard
+                />
+              ) : (
+                <WorksMyRegistrationsPanel
+                  currentUser={user}
+                  worksTeams={worksTeams}
+                  onUpdateWorksTeams={onUpdateWorksTeams || (() => {})}
+                  onEditWorksTeam={onEditWorksTeam || (() => {})}
+                  onDisbandWorksTeamNotify={onDisbandWorksTeamNotify}
+                  competitions={competitions}
+                  worksConfigs={worksConfigs}
+                />
+              )}
+            </div>
           )}
 
           {/* Tab 4：我的竞赛（准入规则收紧：仅展示通过秘书处终审、状态为【报名成功】的最终参赛队伍档案） */}
@@ -5981,6 +6178,7 @@ export const StandaloneUserCenterPage: React.FC<{
                     <thead>
                       <tr className="bg-slate-50 border-b border-slate-200 text-xs font-bold text-slate-600">
                         <th className="py-3.5 px-4 min-w-[200px]">赛事名称</th>
+                        <th className="py-3.5 px-4 whitespace-nowrap">赛事类型</th>
                         <th className="py-3.5 px-4 whitespace-nowrap">起止时间</th>
                         <th className="py-3.5 px-4 whitespace-nowrap">赛事状态</th>
                         <th className="py-3.5 px-4 whitespace-nowrap">参赛队伍名称</th>
@@ -5998,7 +6196,20 @@ export const StandaloneUserCenterPage: React.FC<{
                             </div>
                           </td>
 
-                          {/* 2. 起止时间 */}
+                          {/* 2. 赛事类型 */}
+                          <td className="py-4 px-4 align-middle whitespace-nowrap">
+                            <span
+                              className={`inline-flex items-center px-2.5 py-0.5 rounded-md text-xs font-bold border ${
+                                item.competitionType === '防护赛'
+                                  ? 'bg-sky-50 text-[#0284C7] border-sky-200'
+                                  : 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                              }`}
+                            >
+                              {item.competitionType}
+                            </span>
+                          </td>
+
+                          {/* 3. 起止时间 */}
                           <td className="py-4 px-4 align-middle whitespace-nowrap font-mono-num text-xs text-slate-600">
                             <div>{item.startDate}</div>
                             <div className="text-slate-400">至 {item.endDate}</div>
@@ -6064,6 +6275,7 @@ export const StandaloneUserCenterPage: React.FC<{
                                 onClick={() =>
                                   setSnapshotDrawerItem({
                                     competitionTitle: item.competitionTitle,
+                                    competitionType: item.competitionType,
                                     myRole: item.myRole,
                                     snapshot: item.snapshot,
                                   })
@@ -6638,13 +6850,25 @@ export const StandaloneUserCenterPage: React.FC<{
                     </div>
                   </div>
 
-                  {/* 赛事名称、所属院校、报名时间等完整字段 */}
+                  {/* 赛事名称、赛事类型、所属院校、报名时间等完整字段 */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
                       <span className="text-slate-400 block mb-1">赛事名称</span>
                       <span className="font-bold text-slate-900 text-xs sm:text-sm">
                         {snapshotDrawerItem.snapshot.competitionTitle ||
                           snapshotDrawerItem.competitionTitle}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-slate-400 block mb-1">赛事类型</span>
+                      <span
+                        className={`inline-flex items-center px-2.5 py-0.5 rounded-md text-xs font-bold border ${
+                          snapshotDrawerItem.competitionType === '防护赛'
+                            ? 'bg-sky-50 text-[#0284C7] border-sky-200'
+                            : 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                        }`}
+                      >
+                        {snapshotDrawerItem.competitionType}
                       </span>
                     </div>
                     <div>
@@ -7113,14 +7337,22 @@ export const StandaloneUserCenterPage: React.FC<{
           5. 毕业时间（预计）（年月选择器 YYYY-MM，必填，必须晚于入学时间）
           6. 身份辅助证明（选填：支持上传学生证内页或其他证明材料，限制格式 jpg/png/pdf，限制大小 5MB 以内）
          ===================================================================== */}
-      {academicModalOpen === 'student' && (
+      {academicModalOpen && (
         <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
           <div className="bg-white rounded-2xl border border-slate-200 max-w-lg w-full overflow-hidden shadow-2xl my-8">
             <div className="px-6 py-4 bg-gradient-to-r from-[#0369A1] to-[#0284C7] text-white flex items-center justify-between">
-              <span className="font-bold text-base">参赛学生 — 学生认证</span>
+              <span className="font-bold text-base">
+                {isModifyingAcademicCert
+                  ? `修改认证信息 — ${
+                      academicModalOpen === 'student' ? '学生认证' : '教师认证'
+                    }`
+                  : academicModalOpen === 'student'
+                  ? '参赛学生 — 学生认证'
+                  : '指导教师 — 教师资格认证'}
+              </span>
               <button
                 type="button"
-                onClick={() => setAcademicModalOpen(null)}
+                onClick={handleCloseAcademicModal}
                 className="text-white/80 hover:text-white cursor-pointer"
               >
                 <X className="w-5 h-5" />
@@ -7128,22 +7360,83 @@ export const StandaloneUserCenterPage: React.FC<{
             </div>
 
             <div className="p-6 space-y-4">
-              {user.academicStatus === 'rejected' && user.academicRejectReason && (
-                <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 space-y-1">
-                  <div className="font-bold flex items-center gap-1.5">
-                    <AlertTriangle className="w-3.5 h-3.5 text-red-600 shrink-0" />
-                    <span>上次审核驳回原因（已为您回显原填报数据，请修改后重新提交）：</span>
+              {/* 修改认证信息时：顶部先单选选择进行“学生认证”还是“教师认证”，下方根据选择动态渲染表单 */}
+              {isModifyingAcademicCert && (
+                <div className="p-3.5 rounded-xl bg-sky-50/70 border border-sky-200 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-slate-800">
+                      认证身份类型 <span className="text-red-500">*</span>
+                    </span>
+                    <span className="text-[11px] text-[#0369A1]">
+                      修改提交后需重新审核
+                    </span>
                   </div>
-                  <p className="pl-5 text-red-800">{user.academicRejectReason}</p>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <label
+                      className={`flex items-start gap-2.5 p-2.5 rounded-lg border cursor-pointer transition-colors ${
+                        academicModalOpen === 'student'
+                          ? 'bg-white border-[#0284C7] ring-1 ring-[#0284C7]/25'
+                          : 'bg-white/70 border-slate-200 hover:border-sky-300'
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="modifyAcademicIdentityType"
+                        checked={academicModalOpen === 'student'}
+                        onChange={() => handleSwitchAcademicModalIdentity('student')}
+                        className="mt-0.5 text-[#0284C7] focus:ring-[#0284C7]"
+                      />
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-slate-900">学生认证</div>
+                        <div className="text-[11px] text-slate-500 mt-0.5">
+                          填报参赛学生学籍信息
+                        </div>
+                      </div>
+                    </label>
+
+                    <label
+                      className={`flex items-start gap-2.5 p-2.5 rounded-lg border cursor-pointer transition-colors ${
+                        academicModalOpen === 'teacher'
+                          ? 'bg-white border-[#0284C7] ring-1 ring-[#0284C7]/25'
+                          : 'bg-white/70 border-slate-200 hover:border-sky-300'
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="modifyAcademicIdentityType"
+                        checked={academicModalOpen === 'teacher'}
+                        onChange={() => handleSwitchAcademicModalIdentity('teacher')}
+                        className="mt-0.5 text-[#0284C7] focus:ring-[#0284C7]"
+                      />
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-slate-900">教师认证</div>
+                        <div className="text-[11px] text-slate-500 mt-0.5">
+                          填报指导教师资质信息
+                        </div>
+                      </div>
+                    </label>
+                  </div>
                 </div>
               )}
 
-              {stuFormError && (
-                <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 flex items-start gap-2">
-                  <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
-                  <span>{stuFormError}</span>
-                </div>
-              )}
+              {academicModalOpen === 'student' ? (
+                <>
+                  {user.academicStatus === 'rejected' && user.academicRejectReason && (
+                    <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 space-y-1">
+                      <div className="font-bold flex items-center gap-1.5">
+                        <AlertTriangle className="w-3.5 h-3.5 text-red-600 shrink-0" />
+                        <span>上次审核驳回原因（已为您回显原填报数据，请修改后重新提交）：</span>
+                      </div>
+                      <p className="pl-5 text-red-800">{user.academicRejectReason}</p>
+                    </div>
+                  )}
+
+                  {stuFormError && (
+                    <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 flex items-start gap-2">
+                      <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                      <span>{stuFormError}</span>
+                    </div>
+                  )}
 
               <form onSubmit={handleStudentSubmitAudit} className="space-y-4">
                 {/* 实名信息只读带出提示 */}
@@ -7357,7 +7650,7 @@ export const StandaloneUserCenterPage: React.FC<{
                 <div className="flex justify-end gap-3 pt-2">
                   <button
                     type="button"
-                    onClick={() => setAcademicModalOpen(null)}
+                    onClick={handleCloseAcademicModal}
                     className="px-4 py-2 text-xs text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer"
                   >
                     取消
@@ -7370,35 +7663,29 @@ export const StandaloneUserCenterPage: React.FC<{
                   </button>
                 </div>
               </form>
-            </div>
-          </div>
-        </div>
-      )}
+                </>
+              ) : (
+                <form onSubmit={handleTeacherSubmit} className="space-y-4">
+                  {/* 实名信息只读带出提示 */}
+                  <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 flex items-center justify-between text-xs">
+                    <div>
+                      <span className="text-slate-500">申请人姓名：</span>
+                      <span className="font-bold text-slate-900">{user.name || '林远航'}</span>
+                    </div>
+                    <div className="font-mono text-slate-500">
+                      {(user.idCard || '110108200305162819').replace(
+                        /^(\d{6})\d{8}(\w{4})$/,
+                        '$1********$2'
+                      )}
+                    </div>
+                  </div>
 
-      {/* =====================================================================
-          弹窗 C2：教师认证表单弹窗（防抖必选学校 + 院系/部门 + 教工号 + 证明材料上传）
-         ===================================================================== */}
-      {academicModalOpen === 'teacher' && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl border border-slate-200 max-w-lg w-full overflow-hidden shadow-2xl my-8">
-            <div className="px-6 py-4 bg-gradient-to-r from-[#0369A1] to-[#0284C7] text-white flex items-center justify-between">
-              <span className="font-bold text-base">指导教师 — 教师资格认证</span>
-              <button
-                type="button"
-                onClick={() => setAcademicModalOpen(null)}
-                className="text-white/80 hover:text-white cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <form onSubmit={handleTeacherSubmit} className="p-6 space-y-4">
-              {teaFormError && (
-                <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 flex items-start gap-2">
-                  <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
-                  <span>{teaFormError}</span>
-                </div>
-              )}
+                  {teaFormError && (
+                    <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 flex items-start gap-2">
+                      <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                      <span>{teaFormError}</span>
+                    </div>
+                  )}
 
               {/* 学校 */}
               <div>
@@ -7580,7 +7867,7 @@ export const StandaloneUserCenterPage: React.FC<{
               <div className="flex justify-end gap-3 pt-2">
                 <button
                   type="button"
-                  onClick={() => setAcademicModalOpen(null)}
+                  onClick={handleCloseAcademicModal}
                   className="px-4 py-2 text-xs text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer"
                 >
                   取消
@@ -7589,10 +7876,12 @@ export const StandaloneUserCenterPage: React.FC<{
                   type="submit"
                   className="px-6 py-2.5 bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold rounded-lg cursor-pointer"
                 >
-                  提交
+                  提交审核
                 </button>
               </div>
             </form>
+              )}
+            </div>
           </div>
         </div>
       )}

@@ -38,7 +38,10 @@ import {
   HelpCircle,
   Phone,
   Mail,
-  MapPin
+  MapPin,
+  GripVertical,
+  ArrowUp,
+  ArrowDown,
 } from 'lucide-react';
 import {
   NOTICE_ITEMS,
@@ -56,6 +59,10 @@ import {
   type HomeBannerConfig,
   type DivisionRecord,
 } from '../data/competitionData';
+import {
+  INITIAL_PAST_REVIEWS,
+  type PastReviewItem,
+} from '../data/excellentWorksData';
 import {
   getEffectiveUserStatus,
   resolveTeamAuditStages,
@@ -5570,12 +5577,11 @@ export const AdminVerificationManagement: React.FC<AdminVerificationManagementPr
   const [dateStart, setDateStart] = useState('');
   const [dateEnd, setDateEnd] = useState('');
 
-  // 查看材料与审核详情弹窗 + 独立附件预览弹窗
+  // 查看材料与审核详情弹窗 + 当前预览附件索引
   const [inspectingRecord, setInspectingRecord] = useState<VerificationApplicationRecord | null>(
     null
   );
-  const [previewingAttachment, setPreviewingAttachment] =
-    useState<VerificationAttachmentItem | null>(null);
+  const [activeAttachmentIdx, setActiveAttachmentIdx] = useState(0);
 
   // 驳回原因填写弹窗
   const [rejectingRecord, setRejectingRecord] = useState<VerificationApplicationRecord | null>(
@@ -5699,7 +5705,7 @@ export const AdminVerificationManagement: React.FC<AdminVerificationManagementPr
 
   const handleOpenInspectModal = (rec: VerificationApplicationRecord) => {
     setInspectingRecord(rec);
-    setPreviewingAttachment(null);
+    setActiveAttachmentIdx(0);
   };
 
   const handleDownloadAttachment = (att: VerificationAttachmentItem) => {
@@ -6112,6 +6118,9 @@ export const AdminVerificationManagement: React.FC<AdminVerificationManagementPr
     }
     return [];
   }, [inspectingRecord]);
+
+  const activeAttachment =
+    inspectingAttachments[activeAttachmentIdx] || inspectingAttachments[0] || null;
 
   return (
     <div className="space-y-5">
@@ -6675,38 +6684,20 @@ export const AdminVerificationManagement: React.FC<AdminVerificationManagementPr
         </div>
       </div>
 
-      {/* 弹窗 1：查看认证申请详情弹窗（紧凑规整纵向排版，无内嵌大图预览，点击【预览】打开独立预览弹窗） */}
+      {/* 弹窗 1：查看认证申请材料与详情弹窗 */}
       {inspectingRecord && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4 overflow-y-auto">
-          <div className="bg-white border border-slate-200 rounded-2xl max-w-3xl w-full overflow-hidden shadow-2xl my-8">
-            {/* 顶部弹窗标题栏 */}
-            <div className="px-6 py-4 bg-gradient-to-r from-slate-50 via-sky-50/50 to-slate-50 border-b border-slate-200 flex items-center justify-between gap-4">
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs text-[#0284C7] font-bold">
-                    {inspectingRecord.applicantType === 'student'
-                      ? '学生认证核验详情单（高校管理员端）'
-                      : inspectingRecord.applicantType === 'univ_admin'
-                      ? '高校管理员资质认证核验单（组委会/秘书处端）'
-                      : '高校指导教师资格人工认证核验单'}
-                  </span>
-                  <span
-                    className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
-                      inspectingRecord.reviewStatus === 'approved'
-                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                        : inspectingRecord.reviewStatus === 'pending'
-                        ? 'bg-amber-50 text-amber-700 border-amber-200'
-                        : 'bg-red-50 text-red-600 border-red-200'
-                    }`}
-                  >
-                    {inspectingRecord.reviewStatus === 'approved'
-                      ? '已通过'
-                      : inspectingRecord.reviewStatus === 'pending'
-                      ? '待审核'
-                      : '已驳回'}
-                  </span>
+          <div className="bg-white border border-slate-200 rounded-2xl max-w-4xl w-full p-6 shadow-2xl space-y-5 my-8">
+            <div className="flex items-center justify-between pb-4 border-b border-slate-200">
+              <div>
+                <div className="text-xs text-[#0284C7] font-bold">
+                  {inspectingRecord.applicantType === 'student'
+                    ? '学生认证核验详情单（高校管理员端）'
+                    : inspectingRecord.applicantType === 'univ_admin'
+                    ? '高校管理员资质认证核验单（组委会/秘书处端）'
+                    : '高校指导教师资格人工认证核验单'}
                 </div>
-                <h3 className="text-base sm:text-lg font-extrabold text-slate-900 mt-1 truncate">
+                <h3 className="text-lg font-extrabold text-slate-900 mt-1">
                   申请人：{inspectingRecord.realName}（{inspectingRecord.university} ·{' '}
                   {inspectingRecord.applicantType === 'univ_admin'
                     ? '高校管理员认证'
@@ -6718,92 +6709,83 @@ export const AdminVerificationManagement: React.FC<AdminVerificationManagementPr
               </div>
               <button
                 type="button"
-                onClick={() => {
-                  setPreviewingAttachment(null);
-                  setInspectingRecord(null);
-                }}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 cursor-pointer shrink-0"
+                onClick={() => setInspectingRecord(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            {/* 弹窗主体内容区 */}
-            <div className="p-6 space-y-5 max-h-[75vh] overflow-y-auto text-xs">
-              {/* 一、申报核心字段明细 */}
-              <div className="bg-slate-50/80 border border-slate-200/90 rounded-xl p-4 sm:p-5 space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-200/80">
-                  <span className="text-slate-800 font-extrabold text-xs sm:text-sm">
-                    一、
-                    {inspectingRecord.applicantType === 'student'
-                      ? '学生认证完整信息'
-                      : inspectingRecord.applicantType === 'univ_admin'
-                      ? '高校管理员申请完整信息'
-                      : '实名与院校申报完整信息'}
-                  </span>
-                  <span className="text-[11px] text-slate-500 font-mono">
-                    提交时间：{inspectingRecord.submittedAt}
-                  </span>
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-5 text-xs">
+              {/* 左侧：申报核心字段明细 */}
+              <div className="md:col-span-5 bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
+                <div className="text-slate-700 font-bold pb-2 border-b border-slate-200">
+                  一、
+                  {inspectingRecord.applicantType === 'student'
+                    ? '学生认证完整信息'
+                    : inspectingRecord.applicantType === 'univ_admin'
+                    ? '高校管理员申请完整信息'
+                    : '实名与院校申报完整信息'}
                 </div>
 
                 {inspectingRecord.applicantType === 'student' ? (
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-x-5 gap-y-3.5">
-                    <div className="bg-white p-3 rounded-lg border border-slate-200/70">
-                      <span className="text-slate-400 block mb-0.5">真实姓名</span>
-                      <span className="text-emerald-600 font-bold text-xs sm:text-sm">
+                  <div className="space-y-2.5">
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500">真实姓名</span>
+                      <span className="text-emerald-600 font-bold">
                         {inspectingRecord.realName} ✓
                       </span>
                     </div>
-                    <div className="bg-white p-3 rounded-lg border border-slate-200/70">
-                      <span className="text-slate-400 block mb-0.5">居民身份证号</span>
-                      <span className="text-slate-800 font-mono font-bold">
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500">居民身份证号</span>
+                      <span className="text-slate-800 font-mono">
                         {inspectingRecord.idCard}
                       </span>
                     </div>
-                    <div className="bg-white p-3 rounded-lg border border-slate-200/70">
-                      <span className="text-slate-400 block mb-0.5">申请人账号</span>
-                      <span className="text-slate-800 font-mono font-bold">
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500">申请人账号</span>
+                      <span className="text-slate-800 font-mono">
                         {inspectingRecord.username}
                       </span>
                     </div>
-                    <div className="bg-white p-3 rounded-lg border border-slate-200/70">
-                      <span className="text-slate-400 block mb-0.5">绑定手机号</span>
-                      <span className="text-slate-800 font-mono font-bold">
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500">绑定手机号</span>
+                      <span className="text-slate-800 font-mono">
                         {inspectingRecord.phone}
                       </span>
                     </div>
-                    <div className="sm:col-span-2 bg-white p-3 rounded-lg border border-slate-200/70">
-                      <span className="text-slate-400 block mb-0.5">电子邮箱</span>
-                      <span className="text-slate-800 font-mono font-bold truncate block">
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500">电子邮箱</span>
+                      <span className="text-slate-800 font-mono">
                         {inspectingRecord.email}
                       </span>
                     </div>
-                    <div className="sm:col-span-2 bg-white p-3 rounded-lg border border-slate-200/70">
-                      <span className="text-slate-400 block mb-0.5">所属院校</span>
-                      <span className="text-slate-900 font-extrabold text-xs sm:text-sm">
+                    <div className="flex flex-col gap-0.5 pt-2 border-t border-slate-200">
+                      <span className="text-slate-500">所属院校</span>
+                      <span className="text-slate-900 font-bold">
                         {inspectingRecord.university}（院校代码：{inspectingRecord.institutionCode}）
                       </span>
                     </div>
-                    <div className="bg-white p-3 rounded-lg border border-slate-200/70">
-                      <span className="text-slate-400 block mb-0.5">学历层次</span>
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500">学历层次</span>
                       <span className="text-[#0284C7] font-bold">
                         {resolveRecordTrainingLevel(inspectingRecord)}
                       </span>
                     </div>
-                    <div className="bg-white p-3 rounded-lg border border-slate-200/70">
-                      <span className="text-slate-400 block mb-0.5">就读专业</span>
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500">就读专业</span>
                       <span className="text-slate-800 font-bold">
                         {inspectingRecord.majorOrDept}
                       </span>
                     </div>
-                    <div className="bg-white p-3 rounded-lg border border-slate-200/70">
-                      <span className="text-slate-400 block mb-0.5">学号</span>
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500">学号</span>
                       <span className="text-slate-800 font-mono font-bold">
                         {inspectingRecord.studentOrStaffId}
                       </span>
                     </div>
-                    <div className=" bg-white p-3 rounded-lg border border-slate-200/70">
-                      <span className="text-slate-400 block mb-0.5">入学 - 预计毕业时间</span>
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500">入学 - 预计毕业时间</span>
                       <span className="text-slate-900 font-mono font-bold">
                         {inspectingRecord.enrollmentDate || '2024-09'} 至{' '}
                         {inspectingRecord.graduationDate || '2028-06'}
@@ -6811,65 +6793,59 @@ export const AdminVerificationManagement: React.FC<AdminVerificationManagementPr
                     </div>
                   </div>
                 ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-x-5 gap-y-3.5">
-                    <div className="bg-white p-3 rounded-lg border border-slate-200/70">
-                      <span className="text-slate-400 block mb-0.5">真实姓名</span>
-                      <span className="text-emerald-600 font-bold text-xs sm:text-sm">
+                  <div className="space-y-2.5">
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500">真实姓名</span>
+                      <span className="text-emerald-600 font-bold">
                         {inspectingRecord.realName} ✓
                       </span>
                     </div>
-                    <div className="bg-white p-3 rounded-lg border border-slate-200/70">
-                      <span className="text-slate-400 block mb-0.5">居民身份证号</span>
-                      <span className="text-slate-800 font-mono font-bold">
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500">居民身份证号</span>
+                      <span className="text-slate-800 font-mono">
                         {inspectingRecord.idCard}
                       </span>
                     </div>
-                    <div className="bg-white p-3 rounded-lg border border-slate-200/70">
-                      <span className="text-slate-400 block mb-0.5">申请人账号</span>
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500">申请人账号</span>
                       <span className="text-slate-900 font-mono font-bold">
                         {inspectingRecord.username}
                       </span>
                     </div>
-                    <div className="bg-white p-3 rounded-lg border border-slate-200/70">
-                      <span className="text-slate-400 block mb-0.5">绑定手机号</span>
-                      <span className="text-slate-800 font-mono font-bold">
-                        {inspectingRecord.phone}
-                      </span>
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500">绑定手机号</span>
+                      <span className="text-slate-800 font-mono">{inspectingRecord.phone}</span>
                     </div>
-                    <div className="sm:col-span-2 bg-white p-3 rounded-lg border border-slate-200/70">
-                      <span className="text-slate-400 block mb-0.5">电子邮箱</span>
-                      <span className="text-slate-800 font-mono font-bold truncate block">
-                        {inspectingRecord.email}
-                      </span>
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500">电子邮箱</span>
+                      <span className="text-slate-800 font-mono">{inspectingRecord.email}</span>
                     </div>
-                    <div className="sm:col-span-2 bg-white p-3 rounded-lg border border-slate-200/70">
-                      <span className="text-slate-400 block mb-0.5">
-                        申报高等院校（含教育部10位标识码）
-                      </span>
-                      <span className="text-slate-900 font-extrabold text-xs sm:text-sm">
+                    <div className="flex flex-col gap-0.5 pt-2 border-t border-slate-200">
+                      <span className="text-slate-500">申报高等院校（含教育部10位标识码）</span>
+                      <span className="text-slate-900 font-bold">
                         {inspectingRecord.university}（{inspectingRecord.institutionCode}）
                       </span>
                     </div>
-                    <div className="bg-white p-3 rounded-lg border border-slate-200/70">
-                      <span className="text-slate-400 block mb-0.5">教师教工号</span>
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500">教师教工号</span>
                       <span className="text-[#0284C7] font-mono font-bold">
                         {inspectingRecord.studentOrStaffId}
                       </span>
                     </div>
-                    <div className="bg-white p-3 rounded-lg border border-slate-200/70">
-                      <span className="text-slate-400 block mb-0.5">所属院系/部门</span>
-                      <span className="text-slate-800 font-bold">
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500">所属院系/部门</span>
+                      <span className="text-slate-800 font-semibold">
                         {inspectingRecord.majorOrDept}
                       </span>
                     </div>
-                    <div className="bg-white p-3 rounded-lg border border-slate-200/70">
-                      <span className="text-slate-400 block mb-0.5">专业方向</span>
-                      <span className="text-slate-800 font-bold">
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500">专业方向</span>
+                      <span className="text-slate-800 font-semibold">
                         {inspectingRecord.teacherMajor || '网络空间安全'}
                       </span>
                     </div>
-                    <div className="bg-white p-3 rounded-lg border border-slate-200/70">
-                      <span className="text-slate-400 block mb-0.5">学历层次</span>
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500">学历层次</span>
                       <span className="text-[#0284C7] font-bold">
                         {inspectingRecord.educationLevel ||
                           resolveRecordTrainingLevel(inspectingRecord)}
@@ -6877,8 +6853,8 @@ export const AdminVerificationManagement: React.FC<AdminVerificationManagementPr
                     </div>
                     {inspectingRecord.applicantType === 'univ_admin' &&
                       inspectingRecord.applicantNote && (
-                        <div className="sm:col-span-3 bg-white p-3 rounded-lg border border-slate-200/70">
-                          <span className="text-slate-400 block mb-0.5">申请备注</span>
+                        <div className="flex flex-col gap-0.5 pt-2 border-t border-slate-200">
+                          <span className="text-slate-500">申请备注</span>
                           <span className="text-slate-700 leading-relaxed">
                             {inspectingRecord.applicantNote}
                           </span>
@@ -6887,117 +6863,174 @@ export const AdminVerificationManagement: React.FC<AdminVerificationManagementPr
                   </div>
                 )}
 
-                {/* 审核元数据与驳回原因 */}
-                {(inspectingRecord.reviewedAt ||
-                  (inspectingRecord.reviewStatus === 'rejected' &&
-                    inspectingRecord.reviewComment)) && (
-                  <div className="p-3 rounded-xl bg-white border border-slate-200/90 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                    {inspectingRecord.reviewedAt && (
-                      <div className="text-[11px] text-slate-500 font-mono">
-                        最近审核：{inspectingRecord.reviewedAt}（审核人：
-                        {inspectingRecord.reviewer || '—'}）
+                <div className="pt-2 border-t border-slate-200 space-y-1.5">
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500">提交时间</span>
+                    <span className="text-slate-700 font-mono">{inspectingRecord.submittedAt}</span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500">当前审核状态</span>
+                    <span
+                      className={`font-bold ${
+                        inspectingRecord.reviewStatus === 'approved'
+                          ? 'text-emerald-600'
+                          : inspectingRecord.reviewStatus === 'pending'
+                          ? 'text-amber-600'
+                          : 'text-red-600'
+                      }`}
+                    >
+                      {inspectingRecord.reviewStatus === 'approved'
+                        ? '已通过'
+                        : inspectingRecord.reviewStatus === 'pending'
+                        ? '待审核'
+                        : '已驳回'}
+                    </span>
+                  </div>
+                  {inspectingRecord.reviewedAt && (
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500">最近审核</span>
+                      <span className="text-slate-600 font-mono">
+                        {inspectingRecord.reviewedAt} ({inspectingRecord.reviewer})
+                      </span>
+                    </div>
+                  )}
+                  {inspectingRecord.reviewStatus === 'rejected' &&
+                    inspectingRecord.reviewComment && (
+                      <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-slate-700 mt-2">
+                        <span className="text-red-600 font-bold">驳回原因：</span>
+                        {inspectingRecord.reviewComment}
                       </div>
                     )}
-                    {inspectingRecord.reviewStatus === 'rejected' &&
-                      inspectingRecord.reviewComment && (
-                        <div className="text-slate-700">
-                          <span className="text-red-600 font-bold">驳回原因：</span>
-                          {inspectingRecord.reviewComment}
-                        </div>
-                      )}
-                  </div>
-                )}
+                </div>
               </div>
 
-              {/* 二、提交的认证证明材料（仅展示附件材料列表，点击【预览】打开独立弹窗） */}
-              <div className="bg-slate-50/80 border border-slate-200/90 rounded-xl p-4 sm:p-5 space-y-3.5">
-                <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-200/80">
-                  <span className="text-slate-800 font-extrabold text-xs sm:text-sm">
-                    二、
-                    {inspectingRecord.applicantType === 'student'
-                      ? `身份辅助证明（选填，共 ${inspectingAttachments.length} 份附件）`
-                      : `提交的认证证明材料（共 ${inspectingAttachments.length} 份附件）`}
-                  </span>
-                  <span className="text-[#0284C7] font-mono font-bold text-[11px] bg-sky-50 px-2.5 py-0.5 rounded-md border border-sky-200/70">
-                    {inspectingRecord.submitChannel}
-                  </span>
-                </div>
+              {/* 右侧：附件材料列表 + 在线预览与下载 */}
+              <div className="md:col-span-7 bg-slate-50 border border-slate-200 rounded-xl p-4 flex flex-col justify-between space-y-3">
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between pb-2 border-b border-slate-200">
+                    <span className="text-slate-700 font-bold">
+                      二、
+                      {inspectingRecord.applicantType === 'student'
+                        ? `身份辅助证明（选填，共 ${inspectingAttachments.length} 份）`
+                        : `提交的认证证明材料（共 ${inspectingAttachments.length} 份）`}
+                    </span>
+                    <span className="text-[#0284C7] font-mono font-bold">
+                      {inspectingRecord.submitChannel}
+                    </span>
+                  </div>
 
-                {inspectingAttachments.length === 0 ? (
-                  <div className="rounded-xl border border-dashed border-slate-200 bg-white p-5 flex items-center gap-3.5">
-                    <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200/80 flex items-center justify-center shrink-0">
-                      <CheckCircle2 className="w-5 h-5 text-emerald-600" />
-                    </div>
-                    <div className="space-y-0.5">
-                      <div className="text-xs sm:text-sm font-bold text-slate-800">
+                  {inspectingAttachments.length === 0 ? (
+                    <div className="rounded-xl border border-slate-200 bg-white p-6 text-center space-y-2.5 my-4">
+                      <div className="w-10 h-10 rounded-full bg-emerald-50 border border-emerald-200 flex items-center justify-center mx-auto">
+                        <CheckCircle2 className="w-5 h-5 text-emerald-600" />
+                      </div>
+                      <div className="text-sm font-bold text-slate-800">
                         申请人未上传选填身份辅助证明
                       </div>
-                      <p className="text-xs text-slate-500 leading-relaxed">
-                        学生认证默认免除必传附件，高校管理员直接根据上方【姓名、身份证号、所属院校、学历、专业、入学-毕业时间】完成比对审核即可。
+                      <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">
+                        学生认证默认免除必传附件，高校管理员直接根据左侧【姓名、身份证号、所属院校、学历、专业、入学-毕业时间】完成比对审核即可。
                       </p>
                     </div>
-                  </div>
-                ) : (
-                  <div className="space-y-2">
-                    <div className="grid grid-cols-1 gap-2">
-                      {inspectingAttachments.map((att, idx) => (
-                        <div
-                          key={att.id || idx}
-                          className="p-3 rounded-xl border border-slate-200 bg-white hover:border-sky-300/80 hover:bg-sky-50/20 flex items-center justify-between gap-3 transition-colors"
-                        >
-                          <div className="flex items-center gap-3 min-w-0 flex-1">
-                            <span className="w-6 h-6 rounded-lg bg-sky-100 text-[#0284C7] font-mono text-xs font-bold flex items-center justify-center shrink-0">
-                              {idx + 1}
-                            </span>
-                            <FileText className="w-4 h-4 text-[#0284C7] shrink-0" />
-                            <div className="min-w-0 flex-1">
-                              <div className="text-xs sm:text-sm font-bold text-slate-800 truncate">
-                                {att.name}
-                              </div>
-                              <div className="text-[11px] text-slate-400 font-mono">
-                                文件大小：{att.size || '1.0 MB'}
-                              </div>
+                  ) : (
+                    <>
+                      {/* 当前选中附件预览区 */}
+                      {activeAttachment && (
+                        <div className="rounded-xl overflow-hidden border border-slate-200 bg-white relative flex flex-col items-center justify-center min-h-[210px] p-3">
+                          <img
+                            src={activeAttachment.url}
+                            alt={activeAttachment.name}
+                            className="max-h-48 w-full object-contain rounded-lg"
+                          />
+                          <div className="w-full flex items-center justify-between gap-2 pt-2.5 mt-2 border-t border-slate-100 text-[11px]">
+                            <div className="flex items-center gap-1.5 text-slate-700 font-medium truncate">
+                              <FileText className="w-3.5 h-3.5 text-[#0284C7] shrink-0" />
+                              <span className="truncate">{activeAttachment.name}</span>
+                              <span className="text-slate-400 font-mono shrink-0">
+                                ({activeAttachment.size || '1.0 MB'})
+                              </span>
                             </div>
-                          </div>
-                          <div className="flex items-center gap-2 shrink-0">
                             <button
                               type="button"
-                              onClick={() => setPreviewingAttachment(att)}
-                              className="px-3 py-1.5 rounded-lg bg-sky-50 hover:bg-[#0284C7] text-[#0284C7] hover:text-white border border-sky-200 hover:border-[#0284C7] text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                              onClick={() => handleDownloadAttachment(activeAttachment)}
+                              className="px-2.5 py-1 rounded bg-sky-50 hover:bg-sky-100 text-[#0284C7] border border-sky-200 font-bold inline-flex items-center gap-1 shrink-0 cursor-pointer"
                             >
-                              <Eye className="w-3.5 h-3.5" />
-                              <span>预览</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleDownloadAttachment(att)}
-                              className="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-                            >
-                              <Download className="w-3.5 h-3.5" />
-                              <span>下载</span>
+                              <Download className="w-3 h-3" />
+                              <span>下载当前文件</span>
                             </button>
                           </div>
                         </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
+                      )}
+
+                      {/* 全部附件列表（支持点击预览与下载） */}
+                      <div className="space-y-1.5">
+                        <div className="text-[11px] font-bold text-slate-500">
+                          附件材料列表（支持点击切换预览与逐个下载）：
+                        </div>
+                        <div className="space-y-1.5 max-h-36 overflow-y-auto pr-1">
+                          {inspectingAttachments.map((att, idx) => {
+                            const isCurrent = idx === activeAttachmentIdx;
+                            return (
+                              <div
+                                key={att.id || idx}
+                                className={`p-2 rounded-lg border flex items-center justify-between gap-2 transition-colors ${
+                                  isCurrent
+                                    ? 'bg-sky-50 border-sky-300'
+                                    : 'bg-white border-slate-200 hover:bg-slate-50'
+                                }`}
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => setActiveAttachmentIdx(idx)}
+                                  className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
+                                >
+                                  <span className="px-1.5 py-0.5 rounded bg-sky-100 text-[#0284C7] font-mono text-[10px] font-bold">
+                                    #{idx + 1}
+                                  </span>
+                                  <FileText className="w-3.5 h-3.5 text-[#0284C7] shrink-0" />
+                                  <span className="text-slate-800 font-medium truncate">
+                                    {att.name}
+                                  </span>
+                                  <span className="text-[11px] text-slate-400 font-mono shrink-0">
+                                    ({att.size || '1.0 MB'})
+                                  </span>
+                                </button>
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => setActiveAttachmentIdx(idx)}
+                                    className="px-2 py-1 rounded bg-white hover:bg-sky-50 border border-slate-200 text-slate-600 hover:text-[#0284C7] text-[11px] font-semibold cursor-pointer"
+                                  >
+                                    预览
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDownloadAttachment(att)}
+                                    className="px-2 py-1 rounded bg-white hover:bg-sky-50 border border-slate-200 text-[#0284C7] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <Download className="w-3 h-3" />
+                                    <span>下载</span>
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </>
+                  )}
+                </div>
               </div>
             </div>
 
-            {/* 底部操作栏 */}
-            <div className="px-6 py-4 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center justify-between pt-3 border-t border-slate-200">
               <span className="text-xs text-slate-500">
                 提示：点击【通过】或【驳回】后，结果将立即同步至前台【个人中心 - 用户认证】。
               </span>
               <div className="flex items-center gap-2.5">
                 <button
                   type="button"
-                  onClick={() => {
-                    setPreviewingAttachment(null);
-                    setInspectingRecord(null);
-                  }}
-                  className="px-4 py-2 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-xs font-bold cursor-pointer"
+                  onClick={() => setInspectingRecord(null)}
+                  className="px-4 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
                 >
                   关闭窗口
                 </button>
@@ -7014,82 +7047,12 @@ export const AdminVerificationManagement: React.FC<AdminVerificationManagementPr
                   <button
                     type="button"
                     onClick={() => handleApproveRecord(inspectingRecord)}
-                    className="px-5 py-2 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold cursor-pointer shadow-xs"
+                    className="px-5 py-2 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold cursor-pointer"
                   >
                     通过
                   </button>
                 )}
               </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* 弹窗 1B：点击附件【预览】按钮后打开的独立材料预览弹窗 */}
-      {previewingAttachment && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/75 backdrop-blur-xs p-4">
-          <div className="bg-white border border-slate-200 rounded-2xl max-w-3xl w-full overflow-hidden shadow-2xl">
-            <div className="px-6 py-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <FileText className="w-4 h-4 text-[#0284C7] shrink-0" />
-                <div className="min-w-0">
-                  <div className="text-sm font-extrabold text-slate-900 truncate">
-                    附件预览：{previewingAttachment.name}
-                  </div>
-                  <div className="text-[11px] text-slate-500 font-mono">
-                    文件大小：{previewingAttachment.size || '1.0 MB'}
-                  </div>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setPreviewingAttachment(null)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 cursor-pointer shrink-0"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="p-6 bg-slate-100/70 flex items-center justify-center min-h-[320px] max-h-[70vh] overflow-y-auto">
-              {/\.(jpg|jpeg|png|webp|gif|svg)$/i.test(previewingAttachment.name) ||
-              previewingAttachment.url.startsWith('data:image/') ||
-              previewingAttachment.url.includes('images.unsplash.com') ? (
-                <img
-                  src={previewingAttachment.url}
-                  alt={previewingAttachment.name}
-                  className="max-h-[62vh] w-auto max-w-full object-contain rounded-xl border border-slate-200 bg-white shadow-sm"
-                />
-              ) : (
-                <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center space-y-3 max-w-md w-full shadow-2xs">
-                  <div className="w-14 h-14 rounded-2xl bg-sky-50 border border-sky-200 flex items-center justify-center mx-auto">
-                    <FileText className="w-7 h-7 text-[#0284C7]" />
-                  </div>
-                  <div className="text-sm font-extrabold text-slate-900 break-all">
-                    {previewingAttachment.name}
-                  </div>
-                  <div className="text-xs text-slate-500">
-                    文件大小：{previewingAttachment.size || '1.0 MB'} · 文档类附件支持下载原件核验
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <div className="px-6 py-4 bg-white border-t border-slate-200 flex items-center justify-end gap-3">
-              <button
-                type="button"
-                onClick={() => setPreviewingAttachment(null)}
-                className="px-4 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer"
-              >
-                关闭预览
-              </button>
-              <button
-                type="button"
-                onClick={() => handleDownloadAttachment(previewingAttachment)}
-                className="px-4 py-2 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-2xs"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>下载原件</span>
-              </button>
             </div>
           </div>
         </div>
@@ -9706,6 +9669,8 @@ export interface AdminHomeConfigManagementProps {
   onChangeHomeBanners: React.Dispatch<React.SetStateAction<HomeBannerConfig[]>>;
   recommendedCompIds: string[];
   onChangeRecommendedCompIds: React.Dispatch<React.SetStateAction<string[]>>;
+  pastReviews?: PastReviewItem[];
+  onChangePastReviews?: React.Dispatch<React.SetStateAction<PastReviewItem[]>>;
   competitions: Array<{
     id: string;
     title: string;
@@ -9732,6 +9697,8 @@ export const AdminHomeConfigManagement: React.FC<AdminHomeConfigManagementProps>
   onChangeHomeBanners,
   recommendedCompIds,
   onChangeRecommendedCompIds,
+  pastReviews = INITIAL_PAST_REVIEWS,
+  onChangePastReviews,
   competitions,
   onAddAuditLog,
   operatorName = '系统管理员',
@@ -9744,9 +9711,156 @@ export const AdminHomeConfigManagement: React.FC<AdminHomeConfigManagementProps>
   const [formSortOrder, setFormSortOrder] = useState(1);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
+  // 三、往届回顾配置状态与拖拽排序
+  const [isReviewModalOpen, setIsReviewModalOpen] = useState(false);
+  const [editingReview, setEditingReview] = useState<PastReviewItem | null>(null);
+  const [reviewYear, setReviewYear] = useState('2025');
+  const [reviewTitle, setReviewTitle] = useState('');
+  const [reviewImageUrl, setReviewImageUrl] = useState('');
+  const [reviewLinkUrl, setReviewLinkUrl] = useState('');
+  const [draggingReviewId, setDraggingReviewId] = useState<string | null>(null);
+  const [dragOverReviewId, setDragOverReviewId] = useState<string | null>(null);
+
+  const sortedPastReviews = useMemo(
+    () => [...pastReviews].sort((a, b) => a.sortOrder - b.sortOrder),
+    [pastReviews]
+  );
+
   const showToast = (msg: string) => {
     setToastMsg(msg);
     setTimeout(() => setToastMsg(null), 3200);
+  };
+
+  const applyPastReviewsUpdate = (nextList: PastReviewItem[], logDetail?: string) => {
+    const normalized = nextList.map((item, idx) => ({
+      ...item,
+      sortOrder: idx + 1,
+    }));
+    onChangePastReviews?.(normalized);
+    if (logDetail) {
+      onAddAuditLog?.({
+        operator: operatorName,
+        ip: '202.112.128.45',
+        location: '北京市海淀区',
+        device: 'Admin Console',
+        action: '更新首页往届回顾配置',
+        result: '成功',
+        detail: logDetail,
+      });
+    }
+  };
+
+  const handleOpenAddReview = () => {
+    setEditingReview(null);
+    setReviewYear('2025');
+    setReviewTitle('');
+    setReviewImageUrl(pastReviews[0]?.imageUrl || BANNER_POSTER_1);
+    setReviewLinkUrl('excellent-works:2025');
+    setIsReviewModalOpen(true);
+  };
+
+  const handleOpenEditReview = (item: PastReviewItem) => {
+    setEditingReview(item);
+    setReviewYear(item.year);
+    setReviewTitle(item.title);
+    setReviewImageUrl(item.imageUrl);
+    setReviewLinkUrl(item.linkUrl);
+    setIsReviewModalOpen(true);
+  };
+
+  const handleReviewImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      showToast('请上传 JPG、PNG 或 WebP 格式的往届回顾海报图！');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setReviewImageUrl(reader.result);
+        showToast(`已上传往届回顾海报：${file.name}`);
+      }
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
+
+  const handleSaveReview = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reviewImageUrl.trim()) {
+      showToast('请上传或填写往届回顾海报图片！');
+      return;
+    }
+    if (!reviewTitle.trim()) {
+      showToast('请填写往届回顾单行标题文字！');
+      return;
+    }
+    const nowStr = new Date().toISOString().slice(0, 16).replace('T', ' ');
+    if (editingReview) {
+      const next = sortedPastReviews.map((item) =>
+        item.id === editingReview.id
+          ? {
+              ...item,
+              year: reviewYear.trim() || item.year,
+              title: reviewTitle.trim(),
+              imageUrl: reviewImageUrl.trim(),
+              linkUrl: reviewLinkUrl.trim() || `excellent-works:${reviewYear.trim() || 'all'}`,
+              updatedAt: nowStr,
+            }
+          : item
+      );
+      applyPastReviewsUpdate(next, `编辑往届回顾：${reviewTitle.trim()}`);
+      showToast('已更新往届回顾卡片配置，前台首页已实时同步！');
+    } else {
+      const created: PastReviewItem = {
+        id: `review-${Date.now()}`,
+        year: reviewYear.trim() || '2025',
+        title: reviewTitle.trim(),
+        imageUrl: reviewImageUrl.trim(),
+        linkUrl: reviewLinkUrl.trim() || `excellent-works:${reviewYear.trim() || 'all'}`,
+        sortOrder: sortedPastReviews.length + 1,
+        updatedAt: nowStr,
+      };
+      applyPastReviewsUpdate([...sortedPastReviews, created], `新增往届回顾：${created.title}`);
+      showToast('已新增往届回顾卡片，前台首页已实时同步！');
+    }
+    setIsReviewModalOpen(false);
+    setEditingReview(null);
+  };
+
+  const handleDeleteReview = (item: PastReviewItem) => {
+    const next = sortedPastReviews.filter((r) => r.id !== item.id);
+    applyPastReviewsUpdate(next, `删除往届回顾：${item.title}`);
+    showToast(`已删除往届回顾：${item.title}`);
+  };
+
+  const handleMoveReview = (index: number, direction: 'up' | 'down') => {
+    const targetIdx = direction === 'up' ? index - 1 : index + 1;
+    if (targetIdx < 0 || targetIdx >= sortedPastReviews.length) return;
+    const next = [...sortedPastReviews];
+    const [moved] = next.splice(index, 1);
+    next.splice(targetIdx, 0, moved);
+    applyPastReviewsUpdate(next, `调整往届回顾排序：${moved.title}`);
+    showToast('已更新往届回顾展示顺序！');
+  };
+
+  const handleDropReview = (targetId: string) => {
+    if (!draggingReviewId || draggingReviewId === targetId) {
+      setDraggingReviewId(null);
+      setDragOverReviewId(null);
+      return;
+    }
+    const fromIdx = sortedPastReviews.findIndex((r) => r.id === draggingReviewId);
+    const toIdx = sortedPastReviews.findIndex((r) => r.id === targetId);
+    if (fromIdx === -1 || toIdx === -1) return;
+    const next = [...sortedPastReviews];
+    const [moved] = next.splice(fromIdx, 1);
+    next.splice(toIdx, 0, moved);
+    applyPastReviewsUpdate(next, `拖拽排序往届回顾：${moved.title} 移至第 ${toIdx + 1} 位`);
+    setDraggingReviewId(null);
+    setDragOverReviewId(null);
+    showToast(`已将【${moved.title}】拖拽调整至第 ${toIdx + 1} 位！`);
   };
 
   const publicCompetitions = useMemo(
@@ -10159,6 +10273,295 @@ export const AdminHomeConfigManagement: React.FC<AdminHomeConfigManagementProps>
                   onClick={() => {
                     setIsAddingBanner(false);
                     setEditingBanner(null);
+                  }}
+                  className="px-4 py-2 rounded-xl border border-slate-300 text-slate-600 font-bold cursor-pointer"
+                >
+                  取消
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white font-bold cursor-pointer"
+                >
+                  保存配置
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* 三、往届回顾配置（首页底部视觉海报画廊 · 支持图片上传、标题、链接与拖拽排序） */}
+      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-6 space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200/80">
+          <div>
+            <h3 className="text-base font-extrabold text-slate-900 flex items-center gap-2">
+              <History className="w-5 h-5 text-[#0284C7]" />
+              <span>三、往届回顾配置（首页底部视觉海报画廊）</span>
+            </h3>
+            <p className="text-xs text-slate-500 mt-1">
+              支持管理员上传往届主视觉海报/大合影/奖杯图、配置单行标题与专题跳转链接，按住行左侧拖拽手柄即可自由拖拽排序，保存后实时同步前台首页【往届回顾】模块。
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={handleOpenAddReview}
+            className="px-4 py-2.5 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0 shadow-xs"
+          >
+            <Plus className="w-4 h-4" />
+            <span>新增往届回顾</span>
+          </button>
+        </div>
+
+        <div className="overflow-x-auto rounded-xl border border-slate-200">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold">
+              <tr>
+                <th className="px-3 py-3 w-20 whitespace-nowrap">拖拽排序</th>
+                <th className="px-4 py-3 whitespace-nowrap">视觉海报预览</th>
+                <th className="px-4 py-3">单行标题文字</th>
+                <th className="px-4 py-3 whitespace-nowrap">跳转链接配置</th>
+                <th className="px-4 py-3 whitespace-nowrap">更新时间</th>
+                <th className="px-4 py-3 text-right whitespace-nowrap">操作</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {sortedPastReviews.map((item, idx) => {
+                const isDragging = draggingReviewId === item.id;
+                const isDragOver = dragOverReviewId === item.id && draggingReviewId !== item.id;
+                return (
+                  <tr
+                    key={item.id}
+                    draggable
+                    onDragStart={() => setDraggingReviewId(item.id)}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      setDragOverReviewId(item.id);
+                    }}
+                    onDragLeave={() => {
+                      if (dragOverReviewId === item.id) setDragOverReviewId(null);
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      handleDropReview(item.id);
+                    }}
+                    onDragEnd={() => {
+                      setDraggingReviewId(null);
+                      setDragOverReviewId(null);
+                    }}
+                    className={`transition-colors ${
+                      isDragging
+                        ? 'opacity-50 bg-sky-50'
+                        : isDragOver
+                        ? 'bg-sky-50/90 border-t-2 border-t-[#0284C7]'
+                        : 'hover:bg-slate-50/80'
+                    }`}
+                  >
+                    <td className="px-3 py-3 whitespace-nowrap">
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className="p-1 text-slate-400 hover:text-[#0284C7] cursor-grab active:cursor-grabbing"
+                          title="按住拖拽排序"
+                        >
+                          <GripVertical className="w-4 h-4" />
+                        </span>
+                        <span className="w-6 h-6 rounded-md bg-slate-100 text-slate-700 font-mono font-bold flex items-center justify-center">
+                          {idx + 1}
+                        </span>
+                        <div className="flex flex-col">
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={() => handleMoveReview(idx, 'up')}
+                            className="text-slate-400 hover:text-[#0284C7] disabled:opacity-30 cursor-pointer"
+                            title="上移一位"
+                          >
+                            <ArrowUp className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === sortedPastReviews.length - 1}
+                            onClick={() => handleMoveReview(idx, 'down')}
+                            className="text-slate-400 hover:text-[#0284C7] disabled:opacity-30 cursor-pointer"
+                            title="下移一位"
+                          >
+                            <ArrowDown className="w-3 h-3" />
+                          </button>
+                        </div>
+                      </div>
+                    </td>
+                    <td className="px-4 py-3">
+                      <div className="w-28 aspect-[4/3] rounded-lg overflow-hidden border border-slate-200 bg-slate-100">
+                        <img
+                          src={item.imageUrl}
+                          alt={item.title}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover"
+                        />
+                      </div>
+                    </td>
+                    <td className="px-4 py-3">
+                      <div className="font-bold text-slate-900 max-w-sm truncate">
+                        {item.title}
+                      </div>
+                      <div className="text-[11px] text-slate-400 font-mono mt-0.5">
+                        届次年份：{item.year}
+                      </div>
+                    </td>
+                    <td className="px-4 py-3 font-mono text-[11px] text-slate-600 max-w-[220px] truncate">
+                      {item.linkUrl || '—'}
+                    </td>
+                    <td className="px-4 py-3 font-mono text-[11px] text-slate-400 whitespace-nowrap">
+                      {item.updatedAt}
+                    </td>
+                    <td className="px-4 py-3 text-right whitespace-nowrap">
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handleOpenEditReview(item)}
+                          className="px-2.5 py-1.5 rounded-lg border border-slate-200 hover:border-[#0284C7] text-slate-700 hover:text-[#0284C7] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                          <span>编辑</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteReview(item)}
+                          className="p-1.5 rounded-lg border border-slate-200 hover:border-red-300 text-slate-500 hover:text-red-600 cursor-pointer"
+                          title="删除"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* 新增 / 编辑往届回顾弹窗 */}
+      {isReviewModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white rounded-2xl border border-slate-200 max-w-xl w-full overflow-hidden shadow-2xl my-8">
+            <div className="px-6 py-4 bg-slate-900 text-white font-bold text-sm flex items-center justify-between">
+              <span>{editingReview ? '编辑往届回顾海报卡片' : '新增往届回顾海报卡片'}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsReviewModalOpen(false);
+                  setEditingReview(null);
+                }}
+                className="text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveReview} className="p-6 space-y-4 text-xs">
+              <div className="space-y-2">
+                <label className="block font-bold text-slate-700">
+                  视觉海报图片上传（建议 4:3 主视觉/大合影/奖杯图）{' '}
+                  <span className="text-red-500">*</span>
+                </label>
+                <div className="flex flex-col sm:flex-row items-start sm:items-center gap-2.5">
+                  <label className="px-4 py-2 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0">
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>上传本地图片</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={handleReviewImageUpload}
+                      className="hidden"
+                    />
+                  </label>
+                  <input
+                    type="text"
+                    value={reviewImageUrl}
+                    onChange={(e) => setReviewImageUrl(e.target.value)}
+                    placeholder="或输入海报图片 URL..."
+                    className="w-full px-3 py-2 border border-slate-300 rounded-xl font-mono"
+                  />
+                </div>
+                {reviewImageUrl && (
+                  <div className="mt-2 w-56 aspect-[4/3] rounded-xl overflow-hidden border border-slate-200 bg-slate-100">
+                    <img
+                      src={reviewImageUrl}
+                      alt="往届回顾海报预览"
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">
+                    年份 <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={reviewYear}
+                    onChange={(e) => setReviewYear(e.target.value)}
+                    placeholder="如 2025"
+                    className="w-full px-3 py-2 border border-slate-300 rounded-xl font-mono"
+                  />
+                </div>
+                <div className="sm:col-span-3">
+                  <label className="block font-bold text-slate-700 mb-1">
+                    单行标题文字 <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={reviewTitle}
+                    onChange={(e) => setReviewTitle(e.target.value)}
+                    placeholder="如：2025 · 第二十届 “XX杯” 网数智安全大赛"
+                    className="w-full px-3 py-2 border border-slate-300 rounded-xl"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block font-bold text-slate-700">
+                  专题回顾页跳转链接
+                </label>
+                <input
+                  type="text"
+                  value={reviewLinkUrl}
+                  onChange={(e) => setReviewLinkUrl(e.target.value)}
+                  placeholder="如：excellent-works:2025 或 https://..."
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl font-mono"
+                />
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setReviewLinkUrl(`excellent-works:${reviewYear.trim() || '2025'}`)
+                    }
+                    className="px-2.5 py-1 rounded-md bg-slate-100 hover:bg-sky-50 text-slate-600 hover:text-[#0284C7] font-semibold cursor-pointer"
+                  >
+                    快捷指向：{reviewYear || '2025'}届优秀作品专题
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setReviewLinkUrl('excellent-works:all')}
+                    className="px-2.5 py-1 rounded-md bg-slate-100 hover:bg-sky-50 text-slate-600 hover:text-[#0284C7] font-semibold cursor-pointer"
+                  >
+                    快捷指向：历届优秀作品总展
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsReviewModalOpen(false);
+                    setEditingReview(null);
                   }}
                   className="px-4 py-2 rounded-xl border border-slate-300 text-slate-600 font-bold cursor-pointer"
                 >

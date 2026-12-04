@@ -40,7 +40,7 @@
       radial-gradient(at 88% 16%, rgba(198, 225, 255, 0.75) 0px, transparent 48%),
       linear-gradient(180deg, #E2EFFF 0%, #EEF5FF 42%, #F5F9FF 100%);
     background-attachment: fixed;
-    overflow-x: hidden;
+    overflow-x: clip;
     -webkit-font-smoothing: antialiased;
   }
 

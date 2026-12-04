@@ -534,72 +534,47 @@ export function resolvePersonContactByName(
   };
 }
 
-// 将队长按 captainOrderIndex 插入到团队成员数组中，生成包含队长在内的完整参赛队员排序列表（即最终获奖证书打印顺序）
+// 将队长固定排在第 1 顺位（索引 0），生成包含队长在内的完整参赛队员排序列表（即最终获奖证书打印顺序）
 export function insertCaptainAtOrderIndex<C, M = C>(
   captainItem: C,
   memberItems: M[],
-  captainOrderIndex?: number
+  _captainOrderIndex?: number
 ): (C | M)[] {
-  const safeIdx = Math.max(
-    0,
-    Math.min(memberItems.length, captainOrderIndex ?? 0)
-  );
-  return [
-    ...memberItems.slice(0, safeIdx),
-    captainItem,
-    ...memberItems.slice(safeIdx),
-  ];
+  return [captainItem, ...memberItems];
 }
 
-// 调整包括队长在内的所有参赛队员的排序（上移 / 下移）
+// 调整非队长参赛队员的排序（上移 / 下移）：队长始终固定排在第一位，不参与排序
 export function reorderContestantsWithCaptain(
   members: InvitedTeamPerson[],
-  captainOrderIndex: number | undefined,
+  _captainOrderIndex: number | undefined,
   combinedFromIndex: number,
   direction: -1 | 1
 ): { nextMembers: InvitedTeamPerson[]; nextCaptainOrderIndex: number } {
-  const totalCount = 1 + members.length;
-  const safeCapIdx = Math.max(0, Math.min(members.length, captainOrderIndex ?? 0));
-  const targetIndex = combinedFromIndex + direction;
-  if (targetIndex < 0 || targetIndex >= totalCount) {
-    return { nextMembers: members, nextCaptainOrderIndex: safeCapIdx };
+  // 索引 0 为队长，固定首位且不参与排序；仅允许索引 1..members.length 之间的队员互换顺位
+  if (combinedFromIndex <= 0) {
+    return { nextMembers: members, nextCaptainOrderIndex: 0 };
   }
-  if (combinedFromIndex === safeCapIdx) {
-    return { nextMembers: members, nextCaptainOrderIndex: targetIndex };
+  const memIdxA = combinedFromIndex - 1;
+  const memIdxB = memIdxA + direction;
+  if (memIdxA < 0 || memIdxA >= members.length || memIdxB < 0 || memIdxB >= members.length) {
+    return { nextMembers: members, nextCaptainOrderIndex: 0 };
   }
-  if (targetIndex === safeCapIdx) {
-    return { nextMembers: members, nextCaptainOrderIndex: combinedFromIndex };
-  }
-  const memIdxA =
-    combinedFromIndex > safeCapIdx ? combinedFromIndex - 1 : combinedFromIndex;
-  const memIdxB = targetIndex > safeCapIdx ? targetIndex - 1 : targetIndex;
   const nextMembers = [...members];
   const temp = nextMembers[memIdxA];
   nextMembers[memIdxA] = nextMembers[memIdxB];
   nextMembers[memIdxB] = temp;
-  return { nextMembers, nextCaptainOrderIndex: safeCapIdx };
+  return { nextMembers, nextCaptainOrderIndex: 0 };
 }
 
-// 移除队员时同步维护队长的排序索引
+// 移除队员时保持队长固定排在第一位（索引 0）
 export function removeMemberAdjustingCaptainOrder(
   members: InvitedTeamPerson[],
-  captainOrderIndex: number | undefined,
+  _captainOrderIndex: number | undefined,
   memberIdToRemove: string
 ): { nextMembers: InvitedTeamPerson[]; nextCaptainOrderIndex: number } {
-  const safeCapIdx = Math.max(0, Math.min(members.length, captainOrderIndex ?? 0));
-  const removedIdx = members.findIndex((m) => m.id === memberIdToRemove);
-  const nextMembers = members.filter((m) => m.id !== memberIdToRemove);
-  if (removedIdx === -1) {
-    return {
-      nextMembers,
-      nextCaptainOrderIndex: Math.min(safeCapIdx, nextMembers.length),
-    };
-  }
-  const nextCapIdx =
-    removedIdx < safeCapIdx ? Math.max(0, safeCapIdx - 1) : safeCapIdx;
   return {
-    nextMembers,
-    nextCaptainOrderIndex: Math.min(nextCapIdx, nextMembers.length),
+    nextMembers: members.filter((m) => m.id !== memberIdToRemove),
+    nextCaptainOrderIndex: 0,
   };
 }
 
@@ -1258,9 +1233,9 @@ export const INITIAL_CAPTAIN_TEAMS: CaptainTeamRecord[] = [
   },
   {
     id: 'cap-team-2',
-    competitionId: 'comp-2026-data',
-    competitionTitle: '2026“XX杯”全国网数智安全大赛 · 数据安全与隐私计算专项挑战赛',
-    subTrackName: '联邦学习隐私保护与投毒防御赛道',
+    competitionId: 'comp-2026-smartgrid-def',
+    competitionTitle: '2026“XX杯”新型电力系统与能源工业互联网安全防护赛',
+    subTrackName: '新型电力工控协议与变电站SCADA防渗透赛道',
     teamName: '北航隐私计算先锋队',
     teamLogo: 'default-logo',
     teamIntro: '聚焦多方安全计算（MPC）、同态加密与联邦学习差分隐私防御算法研究。',
@@ -1313,9 +1288,9 @@ export const INITIAL_CAPTAIN_TEAMS: CaptainTeamRecord[] = [
   },
   {
     id: 'cap-team-3',
-    competitionId: 'comp-2026-ai-pilot',
-    competitionTitle: '2026“XX杯”全国网数智安全大赛 · 大模型与人工智能安全先导赛',
-    subTrackName: 'LLM红蓝越狱对抗与安全对齐赛道',
+    competitionId: 'comp-2026-ics-special',
+    competitionTitle: '2026“XX杯”车联网与智能工业控制系统安全极客邀请赛',
+    subTrackName: '智能网联汽车CAN/车载以太网渗透与防护赛道',
     teamName: '北航智盾先锋队',
     teamLogo: 'default-logo',
     teamIntro: '深耕大语言模型越狱攻击检测、提示词注入防御与多模态安全内生对齐技术。',
@@ -1371,11 +1346,11 @@ export const INITIAL_CAPTAIN_TEAMS: CaptainTeamRecord[] = [
     createdAt: '2026-06-12 14:30',
     updatedAt: '2026-06-15 10:00',
     approvedSnapshot: {
-      competitionTitle: '2026“XX杯”全国网数智安全大赛 · 大模型与人工智能安全先导赛',
+      competitionTitle: '2026“XX杯”车联网与智能工业控制系统安全极客邀请赛',
       teamName: '北航智盾先锋队',
       teamLogo: 'default-logo',
       teamIntro: '深耕大语言模型越狱攻击检测、提示词注入防御与多模态安全内生对齐技术。',
-      subTrackName: 'LLM红蓝越狱对抗与安全对齐赛道',
+      subTrackName: '智能网联汽车CAN/车载以太网渗透与防护赛道',
       university: '北京航空航天大学',
       captainName: '林远航',
       captainPhone: '13810246921',
@@ -1420,9 +1395,9 @@ export const INITIAL_CAPTAIN_TEAMS: CaptainTeamRecord[] = [
   },
   {
     id: 'cap-team-4',
-    competitionId: 'comp-2026-crypto-deadline',
-    competitionTitle: '2026“XX杯”商用密码应用与后量子密码算法挑战赛',
-    subTrackName: '国密算法协议分析与白盒密码逆向赛道',
+    competitionId: 'comp-2026-satellite-sec',
+    competitionTitle: '2026“XX杯”空天地一体化卫星互联网安全攻防挑战赛',
+    subTrackName: '星载固件逆向与空间链路抗干扰防护赛道',
     teamName: '北航凌云密算战队',
     teamLogo: 'default-logo',
     teamIntro: '主攻国密SM2/SM4白盒密码抗DFA故障注入分析与零知识证明电路加速。',
@@ -2600,9 +2575,9 @@ export const INITIAL_CAPTAIN_TEAMS: CaptainTeamRecord[] = [
   },
   {
     id: 'admin-team-13',
-    competitionId: 'comp-2026-crypto-deadline',
-    competitionTitle: '2026“XX杯”商用密码应用与后量子密码算法挑战赛',
-    subTrackName: '政务信息系统商用密码密评改造方案赛道',
+    competitionId: 'comp-2026-smartgrid-def',
+    competitionTitle: '2026“XX杯”新型电力系统与能源工业互联网安全防护赛',
+    subTrackName: '新能源并网控制器漏洞防护与电网安全审计赛道',
     teamName: '复旦卿云密码工程队',
     teamLogo: 'default-logo',
     teamIntro: '复旦大学密码工程与数据安全团队，专注高并发TLS国密套件卸载加速与密评合规。',
@@ -2649,9 +2624,9 @@ export const INITIAL_CAPTAIN_TEAMS: CaptainTeamRecord[] = [
   },
   {
     id: 'admin-team-14',
-    competitionId: 'comp-2026-ai-pilot',
-    competitionTitle: '2026“XX杯”全国网数智安全大赛 · 大模型与人工智能安全先导赛',
-    subTrackName: 'AIGC音视频深度伪造（Deepfake）鉴伪溯源赛道',
+    competitionId: 'comp-2026-ics-special',
+    competitionTitle: '2026“XX杯”车联网与智能工业控制系统安全极客邀请赛',
+    subTrackName: '车载V2X通信网关入侵检测与工控防护赛道',
     teamName: '东大金陵智鉴战队',
     teamLogo: 'default-logo',
     teamIntro: '东南大学网络空间安全学院多模态鉴伪团队，专注扩散模型生成伪影频域检测。',
@@ -2955,14 +2930,14 @@ export const INITIAL_UNIVERSITY_ADVANCEMENT_SUBMISSIONS: UniversityAdvancementSu
   },
   {
     id: 'adv-sub-buaa-aipilot',
-    competitionId: 'comp-2026-ai-pilot',
-    competitionTitle: '2026“XX杯”全国网数智安全大赛 · 大模型与人工智能安全先导赛',
+    competitionId: 'comp-2026-ics-special',
+    competitionTitle: '2026“XX杯”车联网与智能工业控制系统安全极客邀请赛',
     university: '北京航空航天大学',
     teamIds: ['cap-team-3'],
     proofFiles: [
       {
         id: 'pf-buaa-ai-1',
-        name: '北航人工智能安全先导赛校内选拔成绩单(盖章).pdf',
+        name: '北航车联网与工控安全防护赛校内选拔成绩单(盖章).pdf',
         size: '2.8 MB',
         type: 'pdf',
         uploadedAt: '2026-06-14 15:50',
@@ -2983,14 +2958,14 @@ export const INITIAL_UNIVERSITY_ADVANCEMENT_SUBMISSIONS: UniversityAdvancementSu
   },
   {
     id: 'adv-sub-seu-aipilot',
-    competitionId: 'comp-2026-ai-pilot',
-    competitionTitle: '2026“XX杯”全国网数智安全大赛 · 大模型与人工智能安全先导赛',
+    competitionId: 'comp-2026-ics-special',
+    competitionTitle: '2026“XX杯”车联网与智能工业控制系统安全极客邀请赛',
     university: '东南大学',
     teamIds: ['admin-team-14'],
     proofFiles: [
       {
         id: 'pf-seu-ai-1',
-        name: '东南大学AIGC鉴伪赛道校赛成绩单.pdf',
+        name: '东南大学车联网与工控防护赛校赛成绩单.pdf',
         size: '2.1 MB',
         type: 'pdf',
         uploadedAt: '2026-06-23 14:55',
@@ -3089,12 +3064,12 @@ export const INITIAL_PARTICIPATED_TEAMS: ParticipatedTeamRecord[] = [
   // 2. 待处理邀请（指导教师视角）
   {
     id: 'part-team-2',
-    competitionId: 'comp-2027-winter-camp',
-    competitionTitle: '2027第六届“XX杯”高校网安拔尖人才冬季特训营暨资格邀请赛',
-    subTrackName: '拔尖创新人才二进制分析与高级漏洞利用综合特训赛道',
+    competitionId: 'comp-2026-cloud-def',
+    competitionTitle: '2026“XX杯”云原生与零信任架构安全攻防挑战赛',
+    subTrackName: '基于eBPF的零信任微隔离与容器防逃逸赛道',
     teamName: '北航网安冬训卓越战队',
     teamLogo: 'default-logo',
-    teamIntro: '由队长发起的冬训营赛队，特邀您作为指导教师提供科研与技术方向指导（指导教师待处理邀请视角）。',
+    teamIntro: '由队长发起的云原生防御赛队，特邀您作为指导教师提供科研与技术方向指导（指导教师待处理邀请视角）。',
     captainName: '郭晨阳',
     captainPhone: '138****5533',
     university: '北京航空航天大学',
@@ -3128,9 +3103,9 @@ export const INITIAL_PARTICIPATED_TEAMS: ParticipatedTeamRecord[] = [
   // 3. 已加入（队伍组建中，队长尚未提交高校审核，对应发起中的草稿/邀请中）
   {
     id: 'part-team-3',
-    competitionId: 'comp-2026-telecom-antifraud',
-    competitionTitle: '2026“XX杯”通信网络与数字反诈反黑产技术实战对抗赛',
-    subTrackName: '电信诈骗黑灰产AI语音合成欺诈对抗赛道',
+    competitionId: 'comp-2026-redblue-internal',
+    competitionTitle: '2026“XX杯”高校实网蓝军应急响应与威胁狩猎特训赛（内部演练）',
+    subTrackName: '全流量威胁狩猎与APT攻击链还原赛道',
     teamName: '北航网安声纹反诈战队',
     teamLogo: 'default-logo',
     teamIntro: '研究伪造深度语音辨析与黑产通话特征抽取（状态：本人已同意入队，队长正在组建邀请中，尚未提交高校审核）。',
@@ -3208,9 +3183,9 @@ export const INITIAL_PARTICIPATED_TEAMS: ParticipatedTeamRecord[] = [
   // 5. 高校审核已驳回（高校初审未通过，对应发起中的已驳回）
   {
     id: 'part-team-5',
-    competitionId: 'comp-2026-openharmony-sec',
-    competitionTitle: '2026“XX杯”开源鸿蒙生态与跨端分布式协同安全极客挑战赛',
-    subTrackName: '分布式软总线协议逆向与微内核漏洞利用赛道',
+    competitionId: 'comp-2026-iot-earlyclose',
+    competitionTitle: '2026“XX杯”物联网固件逆向与智能终端安全挑战赛',
+    subTrackName: '智能终端固件逆向与总线协议安全防护赛道',
     teamName: '北航开源鸿蒙安全先锋队',
     teamLogo: 'default-logo',
     teamIntro: '专注OpenHarmony分布式软总线协议安全审计与微内核提权分析（状态：高校初审被驳回，等待队长修改后重新提交）。',
@@ -3297,9 +3272,9 @@ export const INITIAL_PARTICIPATED_TEAMS: ParticipatedTeamRecord[] = [
   // 7. 待秘书处终审（高校已提报晋级名单，校内排名第2名，对应发起中的待秘书处终审）
   {
     id: 'part-team-7',
-    competitionId: 'comp-2026-quantum-crypto',
-    competitionTitle: '2026“XX杯”量子计算环境后量子密码工程实现对抗挑战赛',
-    subTrackName: '后量子密码Shor算法对抗与QKD量子密钥分发攻防赛道',
+    competitionId: 'comp-2026-main',
+    competitionTitle: '2026第五届“XX杯”全国网数智安全大赛 · 网络安全攻防实战赛',
+    subTrackName: '密码学与区块链协议安全赛道',
     teamName: '北航量子前沿密码战队',
     teamLogo: 'default-logo',
     teamIntro: '已通过高校初审并参加校内选拔赛，高校已正式提报晋级名单（校内排名第2名），当前等待大赛秘书处终审。',
@@ -3345,9 +3320,9 @@ export const INITIAL_PARTICIPATED_TEAMS: ParticipatedTeamRecord[] = [
   // 8. 待秘书处终审（名单被驳回，等待高校重报，对应发起中的待终审名单被驳回）
   {
     id: 'part-team-8',
-    competitionId: 'comp-2026-finsec-open',
-    competitionTitle: '2026“XX杯”金融行业核心业务系统供应链安全与信创攻防挑战赛',
-    subTrackName: '金融信创中间件与核心账务系统反编译审计赛道',
+    competitionId: 'comp-2026-cloud-def',
+    competitionTitle: '2026“XX杯”云原生与零信任架构安全攻防挑战赛',
+    subTrackName: 'Serverless与微服务API网关供应链防御赛道',
     teamName: '北航金融信创防线战队',
     teamLogo: 'default-logo',
     teamIntro: '高校已提报晋级（校内排名第3名），因学校上传的校赛成绩证明文件印章不清晰被秘书处退回待补充材料，队伍保持待终审状态，队长无需修改队伍。',
@@ -3443,12 +3418,12 @@ export const INITIAL_PARTICIPATED_TEAMS: ParticipatedTeamRecord[] = [
   // 10. 已拒绝（队员视角已拒绝入队邀请，附带拒绝原因）
   {
     id: 'part-team-10',
-    competitionId: 'comp-2026-crypto-deadline',
-    competitionTitle: '2026“XX杯”商用密码应用与后量子密码算法挑战赛',
-    subTrackName: '政务信息系统商用密码密评改造方案赛道',
+    competitionId: 'comp-2026-satellite-sec',
+    competitionTitle: '2026“XX杯”空天地一体化卫星互联网安全攻防挑战赛',
+    subTrackName: '星载固件逆向与空间链路抗干扰防护赛道',
     teamName: '北航后量子格密码研究组',
     teamLogo: 'default-logo',
-    teamIntro: '聚焦抗量子计算格密码NIST标准算法硬件加速实现（状态：本人已拒绝该入队邀请）。',
+    teamIntro: '聚焦空天地卫星互联网协议加固与空间总线渗透防御（状态：本人已拒绝该入队邀请）。',
     captainName: '刘语桐',
     captainPhone: '139****0003',
     university: '北京航空航天大学',
@@ -3473,17 +3448,17 @@ export const INITIAL_PARTICIPATED_TEAMS: ParticipatedTeamRecord[] = [
         statusLabel: '已拒绝（本人）',
       },
     ],
-    declineReason: '已作为队长组建同赛事“国密算法协议分析与白盒密码逆向赛道”战队，同一赛事无法兼报两支队伍',
+    declineReason: '已作为队长组建同赛事“星载固件逆向与空间链路抗干扰防护赛道”战队，同一赛事无法兼报两支队伍',
   },
   // 11. 报名成功（参赛队员视角，已通过双级终审并晋级总决赛）
   {
     id: 'part-team-11',
-    competitionId: 'comp-2026-ai-pilot',
-    competitionTitle: '2026“XX杯”全国网数智安全大赛 · 大模型与人工智能安全先导赛',
-    subTrackName: 'AIGC音视频深度伪造（Deepfake）鉴伪溯源赛道',
+    competitionId: 'comp-2026-ics-special',
+    competitionTitle: '2026“XX杯”车联网与智能工业控制系统安全极客邀请赛',
+    subTrackName: '新型电力系统与工业PLC固件安全赛道',
     teamName: '北航多模态鉴伪实验室战队',
     teamLogo: 'default-logo',
-    teamIntro: '结合频域伪影捕捉与生物信号一致性分析，实现高精度AIGC音视频伪造鉴伪溯源（状态：队伍已通过高校与秘书处双级审核，报名成功）。',
+    teamIntro: '聚焦工业控制系统固件逆向分析与车联网总线主动防护（状态：队伍已通过高校与秘书处双级审核，报名成功）。',
     captainName: '韩明轩',
     captainPhone: '135****9012',
     university: '北京航空航天大学',
@@ -3494,11 +3469,11 @@ export const INITIAL_PARTICIPATED_TEAMS: ParticipatedTeamRecord[] = [
     invitedAt: '2026-06-05 11:20',
     teammatesSummary: ['韩明轩（队长）', '林远航（队员）', '赵振宇 教授（指导教师）'],
     approvedSnapshot: {
-      competitionTitle: '2026“XX杯”全国网数智安全大赛 · 大模型与人工智能安全先导赛',
+      competitionTitle: '2026“XX杯”车联网与智能工业控制系统安全极客邀请赛',
       teamName: '北航多模态鉴伪实验室战队',
       teamLogo: 'default-logo',
-      teamIntro: '结合频域伪影捕捉与生物信号一致性分析，实现高精度AIGC音视频伪造鉴伪溯源（状态：队伍已通过高校与秘书处双级审核，报名成功）。',
-      subTrackName: 'AIGC音视频深度伪造（Deepfake）鉴伪溯源赛道',
+      teamIntro: '聚焦工业控制系统固件逆向分析与车联网总线主动防护（状态：队伍已通过高校与秘书处双级审核，报名成功）。',
+      subTrackName: '新型电力系统与工业PLC固件安全赛道',
       university: '北京航空航天大学',
       captainName: '韩明轩',
       captainPhone: '13510099012',
@@ -4132,10 +4107,8 @@ export const TeamRegistrationFormPage: React.FC<TeamRegistrationFormPageProps> =
   const [captainCtfRoles, setCaptainCtfRoles] = useState<CtfRoleType[]>(
     editingDraftTeam?.captainCtfRoles || []
   );
-  // 队长在参赛队员（含队长本人）中的排序索引（0代表第1顺位，默认0）
-  const [captainOrderIndex, setCaptainOrderIndex] = useState<number>(
-    editingDraftTeam?.captainOrderIndex ?? 0
-  );
+  // 队长固定排在第 1 顺位（索引 0），不参与成员排序
+  const [captainOrderIndex, setCaptainOrderIndex] = useState<number>(0);
   // 当前打开“设置角色”下拉多选框的成员 ID（或 'captain'）
   const [openRolePopoverId, setOpenRolePopoverId] = useState<string | null>(null);
   // 角色分配单一防呆弱提示弹窗
@@ -4390,10 +4363,7 @@ export const TeamRegistrationFormPage: React.FC<TeamRegistrationFormPageProps> =
       captainUniversity: captainSchool,
       captainVerified: currentUser.isVerified,
       captainCtfRoles,
-      captainOrderIndex: Math.max(
-        0,
-        Math.min(mappedMembers.length, captainOrderIndex)
-      ),
+      captainOrderIndex: 0,
       status: targetStatus,
       schoolAuditStatus: 'none',
       secretariatAuditStatus: 'none',
@@ -4710,7 +4680,7 @@ export const TeamRegistrationFormPage: React.FC<TeamRegistrationFormPageProps> =
               <Award className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
               <div className="leading-relaxed">
                 <span className="font-bold">获奖证书打印顺序提醒：</span>
-                队长可自由调整<strong>包括队长本人在内的所有参赛队员</strong>的先后排序（点击队员卡片右侧的【上移】/【下移】按钮），
+                <strong>队长固定排在第 1 顺位，不参与排序</strong>；其余参赛队员可通过卡片右侧的【上移】/【下移】按钮自由调整先后顺位，
                 <strong className="text-amber-800 underline underline-offset-2">
                   当前的报名人员顺序即为最终获奖证书上的姓名打印顺序
                 </strong>
@@ -4718,7 +4688,7 @@ export const TeamRegistrationFormPage: React.FC<TeamRegistrationFormPageProps> =
               </div>
             </div>
 
-            {/* 1. 参赛队员名单与排序（含队长本人 + 团队成员，支持统一上下移动调整顺位） */}
+            {/* 1. 参赛队员名单与排序（队长固定首位，不参与排序；其余队员支持上下移动调整顺位） */}
             <div className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="text-xs font-bold text-slate-700">
@@ -4726,7 +4696,7 @@ export const TeamRegistrationFormPage: React.FC<TeamRegistrationFormPageProps> =
                   {maxTeamSize} 人，最少需 {minTeamSize} 人）
                 </div>
                 <span className="text-xs text-slate-500">
-                  赛事报名要求：队伍总人数 {minTeamSize}~{maxTeamSize} 人（含队长）
+                  赛事报名要求：队伍总人数 {minTeamSize}~{maxTeamSize} 人（含队长，队长固定第 1 顺位）
                 </span>
               </div>
 
@@ -4735,7 +4705,7 @@ export const TeamRegistrationFormPage: React.FC<TeamRegistrationFormPageProps> =
                 const combinedContestants = insertCaptainAtOrderIndex(
                   { kind: 'captain' as const },
                   activeMemberList.map((m) => ({ kind: 'member' as const, person: m })),
-                  captainOrderIndex
+                  0
                 );
                 const totalContestants = combinedContestants.length;
 
@@ -4743,7 +4713,7 @@ export const TeamRegistrationFormPage: React.FC<TeamRegistrationFormPageProps> =
                   const { nextMembers, nextCaptainOrderIndex } =
                     reorderContestantsWithCaptain(
                       activeMemberList,
-                      captainOrderIndex,
+                      0,
                       fromIdx,
                       dir
                     );
@@ -4754,8 +4724,8 @@ export const TeamRegistrationFormPage: React.FC<TeamRegistrationFormPageProps> =
                 return (
                   <div className="space-y-2.5">
                     {combinedContestants.map((entry, idx) => {
-                      const isFirst = idx === 0;
-                      const isLast = idx === totalContestants - 1;
+                      const canMoveUp = idx > 1;
+                      const canMoveDown = idx < totalContestants - 1;
 
                       if (entry.kind === 'captain') {
                         return (
@@ -4766,7 +4736,7 @@ export const TeamRegistrationFormPage: React.FC<TeamRegistrationFormPageProps> =
                             <div className="flex items-start gap-3">
                               <div className="flex flex-col items-center gap-1 shrink-0 mt-0.5">
                                 <span className="px-2 py-0.5 rounded-md bg-[#0284C7] text-white text-[11px] font-mono-num font-bold">
-                                  第 {idx + 1} 顺位
+                                  第 1 顺位
                                 </span>
                                 <span className="px-1.5 py-0.5 rounded bg-sky-100 text-[#0369A1] text-[10px] font-bold">
                                   队长
@@ -4776,7 +4746,7 @@ export const TeamRegistrationFormPage: React.FC<TeamRegistrationFormPageProps> =
                                 <div className="text-sm font-bold text-slate-900 flex flex-wrap items-center gap-2">
                                   <span>{currentUser.name || currentUser.username}</span>
                                   <span className="px-2 py-0.5 rounded bg-[#0284C7]/10 text-[#0369A1] text-[11px] font-bold">
-                                    队长本人
+                                    队长本人 · 固定首位
                                   </span>
                                   <span className="text-xs font-normal text-slate-500">·</span>
                                   <span className="text-xs font-semibold text-[#0369A1]">
@@ -4803,38 +4773,9 @@ export const TeamRegistrationFormPage: React.FC<TeamRegistrationFormPageProps> =
                               </div>
                             </div>
                             <div className="flex flex-wrap items-center gap-2.5 self-end sm:self-center shrink-0">
-                              {totalContestants > 1 && (
-                                <div className="inline-flex items-center gap-1 mr-1 pr-2 border-r border-sky-200">
-                                  <button
-                                    type="button"
-                                    disabled={isFirst}
-                                    onClick={() => handleMoveFormContestant(idx, -1)}
-                                    title="上移顺位（调整获奖证书打印顺序）"
-                                    className={`px-2 py-1 rounded-lg border text-xs font-bold inline-flex items-center gap-1 transition-colors ${
-                                      isFirst
-                                        ? 'border-slate-200 bg-slate-100 text-slate-300 cursor-not-allowed'
-                                        : 'border-sky-200 bg-white hover:bg-sky-100 text-[#0284C7] cursor-pointer'
-                                    }`}
-                                  >
-                                    <ArrowUp className="w-3.5 h-3.5" />
-                                    <span>上移</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={isLast}
-                                    onClick={() => handleMoveFormContestant(idx, 1)}
-                                    title="下移顺位（调整获奖证书打印顺序）"
-                                    className={`px-2 py-1 rounded-lg border text-xs font-bold inline-flex items-center gap-1 transition-colors ${
-                                      isLast
-                                        ? 'border-slate-200 bg-slate-100 text-slate-300 cursor-not-allowed'
-                                        : 'border-sky-200 bg-white hover:bg-sky-100 text-[#0284C7] cursor-pointer'
-                                    }`}
-                                  >
-                                    <ArrowDown className="w-3.5 h-3.5" />
-                                    <span>下移</span>
-                                  </button>
-                                </div>
-                              )}
+                              <span className="px-2.5 py-1 rounded-lg bg-white border border-sky-200 text-[11px] font-bold text-[#0369A1]">
+                                固定首序 · 不参与排序
+                              </span>
                               <CtfRoleSelectorDropdown
                                 selectedRoles={captainCtfRoles}
                                 onChange={(nextRoles) => setCaptainCtfRoles(nextRoles)}
@@ -4892,15 +4833,15 @@ export const TeamRegistrationFormPage: React.FC<TeamRegistrationFormPageProps> =
                           </div>
 
                           <div className="flex flex-wrap items-center gap-2.5 self-end sm:self-center">
-                            {totalContestants > 1 && (
+                            {activeMemberList.length > 1 && (
                               <div className="inline-flex items-center gap-1 mr-1 pr-2 border-r border-slate-200">
                                 <button
                                   type="button"
-                                  disabled={isFirst}
+                                  disabled={!canMoveUp}
                                   onClick={() => handleMoveFormContestant(idx, -1)}
                                   title="上移顺位（调整获奖证书打印顺序）"
                                   className={`px-2 py-1 rounded-lg border text-xs font-bold inline-flex items-center gap-1 transition-colors ${
-                                    isFirst
+                                    !canMoveUp
                                       ? 'border-slate-200 bg-slate-100 text-slate-300 cursor-not-allowed'
                                       : 'border-slate-300 bg-white hover:bg-sky-50 text-slate-700 hover:text-[#0284C7] cursor-pointer'
                                   }`}
@@ -4910,11 +4851,11 @@ export const TeamRegistrationFormPage: React.FC<TeamRegistrationFormPageProps> =
                                 </button>
                                 <button
                                   type="button"
-                                  disabled={isLast}
+                                  disabled={!canMoveDown}
                                   onClick={() => handleMoveFormContestant(idx, 1)}
                                   title="下移顺位（调整获奖证书打印顺序）"
                                   className={`px-2 py-1 rounded-lg border text-xs font-bold inline-flex items-center gap-1 transition-colors ${
-                                    isLast
+                                    !canMoveDown
                                       ? 'border-slate-200 bg-slate-100 text-slate-300 cursor-not-allowed'
                                       : 'border-slate-300 bg-white hover:bg-sky-50 text-slate-700 hover:text-[#0284C7] cursor-pointer'
                                   }`}
@@ -5324,7 +5265,7 @@ export const TeamRegistrationFormPage: React.FC<TeamRegistrationFormPageProps> =
 // 审核状态徽标（带已驳回悬浮原因小图标）
 // ============================================================================
 export const AuditStageBadgeWithTooltip: React.FC<{
-  status: TwoStageAuditStatus;
+  status: TwoStageAuditStatus | 'info' | 'neutral';
   customLabel?: string;
   rejectReason?: string;
   stageLabel?: '高校审核' | '秘书处审核';
@@ -5341,6 +5282,22 @@ export const AuditStageBadgeWithTooltip: React.FC<{
       <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-amber-50 text-amber-700 border border-amber-200/80 text-xs font-bold">
         <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
         <span>{customLabel || '待审核'}</span>
+      </span>
+    );
+  }
+  if (status === 'info') {
+    return (
+      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200/80 text-xs font-bold">
+        <span className="w-1.5 h-1.5 rounded-full bg-indigo-500" />
+        <span>{customLabel || '评审中'}</span>
+      </span>
+    );
+  }
+  if (status === 'neutral') {
+    return (
+      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-slate-100 text-slate-600 border border-slate-200 text-xs font-bold">
+        <span className="w-1.5 h-1.5 rounded-full bg-slate-400" />
+        <span>{customLabel || '未晋级'}</span>
       </span>
     );
   }
@@ -5399,6 +5356,7 @@ interface MyRegistrationsClosedLoopModuleProps {
   initialRoleViewTab?: 'initiated' | 'participated';
   onRoleViewTabChange?: (tab: 'initiated' | 'participated') => void;
   onDisbandTeamNotify?: (team: CaptainTeamRecord) => void;
+  embeddedInParentCard?: boolean;
 }
 
 export const MyRegistrationsClosedLoopModule: React.FC<MyRegistrationsClosedLoopModuleProps> = ({
@@ -5415,6 +5373,7 @@ export const MyRegistrationsClosedLoopModule: React.FC<MyRegistrationsClosedLoop
   initialRoleViewTab = 'initiated',
   onRoleViewTabChange,
   onDisbandTeamNotify,
+  embeddedInParentCard = false,
 }) => {
   const activePlatformUsers = useMemo(
     () =>
@@ -5539,14 +5498,27 @@ export const MyRegistrationsClosedLoopModule: React.FC<MyRegistrationsClosedLoop
     URL.revokeObjectURL(url);
   };
 
-  // 个人中心“我发起的（队长的队伍）”严格按当前登录账号匹配
-  const myInitiatedTeams = captainTeams.filter((t) => isTeamOwnedByUser(t, currentUser));
+  // 获取赛事类型（防护赛 / 作品赛）
+  const resolveCompetitionType = (competitionId: string): '防护赛' | '作品赛' => {
+    const comp = competitions.find((c) => c.id === competitionId);
+    return comp?.competitionType || '防护赛';
+  };
+
+  // 个人中心“我的报名 -> 防护赛报名”严格仅展示防护赛记录，绝不混入作品赛数据
+  const myInitiatedTeams = captainTeams.filter(
+    (t) =>
+      isTeamOwnedByUser(t, currentUser) &&
+      resolveCompetitionType(t.competitionId) === '防护赛'
+  );
+  const defenseParticipatedTeams = participatedTeams.filter(
+    (p) => resolveCompetitionType(p.competitionId) === '防护赛'
+  );
 
   const activeManagingTeam = myInitiatedTeams.find((t) => t.id === managingTeamId) || null;
   const activeParticipatedTeam =
-    participatedTeams.find((t) => t.id === viewingParticipatedId) || null;
+    defenseParticipatedTeams.find((t) => t.id === viewingParticipatedId) || null;
 
-  const pendingParticipatedCount = participatedTeams.filter(
+  const pendingParticipatedCount = defenseParticipatedTeams.filter(
     (p) => p.status === 'pending_invite'
   ).length;
 
@@ -5649,7 +5621,7 @@ export const MyRegistrationsClosedLoopModule: React.FC<MyRegistrationsClosedLoop
     });
   };
 
-  // 在管理页调整参赛队员（含队长本人）的证书打印顺位
+  // 在管理页调整非队长参赛队员的证书打印顺位（队长始终固定第1顺位，不参与排序）
   const handleManageMoveContestant = (
     teamId: string,
     combinedFromIndex: number,
@@ -5659,7 +5631,7 @@ export const MyRegistrationsClosedLoopModule: React.FC<MyRegistrationsClosedLoop
       const { nextMembers, nextCaptainOrderIndex } =
         reorderContestantsWithCaptain(
           team.members,
-          team.captainOrderIndex,
+          0,
           combinedFromIndex,
           direction
         );
@@ -5672,7 +5644,7 @@ export const MyRegistrationsClosedLoopModule: React.FC<MyRegistrationsClosedLoop
     });
     setManageFeedback({
       type: 'info',
-      text: '已更新参赛队员（含队长）报名排序！请注意：当前的报名人员顺序即为最终获奖证书的打印顺序。',
+      text: '已更新参赛队员报名排序！队长固定排在第 1 顺位，当前顺序即为最终获奖证书的打印顺序。',
     });
   };
 
@@ -6418,8 +6390,18 @@ export const MyRegistrationsClosedLoopModule: React.FC<MyRegistrationsClosedLoop
                   {team.teamName}
                 </h2>
                 <div className="text-xs text-slate-500 flex flex-wrap items-center gap-x-3 gap-y-1">
-                  <span>
-                    赛事：<strong className="text-slate-700">{team.competitionTitle}</strong>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span>赛事：</span>
+                    <strong className="text-slate-700">{team.competitionTitle}</strong>
+                    <span
+                      className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold border ${
+                        resolveCompetitionType(team.competitionId) === '防护赛'
+                          ? 'bg-sky-50 text-[#0284C7] border-sky-200'
+                          : 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                      }`}
+                    >
+                      {resolveCompetitionType(team.competitionId)}
+                    </span>
                   </span>
                   <span>·</span>
                   <span>
@@ -6575,7 +6557,7 @@ export const MyRegistrationsClosedLoopModule: React.FC<MyRegistrationsClosedLoop
               </div>
             )}
 
-            {/* 1. 参赛队员名单与证书打印顺序（含队长本人 + 团队成员，指导教师不参与排序） */}
+            {/* 1. 参赛队员名单与证书打印顺序（队长固定第1顺位，不参与排序；其余队员支持上移/下移，指导教师不参与排序） */}
             <div className="space-y-3">
               {/* 证书打印顺序醒目提醒 */}
               <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200/90 flex items-start gap-2.5 text-xs text-amber-900">
@@ -6583,8 +6565,8 @@ export const MyRegistrationsClosedLoopModule: React.FC<MyRegistrationsClosedLoop
                 <div className="leading-relaxed">
                   <span className="font-bold">获奖证书打印顺序提醒：</span>
                   {!isLocked
-                    ? '队长可自由调整包括队长本人在内的所有参赛队员的排序（点击卡片右侧【上移 / 下移】），'
-                    : '以下参赛队员（含队长）排列顺位由队长在组队报名时确定，'}
+                    ? '队长固定排在第 1 顺位且不参与排序；其余参赛队员可通过卡片右侧【上移 / 下移】自由调整排序，'
+                    : '队长固定排在第 1 顺位，以下参赛队员排列顺位由队长在组队报名时确定，'}
                   <strong className="text-amber-800 underline underline-offset-2">
                     该报名顺序即为最终获奖证书上的姓名打印顺序
                   </strong>
@@ -6597,7 +6579,7 @@ export const MyRegistrationsClosedLoopModule: React.FC<MyRegistrationsClosedLoop
                   参赛队员名单与证书打印顺位（含队长共 {1 + team.members.length} 人，其中受邀队员 {team.members.length} 人）
                 </h3>
                 <span className="text-xs text-slate-500">
-                  赛事报名要求：队伍总人数 {cfgMinTeamSize}~{cfgMaxTeamSize} 人（含队长）
+                  赛事报名要求：队伍总人数 {cfgMinTeamSize}~{cfgMaxTeamSize} 人（含队长，队长固定第 1 顺位）
                 </span>
               </div>
 
@@ -6605,15 +6587,15 @@ export const MyRegistrationsClosedLoopModule: React.FC<MyRegistrationsClosedLoop
                 const combinedContestants = insertCaptainAtOrderIndex(
                   { kind: 'captain' as const },
                   team.members.map((m) => ({ kind: 'member' as const, person: m })),
-                  team.captainOrderIndex
+                  0
                 );
                 const totalContestants = combinedContestants.length;
 
                 return (
                   <div className="space-y-2.5">
                     {combinedContestants.map((entry, idx) => {
-                      const isFirst = idx === 0;
-                      const isLast = idx === totalContestants - 1;
+                      const canMoveUp = idx > 1;
+                      const canMoveDown = idx < totalContestants - 1;
 
                       if (entry.kind === 'captain') {
                         return (
@@ -6624,7 +6606,7 @@ export const MyRegistrationsClosedLoopModule: React.FC<MyRegistrationsClosedLoop
                             <div className="flex items-start gap-3">
                               <div className="flex flex-col items-center gap-1 shrink-0 mt-0.5">
                                 <span className="px-2 py-0.5 rounded-md bg-[#0284C7] text-white text-[11px] font-mono-num font-bold">
-                                  第 {idx + 1} 顺位
+                                  第 1 顺位
                                 </span>
                                 <span className="px-1.5 py-0.5 rounded bg-sky-100 text-[#0369A1] text-[10px] font-bold">
                                   队长
@@ -6634,7 +6616,7 @@ export const MyRegistrationsClosedLoopModule: React.FC<MyRegistrationsClosedLoop
                                 <div className="text-sm font-bold text-slate-900 flex flex-wrap items-center gap-2">
                                   <span>{team.captainName}</span>
                                   <span className="px-2 py-0.5 rounded bg-[#0284C7]/10 text-[#0369A1] text-[11px] font-bold">
-                                    队长本人
+                                    队长本人 · 固定首位
                                   </span>
                                 </div>
                                 <div className="flex items-center gap-2">
@@ -6658,42 +6640,9 @@ export const MyRegistrationsClosedLoopModule: React.FC<MyRegistrationsClosedLoop
                               </div>
                             </div>
                             <div className="flex flex-wrap items-center gap-2.5 self-end sm:self-center shrink-0">
-                              {!isLocked && totalContestants > 1 && (
-                                <div className="inline-flex items-center gap-1 mr-1 pr-2 border-r border-sky-200">
-                                  <button
-                                    type="button"
-                                    disabled={isFirst}
-                                    onClick={() =>
-                                      handleManageMoveContestant(team.id, idx, -1)
-                                    }
-                                    title="上移顺位（调整获奖证书打印顺序）"
-                                    className={`px-2 py-1 rounded-lg border text-xs font-bold inline-flex items-center gap-1 transition-colors ${
-                                      isFirst
-                                        ? 'border-slate-200 bg-slate-100 text-slate-300 cursor-not-allowed'
-                                        : 'border-sky-200 bg-white hover:bg-sky-100 text-[#0284C7] cursor-pointer'
-                                    }`}
-                                  >
-                                    <ArrowUp className="w-3.5 h-3.5" />
-                                    <span>上移</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={isLast}
-                                    onClick={() =>
-                                      handleManageMoveContestant(team.id, idx, 1)
-                                    }
-                                    title="下移顺位（调整获奖证书打印顺序）"
-                                    className={`px-2 py-1 rounded-lg border text-xs font-bold inline-flex items-center gap-1 transition-colors ${
-                                      isLast
-                                        ? 'border-slate-200 bg-slate-100 text-slate-300 cursor-not-allowed'
-                                        : 'border-sky-200 bg-white hover:bg-sky-100 text-[#0284C7] cursor-pointer'
-                                    }`}
-                                  >
-                                    <ArrowDown className="w-3.5 h-3.5" />
-                                    <span>下移</span>
-                                  </button>
-                                </div>
-                              )}
+                              <span className="px-2.5 py-1 rounded-lg bg-white border border-sky-200 text-[11px] font-bold text-[#0369A1]">
+                                固定首序 · 不参与排序
+                              </span>
                               {!isLocked && (
                                 <CtfRoleSelectorDropdown
                                   selectedRoles={team.captainCtfRoles || []}
@@ -6796,17 +6745,17 @@ export const MyRegistrationsClosedLoopModule: React.FC<MyRegistrationsClosedLoop
                           {/* 队长可执行的操作（未锁定时） */}
                           {!isLocked && (
                             <div className="flex flex-wrap items-center gap-2 shrink-0">
-                              {totalContestants > 1 && (
+                              {team.members.length > 1 && (
                                 <div className="inline-flex items-center gap-1 mr-1 pr-2 border-r border-slate-200">
                                   <button
                                     type="button"
-                                    disabled={isFirst}
+                                    disabled={!canMoveUp}
                                     onClick={() =>
                                       handleManageMoveContestant(team.id, idx, -1)
                                     }
                                     title="上移顺位（调整获奖证书打印顺序）"
                                     className={`px-2 py-1 rounded-lg border text-xs font-bold inline-flex items-center gap-1 transition-colors ${
-                                      isFirst
+                                      !canMoveUp
                                         ? 'border-slate-200 bg-slate-100 text-slate-300 cursor-not-allowed'
                                         : 'border-slate-300 bg-white hover:bg-sky-50 text-slate-700 hover:text-[#0284C7] cursor-pointer'
                                     }`}
@@ -6816,13 +6765,13 @@ export const MyRegistrationsClosedLoopModule: React.FC<MyRegistrationsClosedLoop
                                   </button>
                                   <button
                                     type="button"
-                                    disabled={isLast}
+                                    disabled={!canMoveDown}
                                     onClick={() =>
                                       handleManageMoveContestant(team.id, idx, 1)
                                     }
                                     title="下移顺位（调整获奖证书打印顺序）"
                                     className={`px-2 py-1 rounded-lg border text-xs font-bold inline-flex items-center gap-1 transition-colors ${
-                                      isLast
+                                      !canMoveDown
                                         ? 'border-slate-200 bg-slate-100 text-slate-300 cursor-not-allowed'
                                         : 'border-slate-300 bg-white hover:bg-sky-50 text-slate-700 hover:text-[#0284C7] cursor-pointer'
                                     }`}
@@ -7901,53 +7850,102 @@ export const MyRegistrationsClosedLoopModule: React.FC<MyRegistrationsClosedLoop
   // ==========================================================================
   return (
     <div className="space-y-5">
-      {/* 顶部标题与双视角 Tab 切换栏 */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-2xs p-6">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-slate-100">
-          <div>
-            <h2 className="text-xl font-bold text-slate-900">我的报名</h2>
-            <p className="text-xs text-slate-500 mt-1">
-              管理我作为队长发起的战队，或处理我作为队员/指导教师收到的组队邀请
-            </p>
+      {/* 顶部标题与双视角 Tab 切换栏（嵌入父卡片时复用外层“我的报名”标题与卡片容器，仅保留统一二级 Tab 栏） */}
+      <div
+        className={
+          embeddedInParentCard
+            ? ''
+            : 'bg-white rounded-xl border border-slate-200 shadow-2xs p-6'
+        }
+      >
+        {embeddedInParentCard ? (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-1.5 p-1 bg-slate-100 rounded-xl">
+              <button
+                type="button"
+                onClick={() => setRoleViewTab('initiated')}
+                className={`px-4 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                  roleViewTab === 'initiated'
+                    ? 'bg-[#0284C7] text-white shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                我发起的（{myInitiatedTeams.length}）
+              </button>
+              <button
+                type="button"
+                onClick={() => setRoleViewTab('participated')}
+                className={`px-4 py-2 rounded-lg text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer ${
+                  roleViewTab === 'participated'
+                    ? 'bg-[#0284C7] text-white shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <span>我参与的（{defenseParticipatedTeams.length}）</span>
+                {pendingParticipatedCount > 0 && (
+                  <span
+                    className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono-num ${
+                      roleViewTab === 'participated'
+                        ? 'bg-white text-[#0284C7]'
+                        : 'bg-red-500 text-white'
+                    }`}
+                  >
+                    {pendingParticipatedCount}待处理
+                  </span>
+                )}
+              </button>
+            </div>
+            <span className="text-xs text-slate-400">
+              当前展示：防护赛报名记录
+            </span>
           </div>
+        ) : (
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-slate-100">
+            <div>
+              <h2 className="text-xl font-bold text-slate-900">我的报名</h2>
+              <p className="text-xs text-slate-500 mt-1">
+                管理我作为队长发起的战队，或处理我作为队员/指导教师收到的组队邀请
+              </p>
+            </div>
 
-          {/* Tab 切换：我发起的 vs 我参与的 */}
-          <div className="flex items-center gap-1.5 p-1 bg-slate-100 rounded-xl self-start">
-            <button
-              type="button"
-              onClick={() => setRoleViewTab('initiated')}
-              className={`px-4 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-                roleViewTab === 'initiated'
-                  ? 'bg-[#0284C7] text-white shadow-2xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              我发起的
-            </button>
-            <button
-              type="button"
-              onClick={() => setRoleViewTab('participated')}
-              className={`px-4 py-2 rounded-lg text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer ${
-                roleViewTab === 'participated'
-                  ? 'bg-[#0284C7] text-white shadow-2xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <span>我参与的</span>
-              {pendingParticipatedCount > 0 && (
-                <span
-                  className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono-num ${
-                    roleViewTab === 'participated'
-                      ? 'bg-white text-[#0284C7]'
-                      : 'bg-red-500 text-white'
-                  }`}
-                >
-                  {pendingParticipatedCount}待处理
-                </span>
-              )}
-            </button>
+            {/* Tab 切换：我发起的 vs 我参与的 */}
+            <div className="flex items-center gap-1.5 p-1 bg-slate-100 rounded-xl self-start">
+              <button
+                type="button"
+                onClick={() => setRoleViewTab('initiated')}
+                className={`px-4 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                  roleViewTab === 'initiated'
+                    ? 'bg-[#0284C7] text-white shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                我发起的
+              </button>
+              <button
+                type="button"
+                onClick={() => setRoleViewTab('participated')}
+                className={`px-4 py-2 rounded-lg text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer ${
+                  roleViewTab === 'participated'
+                    ? 'bg-[#0284C7] text-white shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <span>我参与的</span>
+                {pendingParticipatedCount > 0 && (
+                  <span
+                    className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono-num ${
+                      roleViewTab === 'participated'
+                        ? 'bg-white text-[#0284C7]'
+                        : 'bg-red-500 text-white'
+                    }`}
+                  >
+                    {pendingParticipatedCount}待处理
+                  </span>
+                )}
+              </button>
+            </div>
           </div>
-        </div>
+        )}
 
         {listTopFeedback && (
           <div className="mt-4 p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-xs sm:text-sm font-semibold text-emerald-800 flex items-center justify-between gap-3">
@@ -8005,6 +8003,17 @@ export const MyRegistrationsClosedLoopModule: React.FC<MyRegistrationsClosedLoop
                           <td className="py-3.5 px-4 align-middle max-w-xs xl:max-w-md 2xl:max-w-lg">
                             <div className="font-bold text-slate-900 line-clamp-1">
                               {team.competitionTitle}
+                            </div>
+                            <div className="mt-1">
+                              <span
+                                className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-bold border ${
+                                  resolveCompetitionType(team.competitionId) === '防护赛'
+                                    ? 'bg-sky-50 text-[#0284C7] border-sky-200'
+                                    : 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                                }`}
+                              >
+                                {resolveCompetitionType(team.competitionId)}
+                              </span>
                             </div>
                           </td>
 
@@ -8144,9 +8153,9 @@ export const MyRegistrationsClosedLoopModule: React.FC<MyRegistrationsClosedLoop
              页面4：【我的报名】列表（队员/老师视角 —— 常规表格列表）
              ------------------------------------------------------------------ */
           <div className="pt-5">
-            {participatedTeams.length === 0 ? (
+            {defenseParticipatedTeams.length === 0 ? (
               <div className="py-12 text-center text-xs text-slate-400">
-                暂无作为队员或指导教师受邀参与的队伍记录。
+                暂无作为队员或指导教师受邀参与的防护赛队伍记录。
               </div>
             ) : (
               <div className="overflow-x-auto rounded-xl border border-slate-200">
@@ -8163,7 +8172,7 @@ export const MyRegistrationsClosedLoopModule: React.FC<MyRegistrationsClosedLoop
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200 text-xs sm:text-sm bg-white">
-                    {participatedTeams.map((item) => {
+                    {defenseParticipatedTeams.map((item) => {
                       const isPendingInvite = item.status === 'pending_invite';
                       return (
                         <tr
@@ -8181,6 +8190,17 @@ export const MyRegistrationsClosedLoopModule: React.FC<MyRegistrationsClosedLoop
                           <td className="py-3.5 px-4 align-middle max-w-xs xl:max-w-md 2xl:max-w-lg">
                             <div className="font-bold text-slate-900 line-clamp-1">
                               {item.competitionTitle}
+                            </div>
+                            <div className="mt-1">
+                              <span
+                                className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-bold border ${
+                                  resolveCompetitionType(item.competitionId) === '防护赛'
+                                    ? 'bg-sky-50 text-[#0284C7] border-sky-200'
+                                    : 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                                }`}
+                              >
+                                {resolveCompetitionType(item.competitionId)}
+                              </span>
                             </div>
                           </td>
 

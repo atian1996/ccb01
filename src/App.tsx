@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Shield,
   ChevronLeft,
@@ -104,6 +104,15 @@ import {
   INITIAL_REGISTRATION_CONFIGS,
   type EventRegistrationConfig,
 } from './components/AdminRegistrationManagement';
+import { WorksRegistrationFormPage } from './components/WorksRegistrationFormPage';
+import {
+  INITIAL_WORKS_REGISTRATION_CONFIGS,
+  INITIAL_WORKS_TEAMS,
+  INITIAL_WORKS_PROMOTION_BATCHES,
+  type WorksRegistrationConfig,
+  type WorksTeamRecord,
+  type WorksSchoolPromotionBatch,
+} from './data/worksCompetitionData';
 import {
   INITIAL_INSTITUTIONS,
   INITIAL_MANAGED_NEWS,
@@ -125,9 +134,25 @@ import {
   FrontendMomentDetailPage,
   GlobalSiteSearchModal,
 } from './components/InstitutionAndContentManagement';
+import { ExcellentWorksShowcasePage } from './components/ExcellentWorksPortal';
+import {
+  INITIAL_PAST_REVIEWS,
+  INITIAL_EXCELLENT_WORKS,
+  type PastReviewItem,
+  type ExcellentWorkItem,
+} from './data/excellentWorksData';
+import {
+  INITIAL_EXPERT_CERT_RECORDS,
+  DEFAULT_USER_EXPERT_STATE,
+  formatExpertAffiliation,
+  type ExpertCertApplicationRecord,
+  type UserExpertCertState,
+  type ExpertProfilePayload,
+  type ExpertKeywordRow,
+} from './data/expertAndReviewData';
 
 export default function App() {
-  // --- Page Routing View State ('home' | 'directory' | 'competition-detail' | 'registration-form' | 'notices' | 'notice-detail' | 'news' | 'news-detail' | 'moments' | 'moment-detail' | 'help' | 'auth' | 'user-center' | 'admin') ---
+  // --- Page Routing View State ('home' | 'directory' | 'competition-detail' | 'registration-form' | 'notices' | 'notice-detail' | 'news' | 'news-detail' | 'moments' | 'moment-detail' | 'excellent-works' | 'excellent-work-detail' | 'help' | 'auth' | 'user-center' | 'admin') ---
   const [currentView, setCurrentView] = useState<
     | 'home'
     | 'directory'
@@ -139,6 +164,8 @@ export default function App() {
     | 'news-detail'
     | 'moments'
     | 'moment-detail'
+    | 'excellent-works'
+    | 'excellent-work-detail'
     | 'help'
     | 'auth'
     | 'user-center'
@@ -146,10 +173,10 @@ export default function App() {
   >('home');
   const [authInitialTab, setAuthInitialTab] = useState<'login' | 'register' | 'forgot'>('login');
   const [userCenterInitialTab, setUserCenterInitialTab] = useState<
-    'profile' | 'certification' | 'registrations' | 'competitions' | 'messages'
+    'profile' | 'certification' | 'expert-cert' | 'registrations' | 'competitions' | 'messages'
   >('profile');
 
-  // --- 后台【院校管理】、【内容管理 -> 通知公告 / 赛事新闻 / 赛事动态】、【认证管理】与前台实时共享状态 ---
+  // --- 后台【院校管理】、【内容管理 -> 通知公告 / 赛事新闻 / 赛事动态 / 往届回顾 / 优秀作品】、【认证管理】与前台实时共享状态 ---
   const [institutions, setInstitutions] = useState<InstitutionRecord[]>(INITIAL_INSTITUTIONS);
   const [platformUsers, setPlatformUsers] = useState<PlatformDirectoryUser[]>(
     PLATFORM_DIRECTORY_USERS
@@ -160,14 +187,73 @@ export default function App() {
   const [verificationRecords, setVerificationRecords] = useState<
     VerificationApplicationRecord[]
   >(INITIAL_VERIFICATION_RECORDS);
+  const [expertCertRecords, setExpertCertRecords] = useState<ExpertCertApplicationRecord[]>(
+    INITIAL_EXPERT_CERT_RECORDS
+  );
+  const [currentUserExpertState, setCurrentUserExpertState] = useState<UserExpertCertState>(
+    DEFAULT_USER_EXPERT_STATE
+  );
   const [managedNews, setManagedNews] = useState<ManagedNewsItem[]>(INITIAL_MANAGED_NEWS);
   const [managedMoments, setManagedMoments] = useState<ManagedMomentItem[]>(
     INITIAL_MANAGED_MOMENTS
   );
+  const [pastReviews, setPastReviews] = useState<PastReviewItem[]>(INITIAL_PAST_REVIEWS);
+  const [excellentWorks, setExcellentWorks] = useState<ExcellentWorkItem[]>(
+    INITIAL_EXCELLENT_WORKS
+  );
+  const [excellentWorkYearFilter, setExcellentWorkYearFilter] = useState<string>('all');
+  const [selectedExcellentWorkId, setSelectedExcellentWorkId] = useState<string | null>(null);
+  const [pastReviewAutoScroll, setPastReviewAutoScroll] = useState<boolean>(true);
+  const pastReviewScrollRef = useRef<HTMLDivElement | null>(null);
   const [initialSelectedNoticeId, setInitialSelectedNoticeId] = useState<string | null>(null);
   const [initialSelectedNewsId, setInitialSelectedNewsId] = useState<string | null>(null);
   const [initialSelectedMomentId, setInitialSelectedMomentId] = useState<string | null>(null);
   const [globalSearchOpen, setGlobalSearchOpen] = useState<boolean>(false);
+
+  const sortedPastReviews = useMemo(
+    () => [...pastReviews].sort((a, b) => a.sortOrder - b.sortOrder),
+    [pastReviews]
+  );
+
+  const handleOpenPastReview = (review: PastReviewItem) => {
+    const rawLink = (review.linkUrl || '').trim();
+    if (rawLink.startsWith('excellent-works:')) {
+      const targetYear = rawLink.replace('excellent-works:', '').trim() || 'all';
+      setExcellentWorkYearFilter(targetYear);
+      setSelectedExcellentWorkId(null);
+      setCurrentView('excellent-works');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    if (rawLink === '/moments' || rawLink === 'moments') {
+      setCurrentView('moments');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    if (rawLink === '/news' || rawLink === 'news') {
+      setCurrentView('news');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    // 默认跳转至对应届次的优秀作品典藏回顾页
+    const hasYearWorks = excellentWorks.some(
+      (w) => w.publishStatus === 'published' && w.year === review.year
+    );
+    setExcellentWorkYearFilter(hasYearWorks ? review.year : 'all');
+    setSelectedExcellentWorkId(null);
+    setCurrentView('excellent-works');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleSlidePastReviews = (direction: 'left' | 'right') => {
+    const el = pastReviewScrollRef.current;
+    if (!el) return;
+    const step = Math.max(300, el.clientWidth * 0.72);
+    el.scrollBy({
+      left: direction === 'left' ? -step : step,
+      behavior: 'smooth',
+    });
+  };
 
   // 前台展示的已发布通知公告列表（按置顶优先、发布日期倒序）
   const publishedNotices = useMemo<NoticeItem[]>(() => {
@@ -249,6 +335,13 @@ export default function App() {
   const [registrationConfigs, setRegistrationConfigs] = useState<EventRegistrationConfig[]>(
     INITIAL_REGISTRATION_CONFIGS
   );
+  const [worksConfigs, setWorksConfigs] = useState<WorksRegistrationConfig[]>(
+    INITIAL_WORKS_REGISTRATION_CONFIGS
+  );
+  const [worksTeams, setWorksTeams] = useState<WorksTeamRecord[]>(INITIAL_WORKS_TEAMS);
+  const [worksPromotionBatches, setWorksPromotionBatches] = useState<
+    WorksSchoolPromotionBatch[]
+  >(INITIAL_WORKS_PROMOTION_BATCHES);
   const [selectedCompetitionId, setSelectedCompetitionId] = useState<string>(
     INITIAL_COMPETITION_CATALOG[0].id
   );
@@ -260,6 +353,10 @@ export default function App() {
   );
   const [regInitialSubTrack, setRegInitialSubTrack] = useState<string | undefined>(undefined);
   const [editingDraftTeam, setEditingDraftTeam] = useState<CaptainTeamRecord | null>(null);
+  const [editingWorksTeam, setEditingWorksTeam] = useState<WorksTeamRecord | null>(null);
+  const [userCenterRegCategoryTab, setUserCenterRegCategoryTab] = useState<'defense' | 'works'>(
+    'defense'
+  );
 
   // --- Auth & User Profile State（平台默认打开后为已登录状态） ---
   const [isLoggedIn, setIsLoggedIn] = useState<boolean>(true);
@@ -693,10 +790,6 @@ export default function App() {
     records: CertificateRecord[];
   } | null>(null);
 
-  // --- Module 6: Universities View Mode (Marquee vs Manual Step) ---
-  const [uniAutoScroll, setUniAutoScroll] = useState<boolean>(false);
-  const [uniManualOffset, setUniManualOffset] = useState<number>(0);
-
   // --- Active Modals State ---
   const [allUniversitiesModalOpen, setAllUniversitiesModalOpen] = useState(false);
   const [selectedOrgModal, setSelectedOrgModal] = useState<LeadershipOrg | null>(null);
@@ -803,32 +896,66 @@ export default function App() {
     // 7、报名在期限内，学生已有报名队伍 -> 弹窗提示已有队伍，并提供【取消】【前往我的报名】按钮
     const isDefaultDemoStudent =
       currentUser.username === 'linyuanhang' || currentUser.name === '林远航';
-    const existingAsCaptain = captainTeams.find(
-      (t) => t.competitionId === comp.id && isTeamOwnedByUser(t, currentUser)
-    );
-    const existingAsMember = isDefaultDemoStudent
-      ? participatedTeams.find(
-          (p) =>
-            p.competitionId === comp.id &&
-            p.status !== 'declined' &&
-            p.status !== 'pending_invite'
-        )
-      : undefined;
-    if (existingAsCaptain || existingAsMember) {
-      setExistingTeamInterceptModal({
-        competitionId: comp.id,
-        competitionTitle: comp.title,
-        teamName: existingAsCaptain ? existingAsCaptain.teamName : existingAsMember!.teamName,
-        roleDesc: existingAsCaptain ? '队长（我发起的队伍）' : existingAsMember!.myRoleInTeam,
-        selectedSubTrackName,
-      });
-      return;
+    if (comp.competitionType === '作品赛') {
+      const uname = (currentUser.username || '').toLowerCase();
+      const ureal = currentUser.name || '';
+      const uphone = currentUser.phone || '';
+      const existingWorks = worksTeams.find(
+        (t) =>
+          t.competitionId === comp.id &&
+          t.status !== 'disbanded' &&
+          (t.captainUsername.toLowerCase() === uname ||
+            t.captainName === ureal ||
+            (Boolean(uphone) && t.captainPhone === uphone) ||
+            t.members.some(
+              (m) =>
+                m.confirmStatus !== 'declined' &&
+                (m.name === ureal || (Boolean(uphone) && m.phone === uphone))
+            ))
+      );
+      if (existingWorks) {
+        const isCap =
+          existingWorks.captainUsername.toLowerCase() === uname ||
+          existingWorks.captainName === ureal ||
+          (Boolean(uphone) && existingWorks.captainPhone === uphone);
+        setExistingTeamInterceptModal({
+          competitionId: comp.id,
+          competitionTitle: comp.title,
+          teamName: existingWorks.teamName,
+          roleDesc: isCap ? '队长（作品赛 - 我创建的队伍）' : '队员（作品赛 - 我参与的队伍）',
+          selectedSubTrackName,
+        });
+        return;
+      }
+    } else {
+      const existingAsCaptain = captainTeams.find(
+        (t) => t.competitionId === comp.id && isTeamOwnedByUser(t, currentUser)
+      );
+      const existingAsMember = isDefaultDemoStudent
+        ? participatedTeams.find(
+            (p) =>
+              p.competitionId === comp.id &&
+              p.status !== 'declined' &&
+              p.status !== 'pending_invite'
+          )
+        : undefined;
+      if (existingAsCaptain || existingAsMember) {
+        setExistingTeamInterceptModal({
+          competitionId: comp.id,
+          competitionTitle: comp.title,
+          teamName: existingAsCaptain ? existingAsCaptain.teamName : existingAsMember!.teamName,
+          roleDesc: existingAsCaptain ? '队长（我发起的队伍）' : existingAsMember!.myRoleInTeam,
+          selectedSubTrackName,
+        });
+        return;
+      }
     }
 
     // 全部通过 -> 进入“报名表单填写页”
     setSelectedCompetitionId(comp.id);
     setRegInitialSubTrack(selectedSubTrackName);
     setEditingDraftTeam(null);
+    setEditingWorksTeam(null);
     setCurrentView('registration-form');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -1034,6 +1161,12 @@ export default function App() {
         onUpdateRegistrationConfigs={setRegistrationConfigs}
         captainTeams={captainTeams}
         onUpdateCaptainTeams={setCaptainTeams}
+        worksConfigs={worksConfigs}
+        onUpdateWorksConfigs={setWorksConfigs}
+        worksTeams={worksTeams}
+        onUpdateWorksTeams={setWorksTeams}
+        worksPromotionBatches={worksPromotionBatches}
+        onUpdateWorksPromotionBatches={setWorksPromotionBatches}
         institutions={institutions}
         onUpdateInstitutions={setInstitutions}
         platformUsers={platformUsers}
@@ -1048,12 +1181,138 @@ export default function App() {
         onChangeHomeBanners={setHomeBanners}
         recommendedCompIds={recommendedCompIds}
         onChangeRecommendedCompIds={setRecommendedCompIds}
+        pastReviews={pastReviews}
+        onChangePastReviews={setPastReviews}
+        excellentWorks={excellentWorks}
+        onChangeExcellentWorks={setExcellentWorks}
         divisions={divisions}
         onChangeDivisions={setDivisions}
         helpCenterContent={helpCenterContent}
         onChangeHelpCenterContent={setHelpCenterContent}
         verificationRecords={verificationRecords}
         onUpdateVerificationRecords={setVerificationRecords}
+        expertCertRecords={expertCertRecords}
+        onUpdateExpertCertRecords={setExpertCertRecords}
+        onApproveExpertCertSync={(record, isChangeApproval) => {
+          setPlatformUsers((prev) =>
+            prev.map((u) => {
+              if (
+                (u.username || '').toLowerCase() === record.username.toLowerCase() ||
+                (record.phone && u.phone === record.phone)
+              ) {
+                const existingRoles = u.extendedRoles || [];
+                const nextRoles: UserExtendedRole[] = existingRoles.includes('专家')
+                  ? existingRoles
+                  : [...existingRoles, '专家'];
+                const nextTags = Array.from(new Set([...(u.tags || []), '专家']));
+                return {
+                  ...u,
+                  extendedRoles: nextRoles,
+                  tags: nextTags,
+                };
+              }
+              return u;
+            })
+          );
+          if (
+            (currentUser.username || '').toLowerCase() === record.username.toLowerCase() ||
+            (record.phone && currentUser.phone === record.phone)
+          ) {
+            setCurrentUserExpertState((prev) => ({
+              ...prev,
+              status: 'verified',
+              schoolOption: record.schoolOption,
+              organization: record.organization,
+              position: record.position,
+              specialty: record.specialty,
+              bio: record.bio,
+              attachments: record.attachments,
+              pendingChangeData: undefined,
+              verifiedAt: record.reviewedAt || '2026-10-28 16:00:00',
+              rejectReason: undefined,
+              historicalSnapshots: record.historicalSnapshots,
+            }));
+          }
+          setNotifications((prev) => [
+            {
+              id: `notif-expert-pass-${Date.now()}`,
+              title: isChangeApproval
+                ? '【专家资料变更通过】专家资料复核已生效'
+                : '【专家认证通过】您已正式纳入评审专家库',
+              desc: `您提交的【${formatExpertAffiliation(
+                record.schoolOption,
+                record.organization
+              )} · ${record.specialty}】专家${
+                isChangeApproval ? '资料变更' : '资质认证'
+              }已审核通过并正式生效，可前往【个人中心 -> 专家认证】配置赛事关键词。`,
+              time: '刚刚',
+              unread: true,
+              category: 'system',
+              scenarioType: 'cert_result',
+              actionType: 'go_cert',
+            },
+            ...prev,
+          ]);
+          handleAddAuditLog({
+            operator: currentUser.username || 'admin',
+            ip: currentUser.currentLoginIp,
+            location: currentUser.currentLoginLocation,
+            device: 'Windows 11 / Chrome 130.0',
+            action: isChangeApproval ? '审核通过专家资料变更' : '审核通过专家认证申请',
+            result: '成功',
+            detail: `专家：${record.realName} (${record.username})，单位：${formatExpertAffiliation(
+              record.schoolOption,
+              record.organization
+            )}`,
+          });
+        }}
+        onRejectExpertCertSync={(record, reason, isChangeReject) => {
+          if (
+            (currentUser.username || '').toLowerCase() === record.username.toLowerCase() ||
+            (record.phone && currentUser.phone === record.phone)
+          ) {
+            setCurrentUserExpertState((prev) =>
+              isChangeReject
+                ? {
+                    ...prev,
+                    status: 'verified',
+                    pendingChangeData: undefined,
+                    rejectReason: reason,
+                  }
+                : {
+                    ...prev,
+                    status: 'rejected',
+                    rejectReason: reason,
+                  }
+            );
+          }
+          setNotifications((prev) => [
+            {
+              id: `notif-expert-rej-${Date.now()}`,
+              title: isChangeReject
+                ? '【专家资料变更驳回】请核对修改意见'
+                : '【专家认证驳回】认证申请未通过审核',
+              desc: `您提交的专家${
+                isChangeReject ? '资料变更' : '认证'
+              }申请未通过审核，驳回原因：${reason}。请前往【个人中心 -> 专家认证】查看详情。`,
+              time: '刚刚',
+              unread: true,
+              category: 'system',
+              scenarioType: 'cert_result',
+              actionType: 'go_cert',
+            },
+            ...prev,
+          ]);
+          handleAddAuditLog({
+            operator: currentUser.username || 'admin',
+            ip: currentUser.currentLoginIp,
+            location: currentUser.currentLoginLocation,
+            device: 'Windows 11 / Chrome 130.0',
+            action: isChangeReject ? '驳回专家资料变更' : '驳回专家认证申请',
+            result: '失败',
+            detail: `专家：${record.realName} (${record.username})，驳回原因：${reason}`,
+          });
+        }}
         onApproveVerificationSync={(record) => {
           if (record.applicantType === 'univ_admin') {
             setPlatformUsers((prev) =>
@@ -1306,9 +1565,32 @@ export default function App() {
 
   const activeCatalogCompetition =
     competitions.find((c) => c.id === selectedCompetitionId) || competitions[0];
-  const activeRegistrationConfig = registrationConfigs.find(
-    (rc) => rc.eventId === activeCatalogCompetition?.id
+  const activeWorksConfig = worksConfigs.find(
+    (wc) => wc.eventId === activeCatalogCompetition?.id
   );
+  const activeRegistrationConfig: EventRegistrationConfig | undefined =
+    activeCatalogCompetition?.competitionType === '作品赛'
+      ? activeWorksConfig
+        ? {
+            id: activeWorksConfig.id,
+            eventId: activeWorksConfig.eventId,
+            regStartTime: activeWorksConfig.regStartTime,
+            regEndTime: activeWorksConfig.regEndTime,
+            earlyClosed: activeWorksConfig.isEarlyClosed,
+            allowCrossSchool: activeWorksConfig.allowCrossSchool,
+            includeAdvisor: activeWorksConfig.advisorMaxCount > 0,
+            minAdvisors: activeWorksConfig.advisorMinCount,
+            maxAdvisors: activeWorksConfig.advisorMaxCount,
+            minTeamSize: activeWorksConfig.teamMinSize,
+            maxTeamSize: activeWorksConfig.teamMaxSize,
+            isDisabled: false,
+            schoolAuditEnabled: true,
+            secretariatAuditEnabled: true,
+            createdAt: activeWorksConfig.updatedAt,
+            updatedAt: activeWorksConfig.updatedAt,
+          }
+        : undefined
+      : registrationConfigs.find((rc) => rc.eventId === activeCatalogCompetition?.id);
 
   // =========================================================================
   // 独立页面路由 3：大赛前台（首页 / 赛事目录 / 赛事详情页）
@@ -1317,32 +1599,27 @@ export default function App() {
     <div className="min-h-screen flex flex-col aic-canvas text-[#232A65]">
       {/* 全局导航栏（顶部 - 参考 aicomp.cn 磨砂半透明白底导航栏） */}
       <header className="sticky top-0 z-40 aic-header">
-        <div className="max-w-[1440px] 2xl:max-w-[1560px] mx-auto px-4 sm:px-6 lg:px-8 h-[68px] flex items-center justify-between gap-6">
-          {/* 左侧：LOGO + 导航菜单 */}
-          <div className="flex items-center gap-8 lg:gap-12">
+        <div className="max-w-[1440px] 2xl:max-w-[1560px] mx-auto px-4 sm:px-6 lg:px-8 h-[68px] flex items-center justify-between gap-4 lg:gap-6">
+          {/* 左侧：官方组合 LOGO + 导航菜单 */}
+          <div className="flex items-center gap-5 lg:gap-7 xl:gap-10 min-w-0">
             <button
               type="button"
               onClick={() => {
                 setCurrentView('home');
                 window.scrollTo({ top: 0, behavior: 'smooth' });
               }}
-              className="flex items-center gap-3 text-left group cursor-pointer shrink-0 focus:outline-none"
+              className="flex items-center text-left group cursor-pointer shrink-0 focus:outline-none"
+              aria-label="全国大学生信息安全竞赛暨“长城杯”网数智安全大赛首页"
             >
-              <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#256BF8] via-[#165CCC] to-[#134B91] border border-white/80 flex items-center justify-center text-white shadow-[0_6px_16px_rgba(22,92,204,0.28)] group-hover:scale-105 transition-transform">
-                <Shield className="w-5 h-5 fill-white/20" />
-              </div>
-              <div className="leading-tight">
-                <div className="text-[11px] font-extrabold text-[#165CCC] tracking-wider">
-                  第五届“XX杯”
-                </div>
-                <div className="text-sm sm:text-base font-black tracking-tight text-[#134B91] whitespace-nowrap">
-                  网数智安全大赛(防护赛)
-                </div>
-              </div>
+              <img
+                src="/assets/aistudio/a6bc12eea187e8a67c2f5cf56dee6355_97675138.png"
+                alt="全国大学生信息安全竞赛暨“长城杯”网数智安全大赛"
+                className="h-9 sm:h-10 xl:h-11 w-auto max-w-[260px] sm:max-w-[300px] xl:max-w-[330px] object-contain mix-blend-multiply transition-opacity group-hover:opacity-90"
+              />
             </button>
 
-            {/* 导航菜单：首页、赛事目录、通知公告、赛事动态、赛事新闻、帮助中心 */}
-            <nav className="hidden md:flex items-center gap-7 lg:gap-8 text-[15px] font-medium text-[#232A65] h-[68px]">
+            {/* 导航菜单：首页、赛事目录、通知公告、赛事动态、赛事新闻、优秀作品、帮助中心 */}
+            <nav className="hidden md:flex items-center gap-4 lg:gap-6 xl:gap-7 text-sm xl:text-[15px] font-medium text-[#232A65] h-[68px]">
               <button
                 type="button"
                 onClick={() => {
@@ -1415,6 +1692,22 @@ export default function App() {
                 }`}
               >
                 赛事新闻
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setExcellentWorkYearFilter('all');
+                  setSelectedExcellentWorkId(null);
+                  setCurrentView('excellent-works');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                className={`relative h-full flex items-center transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  currentView === 'excellent-works' || currentView === 'excellent-work-detail'
+                    ? 'text-[#165CCC] font-bold after:content-[""] after:absolute after:bottom-3 after:left-0 after:right-0 after:h-[2.5px] after:bg-[#165CCC] after:rounded-full'
+                    : 'hover:text-[#165CCC]'
+                }`}
+              >
+                优秀作品
               </button>
               <button
                 type="button"
@@ -1761,11 +2054,41 @@ export default function App() {
                           <span>我的报名</span>
                         </span>
                         <span className="text-[11px] font-mono-num text-[#1664FF] font-bold">
-                          {captainTeams.filter((t) => isTeamOwnedByUser(t, currentUser)).length +
-                            (currentUser.username === 'linyuanhang' ||
-                            currentUser.name === '林远航'
-                              ? participatedTeams.length
-                              : 0)}
+                          {(() => {
+                            const isDefense = (compId: string) => {
+                              const c = competitions.find((item) => item.id === compId);
+                              return c?.competitionType ? c.competitionType === '防护赛' : true;
+                            };
+                            const isWorks = (compId: string) => {
+                              const c = competitions.find((item) => item.id === compId);
+                              return c?.competitionType ? c.competitionType === '作品赛' : true;
+                            };
+                            const defCapCount = captainTeams.filter(
+                              (t) => isTeamOwnedByUser(t, currentUser) && isDefense(t.competitionId)
+                            ).length;
+                            const defPartCount =
+                              currentUser.username === 'linyuanhang' ||
+                              currentUser.name === '林远航'
+                                ? participatedTeams.filter((p) => isDefense(p.competitionId)).length
+                                : 0;
+                            const uname = (currentUser.username || '').toLowerCase();
+                            const ureal = currentUser.name || '';
+                            const uphone = currentUser.phone || '';
+                            const worksCount = worksTeams.filter((t) => {
+                              if (!isWorks(t.competitionId)) return false;
+                              const isCap =
+                                t.captainUsername.toLowerCase() === uname ||
+                                t.captainName === ureal ||
+                                (Boolean(uphone) && t.captainPhone === uphone);
+                              const isMem = t.members.some(
+                                (m) =>
+                                  m.name === ureal ||
+                                  (Boolean(uphone) && m.phone === uphone)
+                              );
+                              return isCap || isMem;
+                            }).length;
+                            return defCapCount + defPartCount + worksCount;
+                          })()}
                         </span>
                       </button>
                       <button
@@ -1861,6 +2184,18 @@ export default function App() {
             setSelectedCompetitionId(team.competitionId);
             setRegInitialSubTrack(team.subTrackName);
             setEditingDraftTeam(team);
+            setEditingWorksTeam(null);
+            setCurrentView('registration-form');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          worksTeams={worksTeams}
+          worksConfigs={worksConfigs}
+          onUpdateWorksTeams={setWorksTeams}
+          initialRegistrationCategoryTab={userCenterRegCategoryTab}
+          onEditWorksTeam={(team) => {
+            setSelectedCompetitionId(team.competitionId);
+            setEditingWorksTeam(team);
+            setEditingDraftTeam(null);
             setCurrentView('registration-form');
             window.scrollTo({ top: 0, behavior: 'smooth' });
           }}
@@ -1889,6 +2224,126 @@ export default function App() {
               },
               ...prev,
             ]);
+          }}
+          expertCertState={currentUserExpertState}
+          onUpdateExpertCertState={setCurrentUserExpertState}
+          onSubmitExpertCertApplication={(
+            payload: ExpertProfilePayload,
+            isChangeModification: boolean
+          ) => {
+            const nowTime = '2026-10-28 16:12:00';
+            if (isChangeModification) {
+              setCurrentUserExpertState((prev) => ({
+                ...prev,
+                status: 'change_pending',
+                pendingChangeData: payload,
+                submittedAt: nowTime,
+                rejectReason: undefined,
+              }));
+            } else {
+              setCurrentUserExpertState((prev) => ({
+                ...prev,
+                status: 'pending',
+                schoolOption: payload.schoolOption,
+                organization: payload.organization,
+                position: payload.position,
+                specialty: payload.specialty,
+                bio: payload.bio,
+                attachments: payload.attachments,
+                pendingChangeData: undefined,
+                submittedAt: nowTime,
+                rejectReason: undefined,
+              }));
+            }
+            setExpertCertRecords((prev) => {
+              const existingIdx = prev.findIndex(
+                (r) => r.username.toLowerCase() === currentUser.username.toLowerCase()
+              );
+              if (existingIdx !== -1) {
+                return prev.map((r, idx) => {
+                  if (idx !== existingIdx) return r;
+                  if (isChangeModification) {
+                    return {
+                      ...r,
+                      status: 'change_pending',
+                      pendingChangeData: payload,
+                      submittedAt: nowTime,
+                      activeTasks: currentUserExpertState.activeTasks,
+                    };
+                  }
+                  return {
+                    ...r,
+                    status: 'pending',
+                    schoolOption: payload.schoolOption,
+                    organization: payload.organization,
+                    position: payload.position,
+                    specialty: payload.specialty,
+                    bio: payload.bio,
+                    attachments: payload.attachments,
+                    pendingChangeData: undefined,
+                    submittedAt: nowTime,
+                    reviewComment: undefined,
+                  };
+                });
+              }
+              const newRecord: ExpertCertApplicationRecord = {
+                id: `exp-cert-${Date.now()}`,
+                username: currentUser.username,
+                realName: currentUser.name || currentUser.username,
+                phone: currentUser.phone || '13810248866',
+                email: currentUser.email || 'expert@buaa.edu.cn',
+                status: isChangeModification ? 'change_pending' : 'pending',
+                schoolOption: isChangeModification
+                  ? currentUserExpertState.schoolOption
+                  : payload.schoolOption,
+                organization: isChangeModification
+                  ? currentUserExpertState.organization
+                  : payload.organization,
+                position: isChangeModification
+                  ? currentUserExpertState.position
+                  : payload.position,
+                specialty: isChangeModification
+                  ? currentUserExpertState.specialty
+                  : payload.specialty,
+                bio: isChangeModification ? currentUserExpertState.bio : payload.bio,
+                attachments: isChangeModification
+                  ? currentUserExpertState.attachments
+                  : payload.attachments,
+                pendingChangeData: isChangeModification ? payload : undefined,
+                keywordRows: currentUserExpertState.keywordRows,
+                customKeywords: currentUserExpertState.customKeywords,
+                submittedAt: nowTime,
+                activeTasks: currentUserExpertState.activeTasks,
+                historicalSnapshots: currentUserExpertState.historicalSnapshots,
+              };
+              return [newRecord, ...prev];
+            });
+            handleAddAuditLog({
+              operator: currentUser.username,
+              ip: currentUser.currentLoginIp,
+              location: currentUser.currentLoginLocation,
+              device: 'Windows 11 / Chrome 130.0',
+              action: isChangeModification ? '提交专家认证资料变更' : '提交专家认证申请',
+              result: '成功',
+              detail: `单位：${formatExpertAffiliation(
+                payload.schoolOption,
+                payload.organization
+              )}，专业领域：${payload.specialty}`,
+            });
+          }}
+          onSaveExpertKeywords={(rows: ExpertKeywordRow[], customKeywords: string[]) => {
+            setCurrentUserExpertState((prev) => ({
+              ...prev,
+              keywordRows: rows,
+              customKeywords,
+            }));
+            setExpertCertRecords((prev) =>
+              prev.map((r) =>
+                r.username.toLowerCase() === currentUser.username.toLowerCase()
+                  ? { ...r, keywordRows: rows, customKeywords }
+                  : r
+              )
+            );
           }}
           messages={notifications}
           onMarkAllMessagesRead={() =>
@@ -1937,6 +2392,37 @@ export default function App() {
               action: `解散报名队伍（${disbandedTeam.teamName}）`,
               result: '成功',
               detail: `赛事：${disbandedTeam.competitionTitle}，已通知受邀成员并将对应报名数据从“我的报名”中直接删除`,
+            });
+          }}
+          onDisbandWorksTeamNotify={(disbandedWorksTeam) => {
+            const invitedNames = disbandedWorksTeam.members.map((m) => m.name);
+            setNotifications((prev) => [
+              {
+                id: `notif-works-disband-${Date.now()}`,
+                title: `作品赛队伍【${disbandedWorksTeam.teamName}】已解散通知`,
+                shortTitle: `作品赛队伍【${disbandedWorksTeam.teamName}】已解散`,
+                desc: `您受邀参与的作品赛【${disbandedWorksTeam.competitionTitle}】队伍【${disbandedWorksTeam.teamName}】已被队长【${disbandedWorksTeam.captainName}】解散（已同步通知：${
+                  invitedNames.length > 0 ? invitedNames.join('、') : '拟邀成员'
+                }），对应的报名数据已从【我的报名】中删除。`,
+                time: '刚刚',
+                unread: true,
+                category: 'invite',
+                rolePerspective: '队员视角',
+                scenarioType: 'team_status_change',
+                messageTypeLabel: '队伍解散通知',
+                iconStyle: 'warning',
+                actionType: 'view_detail',
+              },
+              ...prev,
+            ]);
+            handleAddAuditLog({
+              operator: currentUser.username,
+              ip: currentUser.currentLoginIp,
+              location: currentUser.currentLoginLocation,
+              device: 'Windows 11 / Chrome 130.0',
+              action: `解散作品赛队伍（${disbandedWorksTeam.teamName}）`,
+              result: '成功',
+              detail: `赛事：${disbandedWorksTeam.competitionTitle}，已通知受邀成员并将报名数据从“我的报名”中删除`,
             });
           }}
         />
@@ -2003,6 +2489,30 @@ export default function App() {
             window.scrollTo({ top: 0, behavior: 'smooth' });
           }}
         />
+      ) : currentView === 'excellent-works' || currentView === 'excellent-work-detail' ? (
+        <ExcellentWorksShowcasePage
+          works={excellentWorks}
+          initialYearFilter={excellentWorkYearFilter}
+          selectedWorkId={selectedExcellentWorkId}
+          onSelectWorkId={(workId) => {
+            setSelectedExcellentWorkId(workId);
+            setCurrentView(workId ? 'excellent-work-detail' : 'excellent-works');
+          }}
+          isLoggedIn={isLoggedIn}
+          isUserVerified={Boolean(currentUser.isVerified)}
+          currentUserName={currentUser.name || currentUser.username}
+          currentUserUniversity={currentUser.university}
+          onGoLogin={() => {
+            setAuthInitialTab('login');
+            setCurrentView('auth');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          onGoVerify={() => {
+            setUserCenterInitialTab('certification');
+            setCurrentView('user-center');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+        />
       ) : currentView === 'moments' ? (
         <FrontendMomentsPage
           momentsList={managedMoments}
@@ -2050,121 +2560,290 @@ export default function App() {
           onRegisterClick={handleCatalogCompetitionRegister}
         />
       ) : currentView === 'registration-form' && activeCatalogCompetition ? (
-        <TeamRegistrationFormPage
-          competition={activeCatalogCompetition}
-          registrationConfig={activeRegistrationConfig}
-          initialSubTrackName={regInitialSubTrack}
-          currentUser={currentUser}
-          existingTeam={editingDraftTeam}
-          platformUsers={platformUsers}
-          onBack={() => {
-            if (editingDraftTeam) {
-              setEditingDraftTeam(null);
+        editingWorksTeam || activeCatalogCompetition.competitionType === '作品赛' ? (
+          <WorksRegistrationFormPage
+            competition={activeCatalogCompetition}
+            worksConfig={activeWorksConfig}
+            currentUser={currentUser}
+            existingTeam={editingWorksTeam}
+            platformUsers={platformUsers}
+            onBack={() => {
+              if (editingWorksTeam) {
+                setEditingWorksTeam(null);
+                setUserCenterRegCategoryTab('works');
+                setUserCenterInitialTab('registrations');
+                setCurrentView('user-center');
+              } else {
+                setCurrentView('competition-detail');
+              }
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onSaveDraft={(savedTeam) => {
+              setWorksTeams((prev) => {
+                const exists = prev.some((t) => t.id === savedTeam.id);
+                return exists
+                  ? prev.map((t) => (t.id === savedTeam.id ? savedTeam : t))
+                  : [savedTeam, ...prev];
+              });
+              handleAddAuditLog({
+                operator: currentUser.username,
+                ip: currentUser.currentLoginIp,
+                location: currentUser.currentLoginLocation,
+                device: 'Windows 11 / Chrome 130.0',
+                action: `保存作品赛报名草稿（${savedTeam.teamName}）`,
+                result: '成功',
+                detail: `作品赛：${savedTeam.competitionTitle}，作品《${savedTeam.workTitle || '未命名'}》，状态为「组建中」`,
+              });
+              setEditingWorksTeam(null);
+              setUserCenterRegCategoryTab('works');
               setUserCenterInitialTab('registrations');
               setCurrentView('user-center');
-            } else {
-              setCurrentView('competition-detail');
-            }
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          }}
-          onSaveDraft={(draftTeam) => {
-            setCaptainTeams((prev) => {
-              const exists = prev.some((t) => t.id === draftTeam.id);
-              return exists
-                ? prev.map((t) => (t.id === draftTeam.id ? draftTeam : t))
-                : [draftTeam, ...prev];
-            });
-            handleAddAuditLog({
-              operator: currentUser.username,
-              ip: currentUser.currentLoginIp,
-              location: currentUser.currentLoginLocation,
-              device: 'Windows 11 / Chrome 130.0',
-              action: `暂存报名队伍草稿（${draftTeam.teamName}）`,
-              result: '成功',
-              detail: `赛事：${draftTeam.competitionTitle}，状态设为「组建中」，未下发通知`,
-            });
-            setEditingDraftTeam(null);
-            setUserCenterInitialTab('registrations');
-            setCurrentView('user-center');
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          }}
-          onSendInvitations={(invitingTeam) => {
-            setCaptainTeams((prev) => {
-              const exists = prev.some((t) => t.id === invitingTeam.id);
-              return exists
-                ? prev.map((t) => (t.id === invitingTeam.id ? invitingTeam : t))
-                : [invitingTeam, ...prev];
-            });
-            setNotifications((prev) => [
-              {
-                id: `notif-inv-${Date.now()}`,
-                title: `【组队邀请已发出】${invitingTeam.teamName}`,
-                desc: `已向名单中的 ${invitingTeam.members.length} 名队员与 ${invitingTeam.advisors.length} 名指导教师发送站内信与短信通知，队伍状态已变更为「邀请中」。`,
-                time: '刚刚',
-                unread: true,
-                category: 'invite',
-              },
-              ...prev,
-            ]);
-            handleAddAuditLog({
-              operator: currentUser.username,
-              ip: currentUser.currentLoginIp,
-              location: currentUser.currentLoginLocation,
-              device: 'Windows 11 / Chrome 130.0',
-              action: `发出组队邀请（${invitingTeam.teamName}）`,
-              result: '成功',
-              detail: `赛事：${invitingTeam.competitionTitle}，赛道：${invitingTeam.subTrackName}，状态变更为「邀请中」`,
-            });
-            setEditingDraftTeam(null);
-            setUserCenterInitialTab('registrations');
-            setCurrentView('user-center');
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          }}
-          onDisbandDraftTeam={(draftTeam) => {
-            setCaptainTeams((prev) => prev.filter((t) => t.id !== draftTeam.id));
-            setParticipatedTeams((prev) =>
-              prev.filter(
-                (item) => item.id !== draftTeam.id && item.teamName !== draftTeam.teamName
-              )
-            );
-            const invitedNames = [
-              ...draftTeam.members.map((m) => m.name),
-              ...draftTeam.advisors.map((a) => a.name),
-            ];
-            setNotifications((prev) => [
-              {
-                id: `notif-disband-${Date.now()}`,
-                title: `所在队伍【${draftTeam.teamName}】已解散通知`,
-                shortTitle: `队伍【${draftTeam.teamName}】已解散`,
-                desc: `您受邀参与的【${draftTeam.competitionTitle}】参赛队伍【${draftTeam.teamName}】已被队长【${draftTeam.captainName}】解散（已同步通知受邀队员与指导教师：${
-                  invitedNames.length > 0 ? invitedNames.join('、') : '拟邀成员'
-                }），对应的报名数据已从【我的报名】中删除。`,
-                time: '刚刚',
-                unread: true,
-                category: 'invite',
-                rolePerspective: '队员视角',
-                scenarioType: 'team_status_change',
-                messageTypeLabel: '队伍解散通知',
-                iconStyle: 'warning',
-                actionType: 'view_detail',
-              },
-              ...prev,
-            ]);
-            handleAddAuditLog({
-              operator: currentUser.username,
-              ip: currentUser.currentLoginIp,
-              location: currentUser.currentLoginLocation,
-              device: 'Windows 11 / Chrome 130.0',
-              action: `解散组建中报名队伍（${draftTeam.teamName}）`,
-              result: '成功',
-              detail: `赛事：${draftTeam.competitionTitle}，已通知受邀成员并将对应报名数据从“我的报名”中直接删除`,
-            });
-            setEditingDraftTeam(null);
-            setUserCenterInitialTab('registrations');
-            setCurrentView('user-center');
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          }}
-        />
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onSaveAndInvite={(invitingTeam) => {
+              setWorksTeams((prev) => {
+                const exists = prev.some((t) => t.id === invitingTeam.id);
+                return exists
+                  ? prev.map((t) => (t.id === invitingTeam.id ? invitingTeam : t))
+                  : [invitingTeam, ...prev];
+              });
+              const memberCnt = invitingTeam.members.filter((m) => m.role === 'member').length;
+              const advisorCnt = invitingTeam.members.filter((m) => m.role === 'advisor').length;
+              setNotifications((prev) => [
+                {
+                  id: `notif-works-inv-${Date.now()}`,
+                  title: `【作品赛组队邀请已发出】${invitingTeam.teamName}`,
+                  desc: `作品赛队伍【${invitingTeam.teamName}】已向 ${memberCnt} 名队员与 ${advisorCnt} 名指导教师发出邀请，请待全员确认后正式提交作品审核。`,
+                  time: '刚刚',
+                  unread: true,
+                  category: 'invite',
+                },
+                ...prev,
+              ]);
+              handleAddAuditLog({
+                operator: currentUser.username,
+                ip: currentUser.currentLoginIp,
+                location: currentUser.currentLoginLocation,
+                device: 'Windows 11 / Chrome 130.0',
+                action: `作品赛保存并发出组队邀请（${invitingTeam.teamName}）`,
+                result: '成功',
+                detail: `赛事：${invitingTeam.competitionTitle}，状态变更为「邀请中」`,
+              });
+              setEditingWorksTeam(null);
+              setUserCenterRegCategoryTab('works');
+              setUserCenterInitialTab('registrations');
+              setCurrentView('user-center');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onSaveModifications={(modifiedTeam) => {
+              setWorksTeams((prev) =>
+                prev.map((t) => (t.id === modifiedTeam.id ? modifiedTeam : t))
+              );
+              setEditingWorksTeam(modifiedTeam);
+              handleAddAuditLog({
+                operator: currentUser.username,
+                ip: currentUser.currentLoginIp,
+                location: currentUser.currentLoginLocation,
+                device: 'Windows 11 / Chrome 130.0',
+                action: `保存作品赛队伍修改（${modifiedTeam.teamName}）`,
+                result: '成功',
+                detail: `赛事：${modifiedTeam.competitionTitle}，已更新队伍信息、成员及作品材料`,
+              });
+            }}
+            onDisbandTeam={(disbandedWorksTeam) => {
+              setWorksTeams((prev) => prev.filter((t) => t.id !== disbandedWorksTeam.id));
+              const invitedNames = disbandedWorksTeam.members.map((m) => m.name);
+              setNotifications((prev) => [
+                {
+                  id: `notif-works-disband-form-${Date.now()}`,
+                  title: `作品赛队伍【${disbandedWorksTeam.teamName}】已解散通知`,
+                  shortTitle: `作品赛队伍【${disbandedWorksTeam.teamName}】已解散`,
+                  desc: `您受邀参与的作品赛【${disbandedWorksTeam.competitionTitle}】队伍【${disbandedWorksTeam.teamName}】已被队长【${disbandedWorksTeam.captainName}】解散（已同步通知：${
+                    invitedNames.length > 0 ? invitedNames.join('、') : '拟邀成员'
+                  }），对应报名数据已从【我的报名】中删除。`,
+                  time: '刚刚',
+                  unread: true,
+                  category: 'invite',
+                  rolePerspective: '队员视角',
+                  scenarioType: 'team_status_change',
+                  messageTypeLabel: '队伍解散通知',
+                  iconStyle: 'warning',
+                  actionType: 'view_detail',
+                },
+                ...prev,
+              ]);
+              handleAddAuditLog({
+                operator: currentUser.username,
+                ip: currentUser.currentLoginIp,
+                location: currentUser.currentLoginLocation,
+                device: 'Windows 11 / Chrome 130.0',
+                action: `解散作品赛队伍（${disbandedWorksTeam.teamName}）`,
+                result: '成功',
+                detail: `赛事：${disbandedWorksTeam.competitionTitle}，已从“我的报名”删除并通知受邀成员`,
+              });
+              setEditingWorksTeam(null);
+              setUserCenterRegCategoryTab('works');
+              setUserCenterInitialTab('registrations');
+              setCurrentView('user-center');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onSubmitOfficial={(submittedTeam) => {
+              const latestVersion =
+                submittedTeam.versions[submittedTeam.versions.length - 1]?.version || 'V1.0';
+              setWorksTeams((prev) => {
+                const exists = prev.some((t) => t.id === submittedTeam.id);
+                return exists
+                  ? prev.map((t) => (t.id === submittedTeam.id ? submittedTeam : t))
+                  : [submittedTeam, ...prev];
+              });
+              setNotifications((prev) => [
+                {
+                  id: `notif-works-sub-${Date.now()}`,
+                  title: `【作品赛正式提交成功】${submittedTeam.teamName} (${latestVersion})`,
+                  desc: `您的作品《${submittedTeam.workTitle}》已正式锁定并生成 ${latestVersion} 版本提交高校审核，审核期间作品不可修改。`,
+                  time: '刚刚',
+                  unread: true,
+                  category: 'review',
+                },
+                ...prev,
+              ]);
+              handleAddAuditLog({
+                operator: currentUser.username,
+                ip: currentUser.currentLoginIp,
+                location: currentUser.currentLoginLocation,
+                device: 'Windows 11 / Chrome 130.0',
+                action: `作品赛正式提交高校审核（${submittedTeam.teamName} ${latestVersion}）`,
+                result: '成功',
+                detail: `赛事：${submittedTeam.competitionTitle}，作品《${submittedTeam.workTitle}》，已进入「已提交 / 高校待审核」`,
+              });
+              setEditingWorksTeam(null);
+              setUserCenterRegCategoryTab('works');
+              setUserCenterInitialTab('registrations');
+              setCurrentView('user-center');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          />
+        ) : (
+          <TeamRegistrationFormPage
+            competition={activeCatalogCompetition}
+            registrationConfig={activeRegistrationConfig}
+            initialSubTrackName={regInitialSubTrack}
+            currentUser={currentUser}
+            existingTeam={editingDraftTeam}
+            platformUsers={platformUsers}
+            onBack={() => {
+              if (editingDraftTeam) {
+                setEditingDraftTeam(null);
+                setUserCenterRegCategoryTab('defense');
+                setUserCenterInitialTab('registrations');
+                setCurrentView('user-center');
+              } else {
+                setCurrentView('competition-detail');
+              }
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onSaveDraft={(draftTeam) => {
+              setCaptainTeams((prev) => {
+                const exists = prev.some((t) => t.id === draftTeam.id);
+                return exists
+                  ? prev.map((t) => (t.id === draftTeam.id ? draftTeam : t))
+                  : [draftTeam, ...prev];
+              });
+              handleAddAuditLog({
+                operator: currentUser.username,
+                ip: currentUser.currentLoginIp,
+                location: currentUser.currentLoginLocation,
+                device: 'Windows 11 / Chrome 130.0',
+                action: `暂存报名队伍草稿（${draftTeam.teamName}）`,
+                result: '成功',
+                detail: `赛事：${draftTeam.competitionTitle}，状态设为「组建中」，未下发通知`,
+              });
+              setEditingDraftTeam(null);
+              setUserCenterRegCategoryTab('defense');
+              setUserCenterInitialTab('registrations');
+              setCurrentView('user-center');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onSendInvitations={(invitingTeam) => {
+              setCaptainTeams((prev) => {
+                const exists = prev.some((t) => t.id === invitingTeam.id);
+                return exists
+                  ? prev.map((t) => (t.id === invitingTeam.id ? invitingTeam : t))
+                  : [invitingTeam, ...prev];
+              });
+              setNotifications((prev) => [
+                {
+                  id: `notif-inv-${Date.now()}`,
+                  title: `【组队邀请已发出】${invitingTeam.teamName}`,
+                  desc: `已向名单中的 ${invitingTeam.members.length} 名队员与 ${invitingTeam.advisors.length} 名指导教师发送站内信与短信通知，队伍状态已变更为「邀请中」。`,
+                  time: '刚刚',
+                  unread: true,
+                  category: 'invite',
+                },
+                ...prev,
+              ]);
+              handleAddAuditLog({
+                operator: currentUser.username,
+                ip: currentUser.currentLoginIp,
+                location: currentUser.currentLoginLocation,
+                device: 'Windows 11 / Chrome 130.0',
+                action: `发出组队邀请（${invitingTeam.teamName}）`,
+                result: '成功',
+                detail: `赛事：${invitingTeam.competitionTitle}，赛道：${invitingTeam.subTrackName}，状态变更为「邀请中」`,
+              });
+              setEditingDraftTeam(null);
+              setUserCenterRegCategoryTab('defense');
+              setUserCenterInitialTab('registrations');
+              setCurrentView('user-center');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onDisbandDraftTeam={(draftTeam) => {
+              setCaptainTeams((prev) => prev.filter((t) => t.id !== draftTeam.id));
+              setParticipatedTeams((prev) =>
+                prev.filter(
+                  (item) => item.id !== draftTeam.id && item.teamName !== draftTeam.teamName
+                )
+              );
+              const invitedNames = [
+                ...draftTeam.members.map((m) => m.name),
+                ...draftTeam.advisors.map((a) => a.name),
+              ];
+              setNotifications((prev) => [
+                {
+                  id: `notif-disband-${Date.now()}`,
+                  title: `所在队伍【${draftTeam.teamName}】已解散通知`,
+                  shortTitle: `队伍【${draftTeam.teamName}】已解散`,
+                  desc: `您受邀参与的【${draftTeam.competitionTitle}】参赛队伍【${draftTeam.teamName}】已被队长【${draftTeam.captainName}】解散（已同步通知受邀队员与指导教师：${
+                    invitedNames.length > 0 ? invitedNames.join('、') : '拟邀成员'
+                  }），对应的报名数据已从【我的报名】中删除。`,
+                  time: '刚刚',
+                  unread: true,
+                  category: 'invite',
+                  rolePerspective: '队员视角',
+                  scenarioType: 'team_status_change',
+                  messageTypeLabel: '队伍解散通知',
+                  iconStyle: 'warning',
+                  actionType: 'view_detail',
+                },
+                ...prev,
+              ]);
+              handleAddAuditLog({
+                operator: currentUser.username,
+                ip: currentUser.currentLoginIp,
+                location: currentUser.currentLoginLocation,
+                device: 'Windows 11 / Chrome 130.0',
+                action: `解散组建中报名队伍（${draftTeam.teamName}）`,
+                result: '成功',
+                detail: `赛事：${draftTeam.competitionTitle}，已通知受邀成员并将对应报名数据从“我的报名”中直接删除`,
+              });
+              setEditingDraftTeam(null);
+              setUserCenterRegCategoryTab('defense');
+              setUserCenterInitialTab('registrations');
+              setCurrentView('user-center');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          />
+        )
       ) : (
         <>
           {/* 模块一：全宽浅色科技感 3D 护盾 Banner 轮播（严格还原 UI 设计图风格） */}
@@ -2315,7 +2994,16 @@ export default function App() {
                             {/* 右侧赛事信息 */}
                             <div className="flex-1 min-w-0 flex flex-col justify-between h-full py-0.5">
                               <div>
-                                <div className="flex items-center gap-2.5 mb-2.5">
+                                <div className="flex items-center gap-2 mb-2.5">
+                                  <span
+                                    className={`px-2 py-0.5 rounded-md text-[11px] font-bold shrink-0 border ${
+                                      (comp.competitionType || '防护赛') === '防护赛'
+                                        ? 'bg-sky-50 text-[#0284C7] border-sky-200'
+                                        : 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                                    }`}
+                                  >
+                                    {comp.competitionType || '防护赛'}
+                                  </span>
                                   <h3 className="text-base font-bold text-[#232A65] group-hover:text-[#165CCC] transition-colors truncate">
                                     {comp.title}
                                   </h3>
@@ -2795,95 +3483,88 @@ export default function App() {
               </div>
             </section>
 
-            {/* 模块六：参赛高校（磨砂白边通栏卡片 + 6列圆形校徽矩阵） */}
+            {/* 模块六：往届回顾（视觉主导海报画廊 · 一行 4-5 张卡片 · 支持左右箭头滑动与无缝横向轮播） */}
             <section
-              id="universities-section"
+              id="past-reviews-section"
               className="scroll-mt-20 aic-card p-6 sm:p-7"
             >
-              <div className="relative flex items-center justify-between pb-4 mb-6 border-b border-blue-100/70">
+              <div className="relative flex flex-wrap items-center justify-between gap-3 pb-4 mb-6 border-b border-blue-100/70">
                 <div className="flex items-center gap-2.5">
                   <div className="w-8 h-8 rounded-lg bg-[#165CCC]/10 text-[#165CCC] flex items-center justify-center">
-                    <GraduationCap className="w-4 h-4" />
+                    <Trophy className="w-4 h-4" />
                   </div>
-                  <h2 className="text-lg sm:text-xl font-extrabold text-[#232A65] tracking-tight">参赛高校</h2>
+                  <h2 className="text-lg sm:text-xl font-extrabold text-[#232A65] tracking-tight">
+                    往届回顾
+                  </h2>
                 </div>
-
-                <div className="flex items-center gap-3">
-                  <div className="hidden sm:flex items-center gap-1 bg-white/75 border border-white p-1 rounded-full text-xs shadow-2xs">
-                    <button
-                      type="button"
-                      onClick={() => setUniAutoScroll(false)}
-                      className={`px-3 py-1 rounded-full font-semibold cursor-pointer transition-colors ${
-                        !uniAutoScroll ? 'bg-[#165CCC] text-white shadow-2xs' : 'text-[#232A65]/70 hover:text-[#165CCC]'
-                      }`}
-                    >
-                      校徽展示
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setUniAutoScroll(true)}
-                      className={`px-3 py-1 rounded-full font-semibold cursor-pointer transition-colors ${
-                        uniAutoScroll ? 'bg-[#165CCC] text-white shadow-2xs' : 'text-[#232A65]/70 hover:text-[#165CCC]'
-                      }`}
-                    >
-                      自动轮播
-                    </button>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => setAllUniversitiesModalOpen(true)}
-                    className="px-3.5 py-1 rounded-full bg-white/80 hover:bg-[#165CCC] text-xs font-semibold text-[#232A65]/75 hover:text-white border border-blue-100/80 flex items-center gap-0.5 transition-all cursor-pointer"
-                  >
-                    <span>更多高校</span>
-                    <ChevronRight className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-                <span className="absolute bottom-0 left-0 w-24 h-[2.5px] bg-gradient-to-r from-[#165CCC] to-[#84AFFF] rounded-full" />
+                <span className="absolute bottom-0 left-0 w-24 h-[2.5px] bg-[#165CCC] rounded-full" />
               </div>
 
-              {uniAutoScroll ? (
+              {pastReviewAutoScroll ? (
                 <div className="relative overflow-hidden py-2">
-                  <div className="animate-marquee gap-6">
-                    {[...UNIVERSITY_PARTNERS, ...UNIVERSITY_PARTNERS].map((uni, idx) => (
-                      <div
-                        key={`${uni.id}-${idx}`}
-                        onClick={() => setAllUniversitiesModalOpen(true)}
-                        className="group w-44 shrink-0 flex flex-col items-center text-center cursor-pointer"
+                  <div className="animate-marquee gap-5">
+                    {[...sortedPastReviews, ...sortedPastReviews].map((review, idx) => (
+                      <button
+                        key={`${review.id}-${idx}`}
+                        type="button"
+                        onClick={() => handleOpenPastReview(review)}
+                        className="group w-[260px] sm:w-[272px] shrink-0 text-left rounded-xl bg-white border border-slate-200/90 overflow-hidden shadow-2xs hover:shadow-[0_16px_34px_rgba(15,23,42,0.14)] hover:border-[#165CCC]/40 transition-all duration-300 cursor-pointer"
                       >
-                        <div className="w-28 h-28 rounded-full border-2 border-white bg-white/90 group-hover:bg-white group-hover:border-[#165CCC] shadow-[0_6px_20px_rgba(19,75,145,0.06)] group-hover:shadow-[0_12px_28px_rgba(22,92,204,0.16)] flex items-center justify-center transition-all duration-200 mb-3">
-                          <UniversityCrest uni={uni} />
+                        <div className="aspect-[4/3] w-full overflow-hidden bg-slate-900">
+                          <img
+                            src={review.imageUrl}
+                            alt={review.title}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                          />
                         </div>
-                        <div className="text-sm font-bold text-[#232A65] group-hover:text-[#165CCC] transition-colors">
-                          {uni.name}
+                        <div className="px-3.5 py-3 bg-white">
+                          <div className="text-xs sm:text-[13px] font-bold text-slate-900 group-hover:text-[#165CCC] truncate transition-colors">
+                            {review.title}
+                          </div>
                         </div>
-                      </div>
+                      </button>
                     ))}
                   </div>
                 </div>
               ) : (
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-6 py-2">
-                  {UNIVERSITY_PARTNERS.slice(uniManualOffset, uniManualOffset + 6).map((uni) => (
-                    <div
-                      key={uni.id}
-                      onClick={() => setAllUniversitiesModalOpen(true)}
-                      className="group flex flex-col items-center text-center cursor-pointer"
+                <div
+                  ref={pastReviewScrollRef}
+                  className="flex gap-4 sm:gap-5 overflow-x-auto pb-2 snap-x snap-mandatory scroll-smooth"
+                  style={{ scrollbarWidth: 'none' }}
+                >
+                  {sortedPastReviews.map((review) => (
+                    <button
+                      key={review.id}
+                      type="button"
+                      onClick={() => handleOpenPastReview(review)}
+                      className="group snap-start shrink-0 w-[78%] sm:w-[45%] md:w-[31%] lg:w-[23.5%] xl:w-[19%] min-w-[235px] text-left rounded-xl bg-white border border-slate-200/90 overflow-hidden shadow-2xs hover:shadow-[0_18px_36px_rgba(15,23,42,0.14)] hover:border-[#165CCC]/40 transition-all duration-300 cursor-pointer"
                     >
-                      <div className="w-28 h-28 sm:w-32 sm:h-32 rounded-full border-2 border-white bg-white/90 group-hover:bg-white group-hover:border-[#165CCC] shadow-[0_6px_20px_rgba(19,75,145,0.06)] group-hover:shadow-[0_12px_28px_rgba(22,92,204,0.16)] flex items-center justify-center transition-all duration-200 mb-3">
-                        <UniversityCrest uni={uni} />
+                      <div className="aspect-[4/3] w-full overflow-hidden bg-slate-900">
+                        <img
+                          src={review.imageUrl}
+                          alt={review.title}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                        />
                       </div>
-                      <div className="text-sm font-bold text-[#232A65] group-hover:text-[#165CCC] transition-colors">
-                        {uni.name}
+                      <div className="px-3.5 py-3 bg-white">
+                        <div
+                          className="text-xs sm:text-[13px] font-bold text-slate-900 group-hover:text-[#165CCC] truncate transition-colors"
+                          title={review.title}
+                        >
+                          {review.title}
+                        </div>
                       </div>
-                    </div>
+                    </button>
                   ))}
                 </div>
               )}
             </section>
 
-            {/* 模块七：领导机构（磨砂白边卡片 + 胶囊形浅蓝光感按钮阵列） */}
+            {/* 模块七：主办单位（统一首页板块标题格式 + 去掉上方小标题 + 使用上传的中国信息安全测评中心官方LOGO） */}
             <section
-              id="leadership-section"
+              id="guidance-hosts-section"
               className="scroll-mt-20 aic-card p-6 sm:p-7"
             >
               <div className="relative flex items-center justify-between pb-4 mb-6 border-b border-blue-100/70">
@@ -2891,25 +3572,58 @@ export default function App() {
                   <div className="w-8 h-8 rounded-lg bg-[#165CCC]/10 text-[#165CCC] flex items-center justify-center">
                     <Landmark className="w-4 h-4" />
                   </div>
-                  <h2 className="text-lg sm:text-xl font-extrabold text-[#232A65] tracking-tight">领导机构</h2>
+                  <h2 className="text-lg sm:text-xl font-extrabold text-[#232A65] tracking-tight">
+                    主办单位
+                  </h2>
                 </div>
-                <span className="text-xs font-medium text-[#232A65]/60">指导单位 · 主办单位 · 承办与技术支撑</span>
-                <span className="absolute bottom-0 left-0 w-24 h-[2.5px] bg-gradient-to-r from-[#165CCC] to-[#84AFFF] rounded-full" />
+                <span className="absolute bottom-0 left-0 w-24 h-[2.5px] bg-[#165CCC] rounded-full" />
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
-                {LEADERSHIP_ORGS.map((org) => (
-                  <button
-                    key={org.id}
-                    type="button"
-                    onClick={() => setSelectedOrgModal(org)}
-                    className="group rounded-full border border-white bg-white/80 hover:bg-white hover:border-[#165CCC]/40 shadow-[0_4px_16px_rgba(19,75,145,0.05)] hover:shadow-[0_12px_28px_rgba(22,92,204,0.14)] px-6 py-4 text-center transition-all duration-200 cursor-pointer flex items-center justify-center"
-                  >
-                    <span className="text-sm sm:text-base font-bold text-[#232A65] group-hover:text-[#165CCC] truncate">
-                      {org.name}
+              <div className="max-w-6xl mx-auto grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)] divide-y md:divide-y-0 md:divide-x divide-slate-200 py-3">
+                {/* 左侧：中国信息安全测评中心 */}
+                <div className="flex items-center justify-center text-center py-4 md:py-3 md:px-6">
+                  <div className="flex items-center justify-center gap-3.5">
+                    <img
+                      src="/assets/aistudio/____logo___b6f26cdb.png"
+                      alt="中国信息安全测评中心"
+                      className="w-10 h-10 object-contain shrink-0"
+                    />
+                    <span className="text-base sm:text-lg font-bold text-slate-900 tracking-wide whitespace-nowrap">
+                      中国信息安全测评中心
                     </span>
-                  </button>
-                ))}
+                  </div>
+                </div>
+
+                {/* 右侧：教育部高等学校网络空间安全专业教学指导委员会 */}
+                <div className="flex items-center justify-center text-center pt-6 pb-2 md:py-3 md:px-6">
+                  <div className="flex items-center justify-center gap-2.5 sm:gap-3.5">
+                    {/* 庄重学术教指委徽标 SVG */}
+                    <svg
+                      className="w-8 h-8 sm:w-9 sm:h-9 text-slate-800 shrink-0"
+                      viewBox="0 0 36 36"
+                      fill="none"
+                      aria-hidden="true"
+                    >
+                      <circle cx="18" cy="18" r="16" stroke="currentColor" strokeWidth="1.5" />
+                      <path
+                        d="M18 10.5L26.5 14.8L18 19.1L9.5 14.8L18 10.5Z"
+                        stroke="currentColor"
+                        strokeWidth="1.4"
+                        strokeLinejoin="round"
+                      />
+                      <path
+                        d="M12.8 16.8V22.2C12.8 23.6 15.1 25 18 25C20.9 25 23.2 23.6 23.2 22.2V16.8"
+                        stroke="currentColor"
+                        strokeWidth="1.4"
+                        strokeLinecap="round"
+                      />
+                      <path d="M26.5 15V21" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+                    </svg>
+                    <span className="text-[13px] sm:text-base lg:text-lg font-bold text-slate-900 tracking-normal lg:tracking-wide leading-snug whitespace-nowrap">
+                      教育部高等学校网络空间安全专业教学指导委员会
+                    </span>
+                  </div>
+                </div>
               </div>
             </section>
           </main>
@@ -3335,7 +4049,12 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => {
+                      const compId = existingTeamInterceptModal.competitionId;
+                      const matched = competitions.find((c) => c.id === compId);
                       setExistingTeamInterceptModal(null);
+                      setUserCenterRegCategoryTab(
+                        matched?.competitionType === '作品赛' ? 'works' : 'defense'
+                      );
                       setUserCenterInitialTab('registrations');
                       setCurrentView('user-center');
                       window.scrollTo({ top: 0, behavior: 'smooth' });

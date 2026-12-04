@@ -1693,9 +1693,12 @@ export interface CompetitionAttachment {
   uploadedAt?: string;
 }
 
+export type CompetitionType = '防护赛' | '作品赛';
+
 export interface CompetitionCatalogItem {
   id: string;
   title: string;
+  competitionType: CompetitionType; // 赛事类型：防护赛 | 作品赛
   summary: string;
   startDate: string; // YYYY-MM-DD HH:mm:ss
   endDate: string; // YYYY-MM-DD HH:mm:ss
@@ -1810,6 +1813,7 @@ export const INITIAL_COMPETITION_CATALOG: CompetitionCatalogItem[] = [
   {
     id: 'comp-2026-main',
     title: '2026第五届“XX杯”全国网数智安全大赛 · 网络安全攻防实战赛',
+    competitionType: '防护赛',
     summary:
       '围绕关键信息基础设施安全防护、云原生容器逃逸漏洞挖掘、工业互联网协议逆向与实战化蓝军应急加固展开，采用线上CTF夺旗选拔与线下AWD Plus靶场攻防双轨赛制。',
     startDate: '2026-10-15 09:00:00',
@@ -1900,6 +1904,7 @@ export const INITIAL_COMPETITION_CATALOG: CompetitionCatalogItem[] = [
   {
     id: 'comp-2026-data',
     title: '2026“XX杯”全国网数智安全大赛 · 数据安全与隐私计算专项挑战赛',
+    competitionType: '作品赛',
     summary:
       '聚焦公共数据授权运营、金融多方安全计算（MPC）、联邦学习梯度反演防御及PB级敏感数据智能分类分级，开放真实脱敏政务与医疗数据集供参赛团队进行容器化评测。',
     startDate: '2026-11-10 09:00:00',
@@ -1982,6 +1987,7 @@ docker push registry.xxcup-sec.org.cn/teams/your_team_id:submission_v1
   {
     id: 'comp-2026-ai-pilot',
     title: '2026“XX杯”全国网数智安全大赛 · 大模型与人工智能安全先导赛',
+    competitionType: '作品赛',
     summary:
       '围绕大语言模型（LLM）越狱攻击与安全护栏构建、AIGC深度伪造多模态溯源鉴伪、智能体（Agent）提示词注入免疫等核心课题开展红蓝双向对抗评测。',
     startDate: '2026-06-01 09:00:00',
@@ -2037,6 +2043,7 @@ docker push registry.xxcup-sec.org.cn/teams/your_team_id:submission_v1
   {
     id: 'comp-2026-ics-special',
     title: '2026“XX杯”车联网与智能工业控制系统安全极客邀请赛',
+    competitionType: '防护赛',
     summary:
       '针对智能网联汽车车载CAN总线入侵检测、车路云一体化V2X通信伪造防御、电力SCADA工控系统固件漏洞挖掘打造的硬核实网仿真攻防赛。',
     startDate: '2026-10-20 09:00:00',
@@ -2087,6 +2094,7 @@ docker push registry.xxcup-sec.org.cn/teams/your_team_id:submission_v1
   {
     id: 'comp-2027-winter-camp',
     title: '2027“XX杯”全国高校数字安全冬令营暨后量子密码创新设计赛（内部筹备版）',
+    competitionType: '作品赛',
     summary:
       '面向抗量子计算攻击的新一代格密码（Lattice-based Cryptography）工程实现、侧信道能量分析防御与零信任内生安全架构设计的高阶冬令营挑战赛。',
     startDate: '2026-12-15 09:00:00',
@@ -2129,6 +2137,7 @@ docker push registry.xxcup-sec.org.cn/teams/your_team_id:submission_v1
   {
     id: 'comp-2026-cloud-def',
     title: '2026“XX杯”云原生与零信任架构安全攻防挑战赛',
+    competitionType: '防护赛',
     summary:
       '聚焦大规模Kubernetes生产集群逃逸检测、服务网格（Service Mesh）东西向流量微隔离、eBPF内核态实时入侵阻断与零信任身份网关攻防演练，支持跨校联合组队。',
     startDate: '2026-10-18 09:00:00',
@@ -2179,6 +2188,7 @@ docker push registry.xxcup-sec.org.cn/teams/your_team_id:submission_v1
   {
     id: 'comp-2026-llm-redteam',
     title: '2026“XX杯”生成式大模型红蓝对抗与内生安全创新赛',
+    competitionType: '作品赛',
     summary:
       '面向全国高校开放报名的AI安全实战创新赛，围绕大语言模型越狱防御、RAG知识库投毒检测、多模态对抗样本免疫及Agent工具调用鉴权展开高强度攻防对抗（进行中·尚未报名示例）。',
     startDate: '2026-10-20 09:00:00',
@@ -2229,6 +2239,7 @@ docker push registry.xxcup-sec.org.cn/teams/your_team_id:submission_v1
   {
     id: 'comp-2026-telecom-antifraud',
     title: '2026“XX杯”电信网络诈骗黑产溯源与威胁情报分析大赛',
+    competitionType: '作品赛',
     summary:
       '聚焦涉诈域名快闪集群识别、跨境资金链路图谱追踪、恶意APK木马自动化沙箱逆向与多源威胁情报关联建模，当前正处于火热报名开放期（进行中·尚未报名示例）。',
     startDate: '2026-10-24 09:00:00',
@@ -2270,6 +2281,7 @@ docker push registry.xxcup-sec.org.cn/teams/your_team_id:submission_v1
   {
     id: 'comp-2026-smartgrid-def',
     title: '2026“XX杯”新型电力系统与能源工业互联网安全防护赛',
+    competitionType: '防护赛',
     summary:
       '依托1:1电力调度自动化数字孪生靶场，考察智能变电站IEC-61850协议深度监测、新能源场站边缘网关加固及电网控制指令防篡改能力（进行中·尚未报名示例）。',
     startDate: '2026-10-25 09:00:00',
@@ -2311,6 +2323,7 @@ docker push registry.xxcup-sec.org.cn/teams/your_team_id:submission_v1
   {
     id: 'comp-2026-openharmony-sec',
     title: '2026“XX杯”开源操作系统内核与机密计算作品赛',
+    competitionType: '作品赛',
     summary:
       '围绕万物智联操作系统微内核形式化验证、TEE可信执行环境应用开发、Rust内存安全组件重构等方向征集原创安全技术作品（进行中·尚未报名示例）。',
     startDate: '2026-10-26 09:00:00',
@@ -2352,6 +2365,7 @@ docker push registry.xxcup-sec.org.cn/teams/your_team_id:submission_v1
   {
     id: 'comp-2026-satellite-sec',
     title: '2026“XX杯”空天地一体化卫星互联网安全攻防挑战赛',
+    competitionType: '防护赛',
     summary:
       '面向低轨卫星通信链路加密协议分析、星载软件无线电（SDR）信号抗干扰及地面站指控系统渗透防护的前沿专项赛（进行中·尚未报名示例）。',
     startDate: '2026-10-22 09:00:00',
@@ -2393,6 +2407,7 @@ docker push registry.xxcup-sec.org.cn/teams/your_team_id:submission_v1
   {
     id: 'comp-2026-quantum-crypto',
     title: '2026“XX杯”量子通信协议安全与抗量子密码工程挑战赛',
+    competitionType: '作品赛',
     summary:
       '聚焦量子密钥分发（QKD）网络节点鉴权、后量子格密码算法硬件加速实现与混合密钥交换协议安全性形式化验证（进行中·尚未报名示例）。',
     startDate: '2026-10-23 09:00:00',
@@ -2434,6 +2449,7 @@ docker push registry.xxcup-sec.org.cn/teams/your_team_id:submission_v1
   {
     id: 'comp-2026-iot-earlyclose',
     title: '2026“XX杯”物联网固件逆向与智能终端安全挑战赛',
+    competitionType: '防护赛',
     summary:
       '针对智能家居网关、工业边缘路由器、无人机飞控系统及穿戴式智能终端开展固件提取、RTOS内存漏洞挖掘与无线射频协议重放对抗（因硬件台架名额满员，已提前关闭报名）。',
     startDate: '2026-10-10 09:00:00',
@@ -2475,6 +2491,7 @@ docker push registry.xxcup-sec.org.cn/teams/your_team_id:submission_v1
   {
     id: 'comp-2026-crypto-deadline',
     title: '2026“XX杯”商用密码应用与后量子密码算法挑战赛',
+    competitionType: '作品赛',
     summary:
       '围绕国密SM2/SM3/SM4/SM9算法高并发工程实现、商用密码应用安全性评估（密评）实战改造、白盒密码抗密钥提取及零知识证明电路优化展开（报名已截止，正处于赛程进行中）。',
     startDate: '2026-09-10 09:00:00',
@@ -2516,6 +2533,7 @@ docker push registry.xxcup-sec.org.cn/teams/your_team_id:submission_v1
   {
     id: 'comp-2026-solo-vuln',
     title: '2026“XX杯”零日漏洞挖掘与二进制极客个人挑战赛（单兵赛制）',
+    competitionType: '防护赛',
     summary:
       '专为高校顶尖二进制安全极客打造的个人单兵极限挑战赛（每队严格限制1人），聚焦浏览器V8引擎利用、Linux内核提权、虚拟化逃逸与自动化Fuzzing漏洞挖掘。',
     startDate: '2026-10-22 09:00:00',
@@ -2557,6 +2575,7 @@ docker push registry.xxcup-sec.org.cn/teams/your_team_id:submission_v1
   {
     id: 'comp-2026-finsec-open',
     title: '2026“XX杯”金融科技与跨境数据合规安全外部联合赛',
+    competitionType: '作品赛',
     summary:
       '联合金融机构共同举办的金融反欺诈图神经网络防御、量子金融安全通信与跨境支付隐私合规审计大赛，采用外部合作平台统一通道报名。',
     startDate: '2026-11-18 09:00:00',
@@ -2593,6 +2612,7 @@ docker push registry.xxcup-sec.org.cn/teams/your_team_id:submission_v1
   {
     id: 'comp-2026-supplychain',
     title: '2026“XX杯”开源软件供应链安全与SBOM治理定向特邀赛',
+    competitionType: '防护赛',
     summary:
       '针对开源组件投毒检测、软件物料清单（SBOM）全生命周期溯源、CI/CD构建流水线篡改防护开展的定向高校特邀演练赛（定向邀请制，不开启公开报名）。',
     startDate: '2026-10-12 09:00:00',
@@ -2628,6 +2648,7 @@ docker push registry.xxcup-sec.org.cn/teams/your_team_id:submission_v1
   {
     id: 'comp-2025-archive-ctf',
     title: '2025第四届“XX杯”全国网数智安全大赛 · 年度总决赛历史归档',
+    competitionType: '防护赛',
     summary:
       '第四届“XX杯”全国网数智安全大赛完整赛题库、优秀战队解题报告（Writeup）汇编及获奖名册历史归档专区，供全国高校师生复盘学习。',
     startDate: '2025-10-01 09:00:00',
@@ -2663,6 +2684,7 @@ docker push registry.xxcup-sec.org.cn/teams/your_team_id:submission_v1
   {
     id: 'comp-2026-redblue-internal',
     title: '2026“XX杯”高校实网蓝军应急响应与威胁狩猎特训赛（内部演练）',
+    competitionType: '防护赛',
     summary:
       '面向高校信息化运维团队与学生蓝军战队的高仿真APT攻击溯源、EDR终端遥测日志狩猎与勒索病毒应急恢复内部演练赛（当前后台设为隐藏，可随时公开）。',
     startDate: '2026-10-16 09:00:00',
