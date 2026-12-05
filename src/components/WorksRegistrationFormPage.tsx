@@ -37,6 +37,7 @@ import {
   WORKS_PROPOSITION_DIRECTIONS,
   WORKS_ATTACHMENT_SLOTS_META,
   formatBytesReadable,
+  buildWorksDivisionSummaryText,
   type WorksRegistrationConfig,
   type WorksTeamRecord,
   type WorksMemberItem,
@@ -109,14 +110,13 @@ export const WorksRegistrationFormPage: React.FC<WorksRegistrationFormPageProps>
   const [teamName, setTeamName] = useState(existingTeam?.teamName || '');
   const [teamLogo, setTeamLogo] = useState(existingTeam?.teamLogo || 'default-logo');
   const [teamIntro, setTeamIntro] = useState(existingTeam?.teamIntro || '');
-  const [captainPhone, setCaptainPhone] = useState(
-    existingTeam?.captainPhone || currentUser.phone || '13810246921'
-  );
-  const [captainEmail, setCaptainEmail] = useState(
-    existingTeam?.captainEmail || currentUser.email || 'linyh@buaa.edu.cn'
+  const captainPhone = existingTeam?.captainPhone || currentUser.phone || '13810246921';
+  const captainEmail = existingTeam?.captainEmail || currentUser.email || 'linyh@buaa.edu.cn';
+  const [captainDivisionDesc, setCaptainDivisionDesc] = useState(
+    existingTeam?.captainDivisionDesc || ''
   );
 
-  // --- 二、队员与指导教师 + 成员分工（文本）；队长固定首位不参与排序，其余队员支持上下调整顺位 ---
+  // --- 二、队员与指导教师 + 队员个人分工（50字以内）；队长固定首位不参与排序，其余队员支持上下调整顺位 ---
   const [members, setMembers] = useState<WorksMemberItem[]>(() => {
     if (!existingTeam?.members) return [];
     const students = existingTeam.members
@@ -127,9 +127,6 @@ export const WorksRegistrationFormPage: React.FC<WorksRegistrationFormPageProps>
       .map((m) => ({ ...m }));
     return [...students, ...advisors];
   });
-  const [memberDivisionText, setMemberDivisionText] = useState(
-    existingTeam?.memberDivisionText || ''
-  );
   const [memberSearchInput, setMemberSearchInput] = useState('');
   const [advisorSearchInput, setAdvisorSearchInput] = useState('');
   const [memberFeedback, setMemberFeedback] = useState<{
@@ -213,6 +210,7 @@ export const WorksRegistrationFormPage: React.FC<WorksRegistrationFormPageProps>
 
   const studentMembers = members.filter((m) => m.role === 'member');
   const advisorMembers = members.filter((m) => m.role === 'advisor');
+  const isDraftMode = !existingTeam || existingTeam.status === 'draft';
   const totalTeamCount = 1 + (maxTeamSize === 1 ? 0 : studentMembers.length); // 含队长
   const totalUploadedBytes = attachments.reduce((sum, a) => sum + a.sizeBytes, 0);
 
@@ -545,8 +543,13 @@ export const WorksRegistrationFormPage: React.FC<WorksRegistrationFormPageProps>
       captainPhone,
       captainEmail,
       captainStudentId: existingTeam?.captainStudentId || currentUser.studentId,
+      captainDivisionDesc: captainDivisionDesc.trim(),
       members: [...studentMembers, ...advisorMembers],
-      memberDivisionText: memberDivisionText.trim(),
+      memberDivisionText: buildWorksDivisionSummaryText(
+        existingTeam?.captainName || currentUser.name,
+        captainDivisionDesc,
+        studentMembers
+      ),
       trackType,
       propositionDirection: trackType === '命题挑战赛' ? propositionDirection : undefined,
       workTitle: workTitle.trim(),
@@ -654,7 +657,6 @@ export const WorksRegistrationFormPage: React.FC<WorksRegistrationFormPageProps>
 
   const isCustomUploadedLogo =
     teamLogo.startsWith('data:image') || teamLogo.startsWith('http');
-  const isDraftMode = !existingTeam || existingTeam.status === 'draft';
   const isInvitingOrRejectedMode =
     existingTeam?.status === 'inviting' || existingTeam?.status === 'rejected';
 
@@ -681,7 +683,7 @@ export const WorksRegistrationFormPage: React.FC<WorksRegistrationFormPageProps>
           <div className="text-xs text-sky-200 font-medium mb-1">
             “XX杯”全国网数智安全大赛 · 作品赛队长建队、成员邀请与作品提交
           </div>
-          <h1 className="text-lg sm:text-xl font-extrabold tracking-tight">
+          <h1 className="text-lg sm:text-xl font-extrabold tracking-tight text-[#ffffff]">
             赛事报名表填写（作品赛）
           </h1>
         </div>
@@ -804,32 +806,6 @@ export const WorksRegistrationFormPage: React.FC<WorksRegistrationFormPageProps>
                   placeholder="请输入队伍名称（20字以内）"
                   className="w-full px-3.5 py-2.5 text-sm bg-white border border-slate-300 rounded-xl focus:border-[#0284C7] focus:outline-none"
                 />
-              </div>
-
-              {/* 队长联系电话 / 邮箱 */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                    队长联系电话
-                  </label>
-                  <input
-                    type="text"
-                    value={captainPhone}
-                    onChange={(e) => setCaptainPhone(e.target.value)}
-                    className="w-full px-3.5 py-2.5 text-xs sm:text-sm bg-white border border-slate-300 rounded-xl focus:border-[#0284C7] focus:outline-none font-mono-num"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                    队长联系邮箱
-                  </label>
-                  <input
-                    type="email"
-                    value={captainEmail}
-                    onChange={(e) => setCaptainEmail(e.target.value)}
-                    className="w-full px-3.5 py-2.5 text-xs sm:text-sm bg-white border border-slate-300 rounded-xl focus:border-[#0284C7] focus:outline-none"
-                  />
-                </div>
               </div>
             </div>
 
@@ -982,47 +958,69 @@ export const WorksRegistrationFormPage: React.FC<WorksRegistrationFormPageProps>
 
               <div className="space-y-2.5">
                 {/* 队长卡片：固定第 1 顺位，不展示上下移排序按钮 */}
-                <div className="p-4 rounded-xl bg-sky-50/70 border border-sky-200/90 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div className="flex items-start gap-3">
-                    <div className="flex flex-col items-center gap-1 shrink-0 mt-0.5">
-                      <span className="px-2 py-0.5 rounded-md bg-[#0284C7] text-white text-[11px] font-mono-num font-bold">
-                        第 1 顺位
-                      </span>
-                      <span className="px-1.5 py-0.5 rounded bg-sky-100 text-[#0369A1] text-[10px] font-bold">
-                        队长
-                      </span>
-                    </div>
-                    <div className="space-y-1">
-                      <div className="text-sm font-bold text-slate-900 flex flex-wrap items-center gap-2">
-                        <span>{existingTeam?.captainName || currentUser.name}</span>
-                        <span className="px-2 py-0.5 rounded bg-[#0284C7]/10 text-[#0369A1] text-[11px] font-bold">
-                          队长本人 · 固定首位
+                <div className="p-4 rounded-xl bg-sky-50/70 border border-sky-200/90 space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex items-start gap-3">
+                      <div className="flex flex-col items-center gap-1 shrink-0 mt-0.5">
+                        <span className="px-2 py-0.5 rounded-md bg-[#0284C7] text-white text-[11px] font-mono-num font-bold">
+                          第 1 顺位
                         </span>
-                        <span className="text-xs font-normal text-slate-500">·</span>
-                        <span className="text-xs font-semibold text-[#0369A1]">
-                          {captainSchool}
-                        </span>
-                        <span className="px-2 py-0.5 rounded bg-white text-[#0284C7] border border-sky-200 text-[11px] font-bold">
-                          {captainEducation}
-                        </span>
-                        <span className="text-xs text-slate-600 font-semibold">
-                          {captainMajor}
+                        <span className="px-1.5 py-0.5 rounded bg-sky-100 text-[#0369A1] text-[10px] font-bold">
+                          队长
                         </span>
                       </div>
-                      <div className="text-xs text-slate-500 font-mono-num">
-                        手机：{maskPhone(captainPhone)} | 邮箱：{maskEmail(captainEmail)} | 学籍周期：
-                        {captainEnrollRange}
+                      <div className="space-y-1">
+                        <div className="text-sm font-bold text-slate-900 flex flex-wrap items-center gap-2">
+                          <span>{existingTeam?.captainName || currentUser.name}</span>
+                          <span className="px-2 py-0.5 rounded bg-[#0284C7]/10 text-[#0369A1] text-[11px] font-bold">
+                            队长本人 · 固定首位
+                          </span>
+                          <span className="text-xs font-normal text-slate-500">·</span>
+                          <span className="text-xs font-semibold text-[#0369A1]">
+                            {captainSchool}
+                          </span>
+                          <span className="px-2 py-0.5 rounded bg-white text-[#0284C7] border border-sky-200 text-[11px] font-bold">
+                            {captainEducation}
+                          </span>
+                          <span className="text-xs text-slate-600 font-semibold">
+                            {captainMajor}
+                          </span>
+                        </div>
+                        <div className="text-xs text-slate-500 font-mono-num">
+                          手机：{maskPhone(captainPhone)} | 邮箱：{maskEmail(captainEmail)} | 学籍周期：
+                          {captainEnrollRange}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2.5 self-end sm:self-center shrink-0">
+                      <span className="px-2.5 py-1 rounded-lg bg-white border border-sky-200 text-[11px] font-bold text-[#0369A1]">
+                        固定首序 · 不参与排序
+                      </span>
+                      <div className="text-xs font-bold text-emerald-700 flex items-center gap-1.5">
+                        <CheckCircle2 className="w-4 h-4" />
+                        <span>已实名 · 已学生认证</span>
                       </div>
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2.5 self-end sm:self-center shrink-0">
-                    <span className="px-2.5 py-1 rounded-lg bg-white border border-sky-200 text-[11px] font-bold text-[#0369A1]">
-                      固定首序 · 不参与排序
-                    </span>
-                    <div className="text-xs font-bold text-emerald-700 flex items-center gap-1.5">
-                      <CheckCircle2 className="w-4 h-4" />
-                      <span>已实名 · 已学生认证</span>
+                  {/* 队长个人分工说明（50字以内） */}
+                  <div className="pt-2.5 border-t border-sky-200/70 flex flex-col sm:flex-row sm:items-center gap-2">
+                    <label className="text-[11px] font-bold text-slate-700 whitespace-nowrap shrink-0">
+                      分工说明：
+                    </label>
+                    <div className="relative flex-1">
+                      <input
+                        type="text"
+                        maxLength={50}
+                        value={captainDivisionDesc}
+                        onChange={(e) => setCaptainDivisionDesc(e.target.value)}
+                        placeholder="请简述该成员在作品中的职责分工（50字以内）"
+                        className="w-full px-3 py-1.5 pr-16 text-xs bg-white border border-sky-200 rounded-lg focus:border-[#0284C7] focus:outline-none"
+                      />
+                      <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] font-mono-num text-slate-400">
+                        {captainDivisionDesc.length}/50 字
+                      </span>
                     </div>
                   </div>
                 </div>
@@ -1034,87 +1032,116 @@ export const WorksRegistrationFormPage: React.FC<WorksRegistrationFormPageProps>
                   return (
                     <div
                       key={m.id}
-                      className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3"
                     >
-                      <div className="flex items-start gap-3">
-                        <div className="flex flex-col items-center gap-1 shrink-0 mt-0.5">
-                          <span className="px-2 py-0.5 rounded-md bg-slate-200 text-slate-700 text-[11px] font-mono-num font-bold">
-                            第 {sIdx + 2} 顺位
-                          </span>
-                          <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-bold">
-                            队员
-                          </span>
-                        </div>
-                        <div className="space-y-1">
-                          <div className="text-sm font-bold text-slate-900 flex flex-wrap items-center gap-2">
-                            <span>{m.name}</span>
-                            <span className="text-xs text-slate-400">·</span>
-                            <span className="text-xs font-semibold text-slate-700">
-                              {m.university}
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div className="flex items-start gap-3">
+                          <div className="flex flex-col items-center gap-1 shrink-0 mt-0.5">
+                            <span className="px-2 py-0.5 rounded-md bg-slate-200 text-slate-700 text-[11px] font-mono-num font-bold">
+                              第 {sIdx + 2} 顺位
+                            </span>
+                            <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-bold">
+                              队员
                             </span>
                           </div>
-                          <div className="text-xs text-slate-500 font-mono-num">
-                            手机：{maskPhone(m.phone)} | 邮箱：{maskEmail(m.email)}
+                          <div className="space-y-1">
+                            <div className="text-sm font-bold text-slate-900 flex flex-wrap items-center gap-2">
+                              <span>{m.name}</span>
+                              <span className="text-xs text-slate-400">·</span>
+                              <span className="text-xs font-semibold text-slate-700">
+                                {m.university}
+                              </span>
+                            </div>
+                            <div className="text-xs text-slate-500 font-mono-num">
+                              手机：{maskPhone(m.phone)} | 邮箱：{maskEmail(m.email)}
+                            </div>
                           </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2.5 self-end sm:self-center shrink-0">
+                          {studentMembers.length > 1 && (
+                            <div className="inline-flex items-center gap-1 mr-1 pr-2 border-r border-slate-200">
+                              <button
+                                type="button"
+                                disabled={!canMoveUp}
+                                onClick={() => handleMoveStudentMember(sIdx, -1)}
+                                title="上移顺位（调整获奖证书打印顺序）"
+                                className={`px-2 py-1 rounded-lg border text-xs font-bold inline-flex items-center gap-1 transition-colors ${
+                                  !canMoveUp
+                                    ? 'border-slate-200 bg-slate-100 text-slate-300 cursor-not-allowed'
+                                    : 'border-slate-300 bg-white hover:bg-sky-50 text-slate-700 hover:text-[#0284C7] cursor-pointer'
+                                }`}
+                              >
+                                <ArrowUp className="w-3.5 h-3.5" />
+                                <span>上移</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={!canMoveDown}
+                                onClick={() => handleMoveStudentMember(sIdx, 1)}
+                                title="下移顺位（调整获奖证书打印顺序）"
+                                className={`px-2 py-1 rounded-lg border text-xs font-bold inline-flex items-center gap-1 transition-colors ${
+                                  !canMoveDown
+                                    ? 'border-slate-200 bg-slate-100 text-slate-300 cursor-not-allowed'
+                                    : 'border-slate-300 bg-white hover:bg-sky-50 text-slate-700 hover:text-[#0284C7] cursor-pointer'
+                                }`}
+                              >
+                                <ArrowDown className="w-3.5 h-3.5" />
+                                <span>下移</span>
+                              </button>
+                            </div>
+                          )}
+
+                          {m.confirmStatus === 'accepted' ? (
+                            <span className="text-xs font-bold text-emerald-700">已同意</span>
+                          ) : m.confirmStatus === 'declined' ? (
+                            <span className="text-xs font-bold text-red-600">
+                              已拒绝{m.declineReason ? `（${m.declineReason}）` : ''}
+                            </span>
+                          ) : (
+                            <span className="text-xs text-amber-600 font-semibold">
+                              {isDraftMode ? '拟邀请（待发通知）' : '待成员同意'}
+                            </span>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setMembers((prev) => prev.filter((item) => item.id !== m.id))
+                            }
+                            className="text-xs font-semibold text-red-600 hover:text-red-700 inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>移除</span>
+                          </button>
                         </div>
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-2.5 self-end sm:self-center shrink-0">
-                        {studentMembers.length > 1 && (
-                          <div className="inline-flex items-center gap-1 mr-1 pr-2 border-r border-slate-200">
-                            <button
-                              type="button"
-                              disabled={!canMoveUp}
-                              onClick={() => handleMoveStudentMember(sIdx, -1)}
-                              title="上移顺位（调整获奖证书打印顺序）"
-                              className={`px-2 py-1 rounded-lg border text-xs font-bold inline-flex items-center gap-1 transition-colors ${
-                                !canMoveUp
-                                  ? 'border-slate-200 bg-slate-100 text-slate-300 cursor-not-allowed'
-                                  : 'border-slate-300 bg-white hover:bg-sky-50 text-slate-700 hover:text-[#0284C7] cursor-pointer'
-                              }`}
-                            >
-                              <ArrowUp className="w-3.5 h-3.5" />
-                              <span>上移</span>
-                            </button>
-                            <button
-                              type="button"
-                              disabled={!canMoveDown}
-                              onClick={() => handleMoveStudentMember(sIdx, 1)}
-                              title="下移顺位（调整获奖证书打印顺序）"
-                              className={`px-2 py-1 rounded-lg border text-xs font-bold inline-flex items-center gap-1 transition-colors ${
-                                !canMoveDown
-                                  ? 'border-slate-200 bg-slate-100 text-slate-300 cursor-not-allowed'
-                                  : 'border-slate-300 bg-white hover:bg-sky-50 text-slate-700 hover:text-[#0284C7] cursor-pointer'
-                              }`}
-                            >
-                              <ArrowDown className="w-3.5 h-3.5" />
-                              <span>下移</span>
-                            </button>
-                          </div>
-                        )}
-
-                        {m.confirmStatus === 'accepted' ? (
-                          <span className="text-xs font-bold text-emerald-700">已同意</span>
-                        ) : m.confirmStatus === 'declined' ? (
-                          <span className="text-xs font-bold text-red-600">
-                            已拒绝{m.declineReason ? `（${m.declineReason}）` : ''}
+                      {/* 队员个人分工说明（50字以内） */}
+                      <div className="pt-2 border-t border-slate-200/80 flex flex-col sm:flex-row sm:items-center gap-2">
+                        <label className="text-[11px] font-bold text-slate-700 whitespace-nowrap shrink-0">
+                          分工说明：
+                        </label>
+                        <div className="relative flex-1">
+                          <input
+                            type="text"
+                            maxLength={50}
+                            value={m.divisionDesc || ''}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setMembers((prev) =>
+                                prev.map((item) =>
+                                  item.id === m.id ? { ...item, divisionDesc: val } : item
+                                )
+                              );
+                            }}
+                            placeholder="请简述该成员在作品中的职责分工（50字以内）"
+                            className="w-full px-3 py-1.5 pr-16 text-xs bg-white border border-slate-200 rounded-lg focus:border-[#0284C7] focus:outline-none"
+                          />
+                          <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] font-mono-num text-slate-400">
+                            {(m.divisionDesc || '').length}/50 字
                           </span>
-                        ) : (
-                          <span className="text-xs text-amber-600 font-semibold">
-                            待成员同意
-                          </span>
-                        )}
-
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setMembers((prev) => prev.filter((item) => item.id !== m.id))
-                          }
-                          className="text-xs font-semibold text-red-600 hover:text-red-700 inline-flex items-center gap-1 cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          <span>移除</span>
-                        </button>
+                        </div>
                       </div>
                     </div>
                   );
@@ -1213,7 +1240,7 @@ export const WorksRegistrationFormPage: React.FC<WorksRegistrationFormPageProps>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="text-xs font-bold text-slate-700">
                     2. 指导教师（已添加 {advisorMembers.length}/{maxAdvisorCount}{' '}
-                    人，不参与队员顺位排序）
+                    人，要求已完成本校教师认证）
                   </div>
                   <span className="text-xs text-slate-500">
                     赛事报名要求：可邀请 {minAdvisorCount}~{maxAdvisorCount} 名指导教师
@@ -1254,7 +1281,7 @@ export const WorksRegistrationFormPage: React.FC<WorksRegistrationFormPageProps>
                             </span>
                           ) : (
                             <span className="text-xs text-amber-600 font-semibold">
-                              待教师同意
+                              {isDraftMode ? '拟邀请（待发通知）' : '待教师同意'}
                             </span>
                           )}
                           <button
@@ -1347,19 +1374,6 @@ export const WorksRegistrationFormPage: React.FC<WorksRegistrationFormPageProps>
               </div>
             )}
 
-            {/* 3. 成员分工说明（文本）—— 作品赛专属字段，替代防护赛 CTF 角色标签 */}
-            <div className="space-y-2 pt-1">
-              <label className="block text-xs font-bold text-slate-700">
-                3. 成员分工说明（文本）
-              </label>
-              <textarea
-                rows={3}
-                value={memberDivisionText}
-                onChange={(e) => setMemberDivisionText(e.target.value)}
-                placeholder="请以文本清晰描述每位队员的职责分工，例如：林远航-负责核心算法与安全引擎研发，苏沐宸-负责前端可视化展示与接口联调，陆景行-负责测试验证与技术白皮书撰写"
-                className="w-full px-3.5 py-2.5 text-xs sm:text-sm bg-white border border-slate-300 rounded-xl focus:border-[#0284C7] focus:outline-none leading-relaxed"
-              />
-            </div>
           </section>
 
           {/* 第三部分：作品赛道与作品核心信息 */}
@@ -1422,7 +1436,7 @@ export const WorksRegistrationFormPage: React.FC<WorksRegistrationFormPageProps>
               {trackType === '命题挑战赛' && (
                 <div className="md:col-span-6">
                   <label className="block text-xs font-bold text-slate-700 mb-2">
-                    命题方向（9类官方方向） <span className="text-red-500">*</span>
+                    命题方向 <span className="text-red-500">*</span>
                   </label>
                   <select
                     value={propositionDirection}
@@ -1436,9 +1450,6 @@ export const WorksRegistrationFormPage: React.FC<WorksRegistrationFormPageProps>
                       </option>
                     ))}
                   </select>
-                  <p className="text-[11px] text-slate-500 mt-1.5">
-                    初赛阶段秘书处将依据所选命题方向精准匹配同方向评审专家（且自动回避同校专家）。
-                  </p>
                 </div>
               )}
             </div>

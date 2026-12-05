@@ -35,7 +35,6 @@ import {
   MessageSquare,
   CreditCard,
   Landmark,
-  QrCode,
   Check,
 } from 'lucide-react';
 import {
@@ -1271,30 +1270,18 @@ export default function App() {
             (currentUser.username || '').toLowerCase() === record.username.toLowerCase() ||
             (record.phone && currentUser.phone === record.phone)
           ) {
-            setCurrentUserExpertState((prev) =>
-              isChangeReject
-                ? {
-                    ...prev,
-                    status: 'verified',
-                    pendingChangeData: undefined,
-                    rejectReason: reason,
-                  }
-                : {
-                    ...prev,
-                    status: 'rejected',
-                    rejectReason: reason,
-                  }
-            );
+            setCurrentUserExpertState((prev) => ({
+              ...prev,
+              status: 'rejected',
+              pendingChangeData: undefined,
+              rejectReason: reason,
+            }));
           }
           setNotifications((prev) => [
             {
               id: `notif-expert-rej-${Date.now()}`,
-              title: isChangeReject
-                ? '【专家资料变更驳回】请核对修改意见'
-                : '【专家认证驳回】认证申请未通过审核',
-              desc: `您提交的专家${
-                isChangeReject ? '资料变更' : '认证'
-              }申请未通过审核，驳回原因：${reason}。请前往【个人中心 -> 专家认证】查看详情。`,
+              title: '【专家认证驳回】认证申请未通过审核',
+              desc: `您提交的专家认证申请未通过审核，驳回原因：${reason}。请前往【个人中心 -> 专家认证】查看详情。`,
               time: '刚刚',
               unread: true,
               category: 'system',
@@ -2232,29 +2219,19 @@ export default function App() {
             isChangeModification: boolean
           ) => {
             const nowTime = '2026-10-28 16:12:00';
-            if (isChangeModification) {
-              setCurrentUserExpertState((prev) => ({
-                ...prev,
-                status: 'change_pending',
-                pendingChangeData: payload,
-                submittedAt: nowTime,
-                rejectReason: undefined,
-              }));
-            } else {
-              setCurrentUserExpertState((prev) => ({
-                ...prev,
-                status: 'pending',
-                schoolOption: payload.schoolOption,
-                organization: payload.organization,
-                position: payload.position,
-                specialty: payload.specialty,
-                bio: payload.bio,
-                attachments: payload.attachments,
-                pendingChangeData: undefined,
-                submittedAt: nowTime,
-                rejectReason: undefined,
-              }));
-            }
+            setCurrentUserExpertState((prev) => ({
+              ...prev,
+              status: 'pending',
+              schoolOption: payload.schoolOption,
+              organization: payload.organization,
+              position: payload.position,
+              specialty: payload.specialty,
+              bio: payload.bio,
+              attachments: payload.attachments,
+              pendingChangeData: undefined,
+              submittedAt: nowTime,
+              rejectReason: undefined,
+            }));
             setExpertCertRecords((prev) => {
               const existingIdx = prev.findIndex(
                 (r) => r.username.toLowerCase() === currentUser.username.toLowerCase()
@@ -2265,9 +2242,10 @@ export default function App() {
                   if (isChangeModification) {
                     return {
                       ...r,
-                      status: 'change_pending',
+                      status: 'pending',
                       pendingChangeData: payload,
                       submittedAt: nowTime,
+                      reviewComment: undefined,
                       activeTasks: currentUserExpertState.activeTasks,
                     };
                   }
@@ -2292,24 +2270,14 @@ export default function App() {
                 realName: currentUser.name || currentUser.username,
                 phone: currentUser.phone || '13810248866',
                 email: currentUser.email || 'expert@buaa.edu.cn',
-                status: isChangeModification ? 'change_pending' : 'pending',
-                schoolOption: isChangeModification
-                  ? currentUserExpertState.schoolOption
-                  : payload.schoolOption,
-                organization: isChangeModification
-                  ? currentUserExpertState.organization
-                  : payload.organization,
-                position: isChangeModification
-                  ? currentUserExpertState.position
-                  : payload.position,
-                specialty: isChangeModification
-                  ? currentUserExpertState.specialty
-                  : payload.specialty,
-                bio: isChangeModification ? currentUserExpertState.bio : payload.bio,
-                attachments: isChangeModification
-                  ? currentUserExpertState.attachments
-                  : payload.attachments,
-                pendingChangeData: isChangeModification ? payload : undefined,
+                status: 'pending',
+                schoolOption: payload.schoolOption,
+                organization: payload.organization,
+                position: payload.position,
+                specialty: payload.specialty,
+                bio: payload.bio,
+                attachments: payload.attachments,
+                pendingChangeData: undefined,
                 keywordRows: currentUserExpertState.keywordRows,
                 customKeywords: currentUserExpertState.customKeywords,
                 submittedAt: nowTime,
@@ -2323,7 +2291,7 @@ export default function App() {
               ip: currentUser.currentLoginIp,
               location: currentUser.currentLoginLocation,
               device: 'Windows 11 / Chrome 130.0',
-              action: isChangeModification ? '提交专家认证资料变更' : '提交专家认证申请',
+              action: isChangeModification ? '修改并重新提交专家认证申请' : '提交专家认证申请',
               result: '成功',
               detail: `单位：${formatExpertAffiliation(
                 payload.schoolOption,
@@ -3652,148 +3620,8 @@ export default function App() {
           />
         </svg>
 
-        <div className="relative z-10 max-w-[1440px] 2xl:max-w-[1560px] mx-auto px-4 sm:px-6 lg:px-8 py-12">
-          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-12 gap-8 pb-10 border-b-2 border-[#232A65]/10">
-            {/* 第 1 列：关于我们 */}
-            <div className="lg:col-span-2 space-y-3">
-              <h3 className="text-sm font-extrabold text-[#134B91]">关于我们</h3>
-              <ul className="space-y-2 text-xs sm:text-sm text-[#232A65]/75">
-                <li>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCurrentView('directory');
-                      window.scrollTo({ top: 0, behavior: 'smooth' });
-                    }}
-                    className="hover:text-[#165CCC] transition-colors cursor-pointer"
-                  >
-                    关于大赛
-                  </button>
-                </li>
-                <li>
-                  <button
-                    type="button"
-                    onClick={() => setAllUniversitiesModalOpen(true)}
-                    className="hover:text-[#165CCC] transition-colors cursor-pointer"
-                  >
-                    参赛高校名录
-                  </button>
-                </li>
-                <li>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedOrgModal(LEADERSHIP_ORGS[0])}
-                    className="hover:text-[#165CCC] transition-colors cursor-pointer"
-                  >
-                    组委会架构
-                  </button>
-                </li>
-              </ul>
-            </div>
-
-            {/* 第 2 列：赛事功能 */}
-            <div className="lg:col-span-2 space-y-3">
-              <h3 className="text-sm font-extrabold text-[#134B91]">赛事功能</h3>
-              <ul className="space-y-2 text-xs sm:text-sm text-[#232A65]/75">
-                <li>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCurrentView('directory');
-                      window.scrollTo({ top: 0, behavior: 'smooth' });
-                    }}
-                    className="hover:text-[#165CCC] transition-colors cursor-pointer"
-                  >
-                    赛事目录
-                  </button>
-                </li>
-                <li>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setInitialSelectedMomentId(null);
-                      setCurrentView('moments');
-                      window.scrollTo({ top: 0, behavior: 'smooth' });
-                    }}
-                    className="hover:text-[#165CCC] transition-colors cursor-pointer"
-                  >
-                    赛事动态
-                  </button>
-                </li>
-                <li>
-                  <button
-                    type="button"
-                    onClick={() => scrollToSection('utility-service-section')}
-                    className="hover:text-[#165CCC] transition-colors cursor-pointer"
-                  >
-                    电子证书核验
-                  </button>
-                </li>
-              </ul>
-            </div>
-
-            {/* 第 3 列：权威机构与服务 */}
-            <div className="lg:col-span-3 space-y-3">
-              <h3 className="text-sm font-extrabold text-[#134B91]">权威机构与服务</h3>
-              <ul className="space-y-2 text-xs sm:text-sm text-[#232A65]/75">
-                <li>
-                  <a
-                    href="https://www.cac.gov.cn"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="hover:text-[#165CCC] transition-colors"
-                  >
-                    中国网信网 (cac.gov.cn)
-                  </a>
-                </li>
-                <li>
-                  <a
-                    href="https://www.moe.gov.cn"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="hover:text-[#165CCC] transition-colors"
-                  >
-                    中华人民共和国教育部
-                  </a>
-                </li>
-                <li>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCurrentView('help');
-                      window.scrollTo({ top: 0, behavior: 'smooth' });
-                    }}
-                    className="hover:text-[#165CCC] transition-colors cursor-pointer"
-                  >
-                    参赛常见问题 (FAQ)
-                  </button>
-                </li>
-              </ul>
-            </div>
-
-            {/* 第 4 列：关注大赛 / 联系组委会 */}
-            <div className="lg:col-span-3 space-y-3">
-              <h3 className="text-sm font-extrabold text-[#134B91]">关注“XX杯”组委会</h3>
-              <div className="space-y-2 text-xs sm:text-sm text-[#232A65]/75">
-                <div>官方赛事咨询：010-6899-2026</div>
-                <div className="font-mono-num">联赛交流群：271910967</div>
-                <div className="font-mono-num">组委会邮箱：committee@xxcup-sec.org.cn</div>
-              </div>
-            </div>
-
-            {/* 第 5 列：右侧二维码卡片 */}
-            <div className="col-span-2 sm:col-span-4 lg:col-span-2 flex flex-col items-start lg:items-center justify-center">
-              <div className="w-24 h-24 rounded-xl bg-white p-2 border border-white flex items-center justify-center shadow-[0_8px_20px_rgba(19,75,145,0.10)]">
-                <QrCode className="w-full h-full text-[#134B91]" />
-              </div>
-              <div className="text-xs text-[#232A65]/70 font-medium text-center mt-2 leading-tight">
-                <div>扫一扫二维码</div>
-                <div>关注大赛公众号</div>
-              </div>
-            </div>
-          </div>
-
-          <div className="pt-6 text-center text-xs text-[#232A65]/65 font-mono-num">
+        <div className="relative z-10 max-w-[1440px] 2xl:max-w-[1560px] mx-auto px-4 sm:px-6 lg:px-8 py-6">
+          <div className="text-center text-xs text-[#232A65]/65 font-mono-num">
             Copyright © 中国信息安全测评中心 版权所有 · 京ICP备14044185号-4
           </div>
         </div>

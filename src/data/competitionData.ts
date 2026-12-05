@@ -2717,6 +2717,134 @@ docker push registry.xxcup-sec.org.cn/teams/your_team_id:submission_v1
     organizer: '国家计算机网络应急技术处理协调中心（CNCERT/CC）、“XX杯”组委会',
     registrationMode: 'platform',
   },
+  {
+    id: 'comp-2026-iov-works',
+    title: '2026“XX杯”车联网与工业互联网内生安全创新作品赛',
+    competitionType: '作品赛',
+    summary:
+      '面向智能网联汽车车载网关入侵防御、V2X车路协同认证协议、工业PLC深度报文检测及嵌入式固件漏洞自动化审计征集原创工程作品（支持跨校联合组队）。',
+    startDate: '2026-10-15 09:00:00',
+    endDate: '2026-12-16 18:00:00',
+    coverTheme: 'network',
+    customTags: ['车联网安全', '工业互联网', '允许跨校组队', '开放报名中'],
+    tracks: [
+      { id: 't-iov-1', name: '智能网联车载总线与V2X防御作品赛道', description: 'CAN-FD异常检测、车云通信安全与OTA固件验签加固原型' },
+      { id: 't-iov-2', name: '工业互联网安全态势感知与协议审计赛道', description: '面向Modbus/OPC-UA/S7协议的轻量级工业微隔离装置与态势大屏' },
+    ],
+    schedule: [
+      {
+        id: 'st-iov-1',
+        stage: '跨校组队与作品申报',
+        dateRange: '2026-10-15 09:00 ~ 2026-11-28 23:59',
+        description: '',
+      },
+      {
+        id: 'st-iov-2',
+        stage: '校内评审与全国初赛盲审',
+        dateRange: '2026-11-29 09:00 ~ 2026-12-08 18:00',
+        description: '',
+      },
+      {
+        id: 'st-iov-3',
+        stage: '全国总决赛实车沙盘答辩',
+        dateRange: '2026-12-15 09:00 ~ 2026-12-16 17:30',
+        description: '',
+      },
+    ],
+    markdownContent: `# 车联网与工业互联网内生安全创新作品赛
+
+围绕智能网联汽车、工业控制网络与物联网边缘网关等关键信息基础设施场景，鼓励高校跨学科、跨院校组建联合研发团队（支持跨校组队），提交具备硬件在环演示能力的原创安全作品原型。`,
+    attachments: [
+      {
+        id: 'att-iov-1',
+        name: '车联网与工控安全作品赛硬件在环接口规范_2026.pdf',
+        size: '2.8 MB',
+        uploadedAt: '2026-10-14 11:00:00',
+      },
+    ],
+    isPublic: true,
+    createdAt: '2026-10-14 11:00:00',
+    organizer: '国家智能网联汽车安全创新中心、“XX杯”全国网数智安全大赛组委会',
+    registrationMode: 'platform',
+  },
+  {
+    id: 'comp-2026-cloudnative-works',
+    title: '2026“XX杯”云原生零信任与软件供应链治理作品赛',
+    competitionType: '作品赛',
+    summary:
+      '聚焦云原生Kubernetes容器逃逸实时阻断、eBPF内核态零信任微隔离、开源软件物料清单（SBOM）漏洞可达性分析与CI/CD构建流水线完整性保护（决赛名单已公示）。',
+    startDate: '2026-10-12 09:00:00',
+    endDate: '2026-12-12 18:00:00',
+    coverTheme: 'network',
+    customTags: ['云原生零信任', 'SBOM供应链', 'eBPF防护', '决赛名单已公示'],
+    tracks: [
+      { id: 't-cn-1', name: '云原生微服务与eBPF零信任作品赛道', description: '基于eBPF/LSM的容器运行时异常阻断与工作负载身份认证原型' },
+      { id: 't-cn-2', name: '开源软件供应链与SBOM治理作品赛道', description: '依赖投毒狩猎、跨语言调用链可达性分析与构建签名验证平台' },
+    ],
+    schedule: [
+      {
+        id: 'st-cn-1',
+        stage: '作品提交与校内遴选',
+        dateRange: '2026-10-12 09:00 ~ 2026-10-20 18:00',
+        description: '',
+      },
+      {
+        id: 'st-cn-2',
+        stage: '全国初赛专家评审与决赛名单公示',
+        dateRange: '2026-10-21 09:00 ~ 2026-10-27 18:00',
+        description: '',
+      },
+      {
+        id: 'st-cn-3',
+        stage: '全国总决赛现场路演',
+        dateRange: '2026-12-11 09:00 ~ 2026-12-12 17:30',
+        description: '',
+      },
+    ],
+    markdownContent: `# 云原生零信任与软件供应链治理作品赛
+
+本赛事现已完成全国初赛专家评审并正式发布晋级决赛队伍名单，入围全国总决赛的战队可在【个人中心 -> 我的报名】上传决赛答辩补充材料，并由组委会在后台统筹导出决赛汇总清单及参赛作品打包材料。`,
+    isPublic: true,
+    createdAt: '2026-10-08 09:30:00',
+    organizer: '中国云安全与零信任技术创新联盟、“XX杯”全国网数智安全大赛组委会',
+    registrationMode: 'platform',
+  },
+  {
+    id: 'comp-2025-works-archive',
+    title: '2025第四届“XX杯”全国大学生信息安全创新作品赛（历届成果）',
+    competitionType: '作品赛',
+    summary:
+      '第四届“XX杯”全国大学生信息安全创新作品赛完整晋级决赛名单、获奖作品白皮书与优秀开源原型系统历史归档，涵盖大模型安全、隐私计算、内核防护与反诈溯源四大方向。',
+    startDate: '2025-07-01 09:00:00',
+    endDate: '2025-11-28 18:00:00',
+    coverTheme: 'ai',
+    customTags: ['往届作品赛归档', '全国一等奖作品', '已结束赛事'],
+    tracks: [
+      { id: 't-25w-1', name: '智能系统与数据安全作品组', description: 'AI安全、隐私计算、数据防泄漏原创平台' },
+      { id: 't-25w-2', name: '基础软件与网络空间防护作品组', description: '内核加固、固件审计、自动化漏洞挖掘系统' },
+    ],
+    schedule: [
+      {
+        id: 'st-25w-1',
+        stage: '校内选拔与全国初赛盲审',
+        dateRange: '2025-07-01 09:00 ~ 2025-10-15 18:00',
+        description: '',
+      },
+      {
+        id: 'st-25w-2',
+        stage: '第四届全国总决赛暨颁奖典礼',
+        dateRange: '2025-11-26 09:00 ~ 2025-11-28 17:30',
+        description: '',
+      },
+    ],
+    markdownContent: `# 2025第四届“XX杯”全国大学生信息安全创新作品赛（历届成果）
+
+完整收录第四届作品赛入围全国总决赛的优秀高校战队作品信息、初赛评审专家意见及决赛答辩归档材料。`,
+    isPublic: true,
+    createdAt: '2025-06-20 10:00:00',
+    organizer: '“XX杯”全国网数智安全大赛组委会',
+    registrationMode: 'platform',
+  },
 ];
 
 // ============================================================================

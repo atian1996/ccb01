@@ -464,79 +464,69 @@ export const CompetitionDirectoryPage: React.FC<CompetitionDirectoryPageProps> =
   return (
     <main className="flex-1 w-full">
       <div className="max-w-[1600px] 2xl:max-w-[1680px] mx-auto px-4 sm:px-6 lg:px-8 xl:px-12 py-8 sm:py-10">
-        {/* 状态筛选、赛事类型筛选与关键词搜索（参考 aicomp.cn/tracks/tracks-1 的 .sort-list 磨砂胶囊筛选栏） */}
-        <div className="mb-8 flex flex-col xl:flex-row xl:items-center justify-between gap-4">
-          <div className="flex flex-wrap items-center gap-3">
-            {/* 赛事状态筛选 */}
-            <div className="aic-sort-list self-start">
-              {(
-                [
-                  { key: 'all', label: '全部赛事' },
-                  { key: 'ongoing', label: '进行中' },
-                  { key: 'upcoming', label: '未开始' },
-                  { key: 'ended', label: '已结束' },
-                ] as const
-              ).map((tab) => {
-                const active = statusFilter === tab.key;
-                return (
-                  <button
-                    key={tab.key}
-                    type="button"
-                    onClick={() => {
-                      setStatusFilter(tab.key);
-                      setCurrentPage(1);
-                    }}
-                    className={`aic-sort-item whitespace-nowrap ${
-                      active ? 'aic-sort-item-active' : ''
-                    }`}
-                  >
-                    {tab.label}
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* 赛事类型筛选（作品赛 / 防护赛） */}
-            <div className="aic-sort-list self-start">
-              {(
-                [
-                  { key: 'all', label: '全部类型' },
-                  { key: '防护赛', label: '防护赛' },
-                  { key: '作品赛', label: '作品赛' },
-                ] as const
-              ).map((tab) => {
-                const active = typeFilter === tab.key;
-                return (
-                  <button
-                    key={tab.key}
-                    type="button"
-                    onClick={() => {
-                      setTypeFilter(tab.key);
-                      setCurrentPage(1);
-                    }}
-                    className={`aic-sort-item whitespace-nowrap ${
-                      active ? 'aic-sort-item-active' : ''
-                    }`}
-                  >
-                    {tab.label}
-                  </button>
-                );
-              })}
-            </div>
+        {/* 状态筛选（左侧主导航胶囊）、赛事类型下拉框与关键词搜索（右侧操作区） */}
+        <div className="mb-8 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          {/* 左侧主导航：赛事状态筛选（保留磨砂胶囊样式） */}
+          <div className="aic-sort-list self-start">
+            {(
+              [
+                { key: 'all', label: '全部赛事' },
+                { key: 'ongoing', label: '进行中' },
+                { key: 'upcoming', label: '未开始' },
+                { key: 'ended', label: '已结束' },
+              ] as const
+            ).map((tab) => {
+              const active = statusFilter === tab.key;
+              return (
+                <button
+                  key={tab.key}
+                  type="button"
+                  onClick={() => {
+                    setStatusFilter(tab.key);
+                    setCurrentPage(1);
+                  }}
+                  className={`aic-sort-item whitespace-nowrap ${
+                    active ? 'aic-sort-item-active' : ''
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
           </div>
 
-          <div className="relative w-full xl:w-80 shrink-0">
-            <Search className="w-4 h-4 text-[#165CCC]/60 absolute left-4 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={searchKeyword}
-              onChange={(e) => {
-                setSearchKeyword(e.target.value);
-                setCurrentPage(1);
-              }}
-              placeholder="搜索比赛名称、简介或标签..."
-              className="w-full pl-10 pr-4 py-2.5 text-xs sm:text-sm bg-white/85 backdrop-blur-md border border-white rounded-full shadow-xs focus:bg-white focus:border-[#165CCC] focus:outline-none text-[#232A65]"
-            />
+          {/* 右侧操作区：赛事类型下拉框 + 关键词搜索框 */}
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 w-full lg:w-auto shrink-0">
+            <div className="relative shrink-0">
+              <select
+                aria-label="筛选赛事类型"
+                value={typeFilter}
+                onChange={(e) => {
+                  setTypeFilter(e.target.value as 'all' | CompetitionType);
+                  setCurrentPage(1);
+                }}
+                className="w-full sm:w-36 appearance-none pl-4 pr-9 py-2.5 text-xs sm:text-sm font-bold bg-white/85 backdrop-blur-md border border-white rounded-full shadow-xs hover:bg-white focus:bg-white focus:border-[#165CCC] focus:outline-none text-[#232A65] cursor-pointer transition-colors"
+              >
+                <option value="all">全部类型</option>
+                <option value="防护赛">防护赛</option>
+                <option value="作品赛">作品赛</option>
+              </select>
+              <ChevronDown className="w-4 h-4 text-[#165CCC]/70 pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2" />
+            </div>
+
+            <div className="relative w-full sm:w-72 xl:w-80 shrink-0">
+              <Search className="w-4 h-4 text-[#165CCC]/60 absolute left-4 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={searchKeyword}
+                onChange={(e) => {
+                  setSearchKeyword(e.target.value);
+                  setCurrentPage(1);
+                }}
+                placeholder="搜索比赛名称、简介或标签..."
+                className="w-full pl-10 pr-4 py-2.5 text-xs sm:text-sm bg-white/85 backdrop-blur-md border border-white rounded-full shadow-xs focus:bg-white focus:border-[#165CCC] focus:outline-none text-[#232A65]"
+              />
+            </div>
           </div>
         </div>
 
@@ -2468,6 +2458,9 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               onUpdateWorksTeams={onUpdateWorksTeams}
               promotionBatches={worksPromotionBatches}
               onUpdatePromotionBatches={onUpdateWorksPromotionBatches}
+              platformUsers={platformUsers}
+              institutions={institutions}
+              divisions={divisions}
               adminRole={adminRole}
               adminName={effectiveAdminDisplayName}
               adminInstitutionName={

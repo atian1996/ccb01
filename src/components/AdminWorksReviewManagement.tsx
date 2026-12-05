@@ -221,6 +221,9 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
           : cfg.prelimReviewDeadline || cfg.regEndTime;
         const isDeadlinePassed = deadline < PLATFORM_REF_TIME;
         const stageTeams = getStageTeamsForEvent(cfg.eventId);
+        const isStageReviewOpen = isSchoolStage
+          ? Boolean(cfg.enableSchoolReview)
+          : cfg.enablePrelimReview ?? true;
         let scoredCount = 0;
         let pendingCount = 0;
         stageTeams.forEach((t) => {
@@ -235,6 +238,7 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
           compStatusLabel: getCompetitionStatusLabel(compStatus),
           deadline,
           isDeadlinePassed,
+          isStageReviewOpen,
           totalCount: stageTeams.length,
           scoredCount,
           pendingCount,
@@ -440,6 +444,10 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
   // 打开【评分】弹窗
   const handleOpenScoringModal = (team: WorksTeamRecord, blindCode: string) => {
     if (!activeEventRow) return;
+    if (!activeEventRow.isStageReviewOpen) {
+      notify(`${stageLabel}开关当前处于关闭状态，无法开展${stageLabel}评分操作！`);
+      return;
+    }
     const review = resolveTeamStageReview(team, reviewStage);
     const initialScores: Record<string, string> = {};
 
@@ -755,6 +763,25 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
                                 已开启盲评
                               </span>
                             )}
+                            <span
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border font-semibold ${
+                                row.isStageReviewOpen
+                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                  : 'bg-red-50 text-red-700 border-red-200'
+                              }`}
+                            >
+                              {row.isStageReviewOpen ? (
+                                <>
+                                  <CheckCircle2 className="w-3 h-3" />
+                                  <span>{stageLabel}已开启</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Lock className="w-3 h-3" />
+                                  <span>{stageLabel}未开启</span>
+                                </>
+                              )}
+                            </span>
                           </div>
                         </td>
                         <td className="py-4 px-4 font-mono text-slate-600 whitespace-nowrap">
@@ -807,7 +834,17 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
                         <td className="py-4 px-5 text-right whitespace-nowrap">
                           <button
                             type="button"
+                            disabled={!row.isStageReviewOpen}
+                            title={
+                              row.isStageReviewOpen
+                                ? `进入${stageLabel}`
+                                : `当前${stageLabel}开关已关闭，暂不可开展${stageLabel}`
+                            }
                             onClick={() => {
+                              if (!row.isStageReviewOpen) {
+                                notify(`${stageLabel}开关处于关闭状态，无法进入${stageLabel}！`);
+                                return;
+                              }
                               setSelectedEventId(row.config.eventId);
                               setSelectedTeamIds([]);
                               setTeamSearchKw('');
@@ -815,9 +852,14 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
                               setReviewStatusFilter('all');
                               setBlindReviewOverride(null);
                             }}
-                            className="px-4 py-2 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold shadow-xs cursor-pointer transition-colors"
+                            className={`px-4 py-2 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition-colors ${
+                              row.isStageReviewOpen
+                                ? 'bg-[#0284C7] hover:bg-[#0369A1] text-white shadow-xs cursor-pointer'
+                                : 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
+                            }`}
                           >
-                            进入作品评审
+                            {!row.isStageReviewOpen && <Lock className="w-3.5 h-3.5" />}
+                            <span>{row.isStageReviewOpen ? '进入作品评审' : `${stageLabel}未开启`}</span>
                           </button>
                         </td>
                       </tr>
@@ -918,6 +960,16 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
             </button>
           </div>
         </div>
+
+        {/* 评审开关关闭警告条 */}
+        {!activeEventRow.isStageReviewOpen && (
+          <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs font-bold flex items-center gap-2">
+            <Lock className="w-4 h-4 text-red-600 shrink-0" />
+            <span>
+              当前赛事【{stageLabel}】开关处于关闭状态，评分操作已锁定（需超级管理员或秘书处管理员在作品赛报名管理开启后方可评分）。
+            </span>
+          </div>
+        )}
 
         {/* 异步打包导出进度条 */}
         {exportJob && (
@@ -1166,14 +1218,26 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
                           </button>
                           <button
                             type="button"
+                            disabled={!activeEventRow.isStageReviewOpen}
                             onClick={() => handleOpenScoringModal(team, blindCode)}
-                            className={`px-3 py-1.5 rounded-lg font-bold inline-flex items-center gap-1 cursor-pointer shadow-2xs ${
-                              review.isScored
-                                ? 'bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200'
-                                : 'bg-[#0284C7] hover:bg-[#0369A1] text-white'
+                            title={
+                              activeEventRow.isStageReviewOpen
+                                ? undefined
+                                : `当前${stageLabel}开关已关闭，不可进行评分`
+                            }
+                            className={`px-3 py-1.5 rounded-lg font-bold inline-flex items-center gap-1 shadow-2xs ${
+                              !activeEventRow.isStageReviewOpen
+                                ? 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
+                                : review.isScored
+                                ? 'bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 cursor-pointer'
+                                : 'bg-[#0284C7] hover:bg-[#0369A1] text-white cursor-pointer'
                             }`}
                           >
-                            <Award className="w-3.5 h-3.5" />
+                            {!activeEventRow.isStageReviewOpen ? (
+                              <Lock className="w-3.5 h-3.5" />
+                            ) : (
+                              <Award className="w-3.5 h-3.5" />
+                            )}
                             <span>{review.isScored ? '评分(已评)' : '评分'}</span>
                           </button>
                         </div>

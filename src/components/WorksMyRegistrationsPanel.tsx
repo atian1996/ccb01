@@ -876,80 +876,94 @@ export const WorksMyRegistrationsPanel: React.FC<WorksMyRegistrationsPanelProps>
                 </div>
 
                 {/* 队长卡片 */}
-                <div className="p-3.5 rounded-xl bg-sky-50/70 border border-sky-200/90 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div className="flex items-start gap-3">
-                    <div className="flex flex-col items-center gap-1 shrink-0 mt-0.5">
-                      <span className="px-2 py-0.5 rounded-md bg-[#0284C7] text-white text-[11px] font-mono-num font-bold">
-                        第 1 顺位
-                      </span>
-                      <span className="px-1.5 py-0.5 rounded bg-sky-100 text-[#0369A1] text-[10px] font-bold">
-                        队长
-                      </span>
-                    </div>
-                    <div className="space-y-1">
-                      <div className="text-sm font-bold text-slate-900 flex flex-wrap items-center gap-2">
-                        <span>{team.captainName}</span>
-                        <span className="px-2 py-0.5 rounded bg-[#0284C7]/10 text-[#0369A1] text-[11px] font-bold">
-                          固定首位
+                <div className="p-3.5 rounded-xl bg-sky-50/70 border border-sky-200/90 space-y-2">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex items-start gap-3">
+                      <div className="flex flex-col items-center gap-1 shrink-0 mt-0.5">
+                        <span className="px-2 py-0.5 rounded-md bg-[#0284C7] text-white text-[11px] font-mono-num font-bold">
+                          第 1 顺位
                         </span>
-                        <span className="text-xs text-slate-400">·</span>
-                        <span className="text-xs font-semibold text-[#0369A1]">
-                          {team.university}
+                        <span className="px-1.5 py-0.5 rounded bg-sky-100 text-[#0369A1] text-[10px] font-bold">
+                          队长
                         </span>
                       </div>
-                      <div className="text-xs text-slate-500 font-mono-num">
-                        手机：{maskPhone(team.captainPhone)} | 邮箱：{maskEmail(team.captainEmail)}
+                      <div className="space-y-1">
+                        <div className="text-sm font-bold text-slate-900 flex flex-wrap items-center gap-2">
+                          <span>{team.captainName}</span>
+                          <span className="px-2 py-0.5 rounded bg-[#0284C7]/10 text-[#0369A1] text-[11px] font-bold">
+                            固定首位
+                          </span>
+                          <span className="text-xs text-slate-400">·</span>
+                          <span className="text-xs font-semibold text-[#0369A1]">
+                            {team.university}
+                          </span>
+                        </div>
+                        <div className="text-xs text-slate-500 font-mono-num">
+                          手机：{maskPhone(team.captainPhone)} | 邮箱：{maskEmail(team.captainEmail)}
+                        </div>
                       </div>
                     </div>
+                    <span className="text-xs font-bold text-emerald-700 shrink-0">
+                      已确认（发起人）
+                    </span>
                   </div>
-                  <span className="text-xs font-bold text-emerald-700 shrink-0">
-                    已确认（发起人）
-                  </span>
+                  <div className="pt-2 border-t border-sky-200/70 text-xs text-slate-700 flex items-start gap-1.5">
+                    <span className="text-slate-500 font-bold shrink-0">分工说明：</span>
+                    <span>{team.captainDivisionDesc || '暂未填写'}</span>
+                  </div>
                 </div>
 
                 {/* 队员卡片 */}
                 {studentMembers.map((m, idx) => (
                   <div
                     key={m.id}
-                    className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2"
                   >
-                    <div className="flex items-start gap-3">
-                      <div className="flex flex-col items-center gap-1 shrink-0 mt-0.5">
-                        <span className="px-2 py-0.5 rounded-md bg-slate-200 text-slate-700 text-[11px] font-mono-num font-bold">
-                          第 {idx + 2} 顺位
-                        </span>
-                        <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-bold">
-                          队员
-                        </span>
-                      </div>
-                      <div className="space-y-1">
-                        <div className="text-sm font-bold text-slate-900 flex flex-wrap items-center gap-2">
-                          <span>{m.name}</span>
-                          <span className="text-xs text-slate-400">·</span>
-                          <span className="text-xs font-semibold text-slate-700">
-                            {m.university}
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="flex items-start gap-3">
+                        <div className="flex flex-col items-center gap-1 shrink-0 mt-0.5">
+                          <span className="px-2 py-0.5 rounded-md bg-slate-200 text-slate-700 text-[11px] font-mono-num font-bold">
+                            第 {idx + 2} 顺位
+                          </span>
+                          <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-bold">
+                            队员
                           </span>
                         </div>
-                        <div className="text-xs text-slate-500 font-mono-num">
-                          手机：{maskPhone(m.phone)} | 邮箱：{maskEmail(m.email)}
+                        <div className="space-y-1">
+                          <div className="text-sm font-bold text-slate-900 flex flex-wrap items-center gap-2">
+                            <span>{m.name}</span>
+                            <span className="text-xs text-slate-400">·</span>
+                            <span className="text-xs font-semibold text-slate-700">
+                              {m.university}
+                            </span>
+                          </div>
+                          <div className="text-xs text-slate-500 font-mono-num">
+                            手机：{maskPhone(m.phone)} | 邮箱：{maskEmail(m.email)}
+                          </div>
                         </div>
                       </div>
-                    </div>
-                    <span
-                      className={`text-xs font-bold shrink-0 ${
-                        m.confirmStatus === 'accepted'
-                          ? 'text-emerald-700'
+                      <span
+                        className={`text-xs font-bold shrink-0 ${
+                          m.confirmStatus === 'accepted'
+                            ? 'text-emerald-700'
+                            : m.confirmStatus === 'declined'
+                            ? 'text-red-600'
+                            : 'text-amber-600'
+                        }`}
+                      >
+                        {m.confirmStatus === 'accepted'
+                          ? '已同意'
                           : m.confirmStatus === 'declined'
-                          ? 'text-red-600'
-                          : 'text-amber-600'
-                      }`}
-                    >
-                      {m.confirmStatus === 'accepted'
-                        ? '已同意'
-                        : m.confirmStatus === 'declined'
-                        ? `已拒绝${m.declineReason ? `（${m.declineReason}）` : ''}`
-                        : '待确认'}
-                    </span>
+                          ? `已拒绝${m.declineReason ? `（${m.declineReason}）` : ''}`
+                          : team.status === 'draft'
+                          ? '拟邀请（待发通知）'
+                          : '待确认'}
+                      </span>
+                    </div>
+                    <div className="pt-2 border-t border-slate-200/80 text-xs text-slate-700 flex items-start gap-1.5">
+                      <span className="text-slate-500 font-bold shrink-0">分工说明：</span>
+                      <span>{m.divisionDesc || '暂未填写'}</span>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -1000,20 +1014,14 @@ export const WorksMyRegistrationsPanel: React.FC<WorksMyRegistrationsPanelProps>
                             ? '已同意'
                             : adv.confirmStatus === 'declined'
                             ? `已拒绝${adv.declineReason ? `（${adv.declineReason}）` : ''}`
+                            : team.status === 'draft'
+                            ? '拟邀请（待发通知）'
                             : '待确认'}
                         </span>
                       </div>
                     ))}
                   </div>
                 )}
-              </div>
-
-              {/* 3. 成员分工说明（文本） */}
-              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1.5 text-xs">
-                <div className="text-[11px] font-bold text-slate-500">成员分工说明（文本）</div>
-                <p className="text-slate-800 leading-relaxed">
-                  {team.memberDivisionText || '暂未填写成员分工说明'}
-                </p>
               </div>
             </section>
 

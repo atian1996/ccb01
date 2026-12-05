@@ -139,28 +139,25 @@ export const EXPERT_KEYWORD_TAXONOMY: ExpertKeywordCategory[] = [
 // ============================================================================
 
 /**
- * 前台专家认证 5 状态：
+ * 前台专家认证 4 状态：
  * - unverified: 状态 A - 未认证
- * - pending: 状态 B - 审核中（首次或驳回重提）
+ * - pending: 状态 B - 审核中（首次申请、驳回重提或资料修改复核）
  * - rejected: 状态 C - 验证失败（驳回）
  * - verified: 状态 D - 验证成功（正常态）
- * - change_pending: 状态 E - 变更审核中（正偏离：已认证专家修改资料待复核）
  */
 export type FrontendExpertCertStatus =
   | 'unverified'
   | 'pending'
   | 'rejected'
-  | 'verified'
-  | 'change_pending';
+  | 'verified';
 
 /**
- * 后台【认证管理 -> 专家认证】4大 Tab 状态
+ * 后台【认证管理 -> 专家认证】3大 Tab 状态
  */
 export type AdminExpertCertTabStatus =
   | 'pending' // 待审核
   | 'approved' // 已通过（专家库）
-  | 'rejected' // 已驳回
-  | 'change_pending'; // 资料变更审核
+  | 'rejected'; // 已驳回
 
 export interface ExpertKeywordRow {
   primary: string;
@@ -172,7 +169,7 @@ export interface ExpertProfilePayload {
   schoolOption: string;
   /** 所在单位（选“其他”时必填，选具体高校时可填院系/实验室或与院校一致） */
   organization: string;
-  /** 职位 / 职称 */
+  /** 职位 */
   position: string;
   /** 专业领域（限20字以内） */
   specialty: string;
@@ -401,14 +398,14 @@ export const INITIAL_EXPERT_CERT_RECORDS: ExpertCertApplicationRecord[] = [
     historicalSnapshots: [],
   },
 
-  // 3. 资料变更审核（核心正偏离演示：变更所属高校 + 专业领域，且存在未完成的初赛评审任务 -> 触发红字高亮警告！）
+  // 3. 资料修改待审（归入待审核：变更所属高校 + 专业领域，且存在未完成的初赛评审任务 -> 触发红字高亮警告！）
   {
     id: 'exp-cert-change-1',
     username: 'exp_wanghaitao',
     realName: '王海涛',
     phone: '13910008201',
     email: 'wanght@pku.edu.cn',
-    status: 'change_pending',
+    status: 'pending',
     schoolOption: '清华大学',
     organization: '清华大学网络研究院',
     position: '教授 / 研究所副所长',
@@ -502,14 +499,14 @@ export const INITIAL_EXPERT_CERT_RECORDS: ExpertCertApplicationRecord[] = [
       },
     ],
   },
-  // 4. 资料变更审核（无未完成评审任务：仅职称晋升与简介补充）
+  // 4. 资料修改待审（归入待审核：无未完成评审任务）
   {
     id: 'exp-cert-change-2',
     username: 'exp_linxiaofeng',
     realName: '林晓峰',
     phone: '13910008501',
     email: 'linxf@zju.edu.cn',
-    status: 'change_pending',
+    status: 'pending',
     schoolOption: '浙江大学',
     organization: '区块链与数据安全全国重点实验室',
     position: '副教授',
@@ -787,6 +784,523 @@ export const INITIAL_EXPERT_CERT_RECORDS: ExpertCertApplicationRecord[] = [
     reviewedAt: '2026-10-19 14:12:00',
     reviewer: '组委会超级管理员',
     reviewComment: '仅上传了校园一卡通，未上传职称聘书或院系盖章的专家资格证明材料，请补充后重新认证。',
+    activeTasks: [],
+    historicalSnapshots: [],
+  },
+
+  // 9. 待审核（高校教授 - 中国科学技术大学）
+  {
+    id: 'exp-cert-pending-3',
+    username: 'exp_chenzhiyuan',
+    realName: '陈志远',
+    phone: '13855192301',
+    email: 'chenzy@ustc.edu.cn',
+    status: 'pending',
+    schoolOption: '中国科学技术大学',
+    organization: '网络空间安全学院 · 量子安全与密码工程实验室',
+    position: '教授 / 博士生导师',
+    specialty: '量子通信协议与后量子密码',
+    bio: '中国科学技术大学网络空间安全学院教授，长期从事量子密钥分发网络协议安全性证明、格基后量子签名算法硬件实现研究，担任 CCF 密码专委委员。',
+    attachments: [
+      {
+        id: 'att-exp-p3-1',
+        name: '中国科大教授职务聘任证书.pdf',
+        url: 'https://images.unsplash.com/photo-1589829085413-56de8ae18c73?auto=format&fit=crop&w=1000&q=80',
+        size: '1.8 MB',
+        fileType: 'pdf',
+      },
+      {
+        id: 'att-exp-p3-2',
+        name: '学院专家推荐意见表（盖章）.jpg',
+        url: 'https://images.unsplash.com/photo-1562774053-701939374585?auto=format&fit=crop&w=1000&q=80',
+        size: '1.1 MB',
+        fileType: 'image',
+      },
+    ],
+    keywordRows: [
+      { primary: '密码学 (Crypto)', secondary: '量子密码' },
+      { primary: '密码学 (Crypto)', secondary: '格密码' },
+      { primary: '密码学 (Crypto)', secondary: '侧信道攻击' },
+      { primary: '', secondary: '' },
+      { primary: '', secondary: '' },
+    ],
+    customKeywords: ['QKD网络鉴权', 'ML-KEM硬件加速'],
+    submittedAt: '2026-10-28 10:15:40',
+    activeTasks: [],
+    historicalSnapshots: [],
+  },
+
+  // 10. 待审核（高校副教授 - 国防科技大学）
+  {
+    id: 'exp-cert-pending-4',
+    username: 'exp_liuzhendong',
+    realName: '刘振东',
+    phone: '13974821106',
+    email: 'liuzd@nudt.edu.cn',
+    status: 'pending',
+    schoolOption: '国防科技大学',
+    organization: '计算机学院 · 基础软件与系统安全研究所',
+    position: '研究员 / 副所长',
+    specialty: '微内核验证与固件安全',
+    bio: '国防科技大学计算机学院研究员，主攻国产开源操作系统形式化验证、TEE可信执行环境隔离及无人机飞控固件漏洞挖掘。',
+    attachments: [
+      {
+        id: 'att-exp-p4-1',
+        name: '高级专业技术职务任职资格证书.pdf',
+        url: 'https://images.unsplash.com/photo-1586281380349-632531db7ed4?auto=format&fit=crop&w=1000&q=80',
+        size: '2.0 MB',
+        fileType: 'pdf',
+      },
+    ],
+    keywordRows: [
+      { primary: '操作系统与内核安全', secondary: '可信计算' },
+      { primary: '操作系统与内核安全', secondary: '系统内核加固' },
+      { primary: '物联网与工控安全', secondary: '固件安全' },
+      { primary: '', secondary: '' },
+      { primary: '', secondary: '' },
+    ],
+    customKeywords: ['Rust微内核', 'TrustZone'],
+    submittedAt: '2026-10-28 08:40:15',
+    activeTasks: [],
+    historicalSnapshots: [],
+  },
+
+  // 11. 待审核（资料变更复核 - 华中科技大学，带在办校内评审任务预警）
+  {
+    id: 'exp-cert-change-3',
+    username: 'exp_xuminghui',
+    realName: '徐明辉',
+    phone: '13971029945',
+    email: 'xumh@hust.edu.cn',
+    status: 'pending',
+    schoolOption: '华中科技大学',
+    organization: '网络空间安全学院',
+    position: '副教授',
+    specialty: '开源供应链与二进制分析',
+    bio: '华中科技大学网络空间安全学院副教授，研究方向为软件供应链 SBOM 治理与大规模二进制相似性检测。',
+    attachments: [
+      {
+        id: 'att-exp-c3-old',
+        name: '华中科技大学副教授聘书.pdf',
+        url: 'https://images.unsplash.com/photo-1562774053-701939374585?auto=format&fit=crop&w=1000&q=80',
+        size: '1.2 MB',
+        fileType: 'pdf',
+      },
+    ],
+    keywordRows: [
+      { primary: '二进制安全 (Pwn)', secondary: 'Fuzzing模糊测试' },
+      { primary: '逆向工程 (Reverse)', secondary: '恶意代码分析' },
+      { primary: '云原生与容器安全', secondary: '微服务架构安全' },
+      { primary: '', secondary: '' },
+      { primary: '', secondary: '' },
+    ],
+    customKeywords: ['SBOM漏洞可达性', '容器镜像审计'],
+    pendingChangeData: {
+      schoolOption: '华中科技大学',
+      organization: '网络空间安全学院 · 软件供应链安全实验室',
+      position: '教授 / 实验室副主任',
+      specialty: '软件供应链与AI辅助漏洞挖掘',
+      bio: '2026年晋升教授并担任软件供应链安全实验室副主任，拓展大模型语义引导模糊测试及开源大模型权重投毒防御研究，已补充最新聘任证明。',
+      attachments: [
+        {
+          id: 'att-exp-c3-new-1',
+          name: '华中科技大学教授聘书与实验室任命通知.pdf',
+          url: 'https://images.unsplash.com/photo-1589829085413-56de8ae18c73?auto=format&fit=crop&w=1000&q=80',
+          size: '2.3 MB',
+          fileType: 'pdf',
+        },
+      ],
+    },
+    submittedAt: '2026-10-28 10:50:00',
+    reviewedAt: '2025-10-08 11:20:00',
+    reviewer: '王秘书（秘书处管理员）',
+    activeTasks: [
+      {
+        id: 'task-xmh-1',
+        competitionId: 'comp-2026-llm-redteam',
+        competitionName: '2026“XX杯”生成式大模型红蓝对抗与内生安全创新赛',
+        reviewRound: '校内评审',
+        remainingCount: 1,
+        deadline: '2026-12-10 23:59:59',
+      },
+    ],
+    historicalSnapshots: [
+      {
+        id: 'snap-xmh-1',
+        competitionName: '2025第四届“XX杯”全国大学生信息安全创新作品赛',
+        reviewRound: '初赛评审',
+        snapshotOrg: '华中科技大学（网络空间安全学院）',
+        snapshotSpecialty: '开源供应链与二进制分析',
+        usedAt: '2025-10-22',
+      },
+    ],
+  },
+
+  // 12. 已通过（专家库） - 顾清源（浙江大学）
+  {
+    id: 'exp-cert-approved-4',
+    username: 'teacher_gu_zju',
+    realName: '顾清源',
+    phone: '13857198821',
+    email: 'guqy@zju.edu.cn',
+    status: 'approved',
+    schoolOption: '浙江大学',
+    organization: '网络空间安全学院',
+    position: '教授 / 博士生导师',
+    specialty: '云原生零信任与eBPF防护',
+    bio: '浙江大学网络空间安全学院教授，长期主持国家级云安全重点课题，专长于 Kubernetes 容器隔离、eBPF 内核态安全探针及联邦学习可信执行。',
+    attachments: [
+      {
+        id: 'att-exp-a4-1',
+        name: '浙江大学专任教授及评审专家备案材料.pdf',
+        url: 'https://images.unsplash.com/photo-1589829085413-56de8ae18c73?auto=format&fit=crop&w=1000&q=80',
+        size: '1.9 MB',
+        fileType: 'pdf',
+      },
+    ],
+    keywordRows: [
+      { primary: '云原生与容器安全', secondary: '容器逃逸' },
+      { primary: '云原生与容器安全', secondary: 'Kubernetes安全' },
+      { primary: '操作系统与内核安全', secondary: '机密计算(Confidential Computing)' },
+      { primary: '数据安全与隐私计算', secondary: '联邦学习' },
+      { primary: '', secondary: '' },
+    ],
+    customKeywords: ['eBPF微隔离', '服务网格安全'],
+    submittedAt: '2026-09-02 09:30:00',
+    reviewedAt: '2026-09-03 11:00:00',
+    reviewer: '组委会超级管理员',
+    activeTasks: [
+      {
+        id: 'task-gqy-1',
+        competitionId: 'comp-2026-iov-works',
+        competitionName: '2026“XX杯”车联网与工业互联网内生安全创新作品赛',
+        reviewRound: '初赛评审',
+        remainingCount: 2,
+        deadline: '2026-12-08 18:00:00',
+      },
+    ],
+    historicalSnapshots: [
+      {
+        id: 'snap-gqy-1',
+        competitionName: '2025第四届“XX杯”全国大学生信息安全创新作品赛',
+        reviewRound: '决赛评审',
+        snapshotOrg: '浙江大学（网络空间安全学院）',
+        snapshotSpecialty: '云原生零信任与eBPF防护',
+        usedAt: '2025-11-25',
+      },
+    ],
+  },
+
+  // 13. 已通过（专家库） - 许建峰（北京邮电大学）
+  {
+    id: 'exp-cert-approved-5',
+    username: 'teacher_xu_bupt',
+    realName: '许建峰',
+    phone: '13810447712',
+    email: 'xujf@bupt.edu.cn',
+    status: 'approved',
+    schoolOption: '北京邮电大学',
+    organization: '网络空间安全学院 · 反诈情报研究中心',
+    position: '教授 / 副院长',
+    specialty: '电信反诈与威胁情报溯源',
+    bio: '北京邮电大学网络空间安全学院教授，长期开展跨境涉诈团伙异构图谱挖掘、恶意移动应用自动化逆向及 5G/卫星互联网协议安全研究。',
+    attachments: [
+      {
+        id: 'att-exp-a5-1',
+        name: '北京邮电大学教授聘书及专家资质证明.pdf',
+        url: 'https://images.unsplash.com/photo-1586281380349-632531db7ed4?auto=format&fit=crop&w=1000&q=80',
+        size: '1.6 MB',
+        fileType: 'pdf',
+      },
+    ],
+    keywordRows: [
+      { primary: '杂项与取证 (Misc)', secondary: '开源情报(OSINT)' },
+      { primary: '杂项与取证 (Misc)', secondary: '流量分析' },
+      { primary: '逆向工程 (Reverse)', secondary: '移动端逆向(Android/iOS)' },
+      { primary: '人工智能安全 (AI安全)', secondary: 'AI生成内容检测' },
+      { primary: '', secondary: '' },
+    ],
+    customKeywords: ['跨境反诈溯源', '恶意APK分析'],
+    submittedAt: '2026-09-08 15:10:00',
+    reviewedAt: '2026-09-09 10:20:00',
+    reviewer: '王秘书（秘书处管理员）',
+    activeTasks: [
+      {
+        id: 'task-xjf-1',
+        competitionId: 'comp-2026-telecom-antifraud',
+        competitionName: '2026“XX杯”电信网络诈骗黑产溯源与威胁情报分析大赛',
+        reviewRound: '校内评审',
+        remainingCount: 2,
+        deadline: '2026-11-26 18:00:00',
+      },
+    ],
+    historicalSnapshots: [
+      {
+        id: 'snap-xjf-1',
+        competitionName: '2025第四届“XX杯”全国网数智安全大赛 · 作品赛',
+        reviewRound: '初赛评审',
+        snapshotOrg: '北京邮电大学（网络空间安全学院）',
+        snapshotSpecialty: '电信反诈与威胁情报溯源',
+        usedAt: '2025-11-16',
+      },
+    ],
+  },
+
+  // 14. 已通过（专家库） - 张景明（武汉大学）
+  {
+    id: 'exp-cert-approved-6',
+    username: 'exp_zhangjingming',
+    realName: '张景明',
+    phone: '13910008601',
+    email: 'zhangjm@whu.edu.cn',
+    status: 'approved',
+    schoolOption: '武汉大学',
+    organization: '国家网络安全学院',
+    position: '教授 / 博士生导师',
+    specialty: '商用密码与Web漏洞挖掘',
+    bio: '武汉大学国家网络安全学院教授，长期致力于国密 SM2/SM9 算法安全性分析、Web 中间件自动化 Fuzzing 与电子数据取证研究。',
+    attachments: [
+      {
+        id: 'att-exp-a6-1',
+        name: '武汉大学教授任职资格及专家推荐表.pdf',
+        url: 'https://images.unsplash.com/photo-1589829085413-56de8ae18c73?auto=format&fit=crop&w=1000&q=80',
+        size: '1.8 MB',
+        fileType: 'pdf',
+      },
+    ],
+    keywordRows: [
+      { primary: '密码学 (Crypto)', secondary: '国密算法应用' },
+      { primary: 'Web安全', secondary: '中间件漏洞' },
+      { primary: '二进制安全 (Pwn)', secondary: 'Fuzzing模糊测试' },
+      { primary: '', secondary: '' },
+      { primary: '', secondary: '' },
+    ],
+    customKeywords: ['密评合规探针', '0day挖掘'],
+    submittedAt: '2026-09-01 14:20:00',
+    reviewedAt: '2026-09-02 09:40:00',
+    reviewer: '组委会超级管理员',
+    activeTasks: [
+      {
+        id: 'task-zjm-1',
+        competitionId: 'comp-2026-llm-redteam',
+        competitionName: '2026“XX杯”生成式大模型红蓝对抗与内生安全创新赛',
+        reviewRound: '初赛评审',
+        remainingCount: 1,
+        deadline: '2026-12-25 23:59:59',
+      },
+    ],
+    historicalSnapshots: [],
+  },
+
+  // 15. 已通过（专家库） - 李振华（电子科技大学）
+  {
+    id: 'exp-cert-approved-7',
+    username: 'exp_lizhenhua',
+    realName: '李振华',
+    phone: '13910008701',
+    email: 'lizh@uestc.edu.cn',
+    status: 'approved',
+    schoolOption: '电子科技大学',
+    organization: '信息与软件工程学院',
+    position: '教授 / 博导',
+    specialty: '车联网总线与嵌入式固件安全',
+    bio: '电子科技大学教授，专注智能网联汽车车载网络 IDS、工业工控协议深度审计与物联网嵌入式固件自动化脱壳分析。',
+    attachments: [
+      {
+        id: 'att-exp-a7-1',
+        name: '电子科技大学教授聘任及专家备案证明.pdf',
+        url: 'https://images.unsplash.com/photo-1562774053-701939374585?auto=format&fit=crop&w=1000&q=80',
+        size: '1.5 MB',
+        fileType: 'pdf',
+      },
+    ],
+    keywordRows: [
+      { primary: '物联网与工控安全', secondary: '车联网安全' },
+      { primary: '物联网与工控安全', secondary: '工控协议分析' },
+      { primary: '物联网与工控安全', secondary: '固件安全' },
+      { primary: '云原生与容器安全', secondary: '云身份权限管理(IAM)' },
+      { primary: '', secondary: '' },
+    ],
+    customKeywords: ['CAN-FD入侵检测', 'V2X安全'],
+    submittedAt: '2026-09-10 11:00:00',
+    reviewedAt: '2026-09-11 16:30:00',
+    reviewer: '王秘书（秘书处管理员）',
+    activeTasks: [],
+    historicalSnapshots: [
+      {
+        id: 'snap-lzh-1',
+        competitionName: '2025第四届“XX杯”全国大学生信息安全创新作品赛',
+        reviewRound: '初赛评审',
+        snapshotOrg: '电子科技大学（信息与软件工程学院）',
+        snapshotSpecialty: '车联网总线与嵌入式固件安全',
+        usedAt: '2025-10-20',
+      },
+    ],
+  },
+
+  // 16. 已通过（专家库） - 韩雪松（复旦大学）
+  {
+    id: 'exp-cert-approved-8',
+    username: 'exp_hanxuesong',
+    realName: '韩雪松',
+    phone: '13916204412',
+    email: 'hanxs@fudan.edu.cn',
+    status: 'approved',
+    schoolOption: '复旦大学',
+    organization: '计算机科学技术学院 · 系统安全实验室',
+    position: '教授 / 实验室主任',
+    specialty: '开源操作系统内核与供应链安全',
+    bio: '复旦大学计算机学院教授，研究领域包括 Rust 微内核隔离、开源生态投毒检测与人工智能生成内容可信水印溯源。',
+    attachments: [
+      {
+        id: 'att-exp-a8-1',
+        name: '复旦大学教授职务聘书及推荐函.pdf',
+        url: 'https://images.unsplash.com/photo-1589829085413-56de8ae18c73?auto=format&fit=crop&w=1000&q=80',
+        size: '2.1 MB',
+        fileType: 'pdf',
+      },
+    ],
+    keywordRows: [
+      { primary: '操作系统与内核安全', secondary: '系统内核加固' },
+      { primary: 'Web安全', secondary: '代码审计' },
+      { primary: '人工智能安全 (AI安全)', secondary: '数据投毒' },
+      { primary: '', secondary: '' },
+      { primary: '', secondary: '' },
+    ],
+    customKeywords: ['开源供应链SBOM', 'TEE机密计算'],
+    submittedAt: '2026-09-14 10:15:00',
+    reviewedAt: '2026-09-15 14:20:00',
+    reviewer: '组委会超级管理员',
+    activeTasks: [],
+    historicalSnapshots: [],
+  },
+
+  // 17. 已通过（专家库） - 高翔宇（哈尔滨工业大学）
+  {
+    id: 'exp-cert-approved-9',
+    username: 'exp_gaoxiangyu',
+    realName: '高翔宇',
+    phone: '13910008901',
+    email: 'gaoxy@hit.edu.cn',
+    status: 'approved',
+    schoolOption: '哈尔滨工业大学',
+    organization: '计算学部网络空间安全学院',
+    position: '教授 / 博导',
+    specialty: '工控协议安全与AI模型攻防',
+    bio: '哈尔滨工业大学网络空间安全学院教授，长期深耕能源工业互联网协议防护、多智能体系统安全对抗及卫星互联网测控网络安全。',
+    attachments: [
+      {
+        id: 'att-exp-a9-1',
+        name: '哈尔滨工业大学教授资格认证材料.pdf',
+        url: 'https://images.unsplash.com/photo-1586281380349-632531db7ed4?auto=format&fit=crop&w=1000&q=80',
+        size: '1.7 MB',
+        fileType: 'pdf',
+      },
+    ],
+    keywordRows: [
+      { primary: '人工智能安全 (AI安全)', secondary: '提示词注入(Prompt Injection)' },
+      { primary: '物联网与工控安全', secondary: 'PLC漏洞分析' },
+      { primary: '物联网与工控安全', secondary: '车联网安全' },
+      { primary: '', secondary: '' },
+      { primary: '', secondary: '' },
+    ],
+    customKeywords: ['工控微隔离', 'Agent安全护栏'],
+    submittedAt: '2026-09-06 09:00:00',
+    reviewedAt: '2026-09-07 11:30:00',
+    reviewer: '王秘书（秘书处管理员）',
+    activeTasks: [
+      {
+        id: 'task-gxy-1',
+        competitionId: 'comp-2026-llm-redteam',
+        competitionName: '2026“XX杯”生成式大模型红蓝对抗与内生安全创新赛',
+        reviewRound: '初赛评审',
+        remainingCount: 1,
+        deadline: '2026-12-25 23:59:59',
+      },
+    ],
+    historicalSnapshots: [],
+  },
+
+  // 18. 已通过（专家库 - 外部国家级安全测评机构专家，所属院校选“其他”）
+  {
+    id: 'exp-cert-approved-10',
+    username: 'exp_shenwenjian',
+    realName: '沈文杰',
+    phone: '13810779923',
+    email: 'shenwj@cert-sec.org.cn',
+    status: 'approved',
+    schoolOption: '其他',
+    organization: '国家关键信息基础设施安全测评中心',
+    position: '正高级工程师 / 总工程师',
+    specialty: '关键基础设施与云原生合规评测',
+    bio: '国家关键信息基础设施安全测评中心正高级工程师，主持多项国家级重大活动网络安全保障及零信任云架构安全测评标准制定。',
+    attachments: [
+      {
+        id: 'att-exp-a10-1',
+        name: '正高级工程师职称证书与单位推荐函.pdf',
+        url: 'https://images.unsplash.com/photo-1589829085413-56de8ae18c73?auto=format&fit=crop&w=1000&q=80',
+        size: '2.4 MB',
+        fileType: 'pdf',
+      },
+    ],
+    keywordRows: [
+      { primary: '云原生与容器安全', secondary: '云身份权限管理(IAM)' },
+      { primary: '云原生与容器安全', secondary: '云配置错误' },
+      { primary: '数据安全与隐私计算', secondary: '数据防泄漏(DLP)' },
+      { primary: '', secondary: '' },
+      { primary: '', secondary: '' },
+    ],
+    customKeywords: ['密评评测', '关基零信任'],
+    submittedAt: '2026-09-18 16:00:00',
+    reviewedAt: '2026-09-19 10:15:00',
+    reviewer: '组委会超级管理员',
+    activeTasks: [],
+    historicalSnapshots: [
+      {
+        id: 'snap-swj-1',
+        competitionName: '2025第四届“XX杯”全国大学生信息安全创新作品赛',
+        reviewRound: '决赛评审',
+        snapshotOrg: '国家关键信息基础设施安全测评中心',
+        snapshotSpecialty: '关键基础设施与云原生合规评测',
+        usedAt: '2025-11-26',
+      },
+    ],
+  },
+
+  // 19. 已驳回（申报方向与附件不符）
+  {
+    id: 'exp-cert-rejected-3',
+    username: 'exp_songhaoran',
+    realName: '宋浩然',
+    phone: '13588231109',
+    email: 'songhr@hdu.edu.cn',
+    status: 'rejected',
+    schoolOption: '杭州电子科技大学',
+    organization: '网络空间安全学院',
+    position: '助理研究员',
+    specialty: '物联网终端安全',
+    bio: '杭州电子科技大学助理研究员，从事嵌入式固件逆向及无线协议安全测试工作 2 年。',
+    attachments: [
+      {
+        id: 'att-exp-r3-1',
+        name: '在职证明未加盖公章扫描件.pdf',
+        url: 'https://images.unsplash.com/photo-1554224155-6726b3ff858f?auto=format&fit=crop&w=1000&q=80',
+        size: '620 KB',
+        fileType: 'pdf',
+      },
+    ],
+    keywordRows: [
+      { primary: '物联网与工控安全', secondary: '固件安全' },
+      { primary: '物联网与工控安全', secondary: '无线协议安全(蓝牙/WiFi)' },
+      { primary: '', secondary: '' },
+      { primary: '', secondary: '' },
+      { primary: '', secondary: '' },
+    ],
+    customKeywords: [],
+    submittedAt: '2026-10-22 14:30:00',
+    reviewedAt: '2026-10-23 10:05:00',
+    reviewer: '王秘书（秘书处管理员）',
+    reviewComment: '证明文件未加盖所属院系或人事部门公章，请补全盖章版在职证明及专家推荐表后重新提交。',
     activeTasks: [],
     historicalSnapshots: [],
   },

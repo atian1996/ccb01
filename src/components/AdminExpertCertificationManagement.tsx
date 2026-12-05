@@ -16,7 +16,6 @@ import {
   History,
   ShieldCheck,
   Tag,
-  RefreshCw,
 } from 'lucide-react';
 import {
   formatExpertAffiliation,
@@ -44,7 +43,6 @@ const STATUS_TABS: { key: AdminExpertCertTabStatus; label: string }[] = [
   { key: 'pending', label: '待审核' },
   { key: 'approved', label: '已通过（专家库）' },
   { key: 'rejected', label: '已驳回' },
-  { key: 'change_pending', label: '资料变更审核' },
 ];
 
 export const AdminExpertCertificationManagement: React.FC<
@@ -87,7 +85,6 @@ export const AdminExpertCertificationManagement: React.FC<
       pending: records.filter((r) => r.status === 'pending').length,
       approved: records.filter((r) => r.status === 'approved').length,
       rejected: records.filter((r) => r.status === 'rejected').length,
-      change_pending: records.filter((r) => r.status === 'change_pending').length,
     };
   }, [records]);
 
@@ -221,10 +218,10 @@ export const AdminExpertCertificationManagement: React.FC<
   const handleApprove = () => {
     if (!inspectingRecord) return;
     const nowTime = '2026-10-28 16:00:00';
-    const isChangeApproval = inspectingRecord.status === 'change_pending';
+    const hasPendingChange = Boolean(inspectingRecord.pendingChangeData);
 
     let updatedRecord: ExpertCertApplicationRecord;
-    if (isChangeApproval && inspectingRecord.pendingChangeData) {
+    if (hasPendingChange && inspectingRecord.pendingChangeData) {
       const nextData = inspectingRecord.pendingChangeData;
       const oldSnapshotEntry = {
         id: `snap-auto-${Date.now()}`,
@@ -252,7 +249,7 @@ export const AdminExpertCertificationManagement: React.FC<
         pendingChangeData: undefined,
         reviewedAt: nowTime,
         reviewer: reviewerName,
-        reviewComment: reviewOpinion.trim() || '资料变更复核通过并正式生效',
+        reviewComment: reviewOpinion.trim() || '资质核验通过并正式生效',
         historicalSnapshots: [oldSnapshotEntry, ...(inspectingRecord.historicalSnapshots || [])],
       };
     } else {
@@ -269,14 +266,10 @@ export const AdminExpertCertificationManagement: React.FC<
       prev.map((item) => (item.id === inspectingRecord.id ? updatedRecord : item))
     );
     if (onApproveSyncExpert) {
-      onApproveSyncExpert(updatedRecord, isChangeApproval);
+      onApproveSyncExpert(updatedRecord, false);
     }
     setInspectingRecord(null);
-    notify(
-      isChangeApproval
-        ? `已审核通过【${updatedRecord.realName}】的专家资料变更并生效，旧单位快照已留档溯源！`
-        : `已审核通过【${updatedRecord.realName}】的专家认证申请，正式纳入评审专家库！`
-    );
+    notify(`已审核通过【${updatedRecord.realName}】的专家认证申请，正式纳入评审专家库！`);
   };
 
   // 驳回
@@ -289,33 +282,23 @@ export const AdminExpertCertificationManagement: React.FC<
 
     const nowTime = '2026-10-28 16:05:00';
     const reason = reviewOpinion.trim();
-    const isChangeReject = inspectingRecord.status === 'change_pending';
 
-    const updatedRecord: ExpertCertApplicationRecord = isChangeReject
-      ? {
-          // 资料变更驳回：保留已通过的原专家资料状态回专家库，或标记驳回意见供查看；这里保留为已驳回便于在已驳回 Tab 复查，同时可由前台恢复
-          ...inspectingRecord,
-          status: 'rejected',
-          reviewedAt: nowTime,
-          reviewer: reviewerName,
-          reviewComment: `【资料变更驳回】${reason}`,
-        }
-      : {
-          ...inspectingRecord,
-          status: 'rejected',
-          reviewedAt: nowTime,
-          reviewer: reviewerName,
-          reviewComment: reason,
-        };
+    const updatedRecord: ExpertCertApplicationRecord = {
+      ...inspectingRecord,
+      status: 'rejected',
+      reviewedAt: nowTime,
+      reviewer: reviewerName,
+      reviewComment: reason,
+    };
 
     onChangeRecords((prev) =>
       prev.map((item) => (item.id === inspectingRecord.id ? updatedRecord : item))
     );
     if (onRejectSyncExpert) {
-      onRejectSyncExpert(updatedRecord, reason, isChangeReject);
+      onRejectSyncExpert(updatedRecord, reason, false);
     }
     setInspectingRecord(null);
-    notify(`已驳回【${updatedRecord.realName}】的${isChangeReject ? '资料变更' : '专家认证'}申请。`);
+    notify(`已驳回【${updatedRecord.realName}】的专家认证申请。`);
   };
 
   const renderStatusBadge = (status: AdminExpertCertTabStatus) => {
@@ -335,14 +318,6 @@ export const AdminExpertCertificationManagement: React.FC<
         </span>
       );
     }
-    if (status === 'change_pending') {
-      return (
-        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-xs font-bold bg-orange-50 text-orange-700 border border-orange-200">
-          <RefreshCw className="w-3 h-3" />
-          资料变更审核
-        </span>
-      );
-    }
     return (
       <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-xs font-bold bg-red-50 text-red-700 border border-red-200">
         <XCircle className="w-3 h-3" />
@@ -356,11 +331,11 @@ export const AdminExpertCertificationManagement: React.FC<
     [inspectingRecord, worksTeams]
   );
 
-  // 详情弹窗展示的附件列表（若是变更审核且提交了新附件，可切换查看）
+  // 详情弹窗展示的附件列表（若有待审更新附件则优先展示最新提交的附件）
   const inspectingAttachments = useMemo(() => {
     if (!inspectingRecord) return [];
     if (
-      inspectingRecord.status === 'change_pending' &&
+      inspectingRecord.status === 'pending' &&
       inspectingRecord.pendingChangeData?.attachments &&
       inspectingRecord.pendingChangeData.attachments.length > 0
     ) {
@@ -380,21 +355,8 @@ export const AdminExpertCertificationManagement: React.FC<
           <div>
             <h2 className="text-lg font-extrabold text-slate-900">专家认证管理</h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              审核全国评审专家入库申请及已入库专家的资料变更复核，自动执行未完成评审任务与回避规则预警校验
+              审核全国评审专家认证及资料修改申请，自动执行未完成评审任务与回避规则预警校验
             </p>
-          </div>
-        </div>
-
-        {/* 概览计数 */}
-        <div className="flex flex-wrap items-center gap-2.5 text-xs">
-          <div className="px-3 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 font-bold">
-            待审核：<span className="font-mono">{tabCounts.pending}</span>
-          </div>
-          <div className="px-3 py-1.5 rounded-lg bg-orange-50 border border-orange-200 text-orange-800 font-bold">
-            资料变更待审：<span className="font-mono">{tabCounts.change_pending}</span>
-          </div>
-          <div className="px-3 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 font-bold">
-            专家库总数：<span className="font-mono">{tabCounts.approved}</span>
           </div>
         </div>
       </div>
@@ -417,7 +379,7 @@ export const AdminExpertCertificationManagement: React.FC<
 
       {/* 顶部 Tabs + 筛选栏 + 数据列表主卡片 */}
       <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs overflow-hidden">
-        {/* 1. 顶部 4 大状态 Tabs */}
+        {/* 1. 顶部 3 大状态 Tabs */}
         <div className="px-5 pt-4 border-b border-slate-200 flex flex-wrap items-center gap-1.5">
           {STATUS_TABS.map((tab) => {
             const isActive = activeTab === tab.key;
@@ -438,7 +400,7 @@ export const AdminExpertCertificationManagement: React.FC<
                   className={`px-1.5 py-0.5 rounded-full text-[11px] font-mono ${
                     isActive
                       ? 'bg-[#0284C7] text-white'
-                      : tab.key === 'pending' || tab.key === 'change_pending'
+                      : tab.key === 'pending'
                       ? count > 0
                         ? 'bg-amber-100 text-amber-800'
                         : 'bg-slate-100 text-slate-500'
@@ -542,16 +504,16 @@ export const AdminExpertCertificationManagement: React.FC<
               ) : (
                 filteredRecords.map((rec) => {
                   const activeTasks = resolveActiveTasksForExpert(rec);
-                  const canReview = rec.status === 'pending' || rec.status === 'change_pending';
+                  const canReview = rec.status === 'pending';
                   return (
                     <tr key={rec.id} className="hover:bg-sky-50/35 transition-colors">
                       <td className="py-3.5 px-4">
                         <div className="font-bold text-slate-900 flex items-center gap-1.5">
                           <span>{rec.realName}</span>
-                          {rec.status === 'change_pending' && activeTasks.length > 0 && (
+                          {rec.status === 'pending' && activeTasks.length > 0 && (
                             <span
                               className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-red-50 text-red-600 border border-red-200 text-[10px] font-bold"
-                              title="该专家当前存在未完成的评审任务，审核变更时请注意回避校验"
+                              title="该专家当前存在未完成的评审任务，审核时请注意回避校验"
                             >
                               <AlertTriangle className="w-3 h-3" />
                               有待评任务
@@ -565,9 +527,9 @@ export const AdminExpertCertificationManagement: React.FC<
                         <div className="font-semibold text-slate-800 max-w-[240px] truncate">
                           {formatExpertAffiliation(rec.schoolOption, rec.organization)}
                         </div>
-                        {rec.status === 'change_pending' && rec.pendingChangeData && (
+                        {rec.status === 'pending' && rec.pendingChangeData && (
                           <div className="text-[11px] text-orange-700 font-semibold mt-0.5 truncate max-w-[240px]">
-                            拟变更 →{' '}
+                            申请更新 →{' '}
                             {formatExpertAffiliation(
                               rec.pendingChangeData.schoolOption,
                               rec.pendingChangeData.organization
@@ -695,9 +657,9 @@ export const AdminExpertCertificationManagement: React.FC<
               </div>
 
               {/* -------------------------------------------------------------
-                  区块二：变更差异对比（仅针对“资料变更审核”显示）
+                  区块二：变更差异对比（当待审核记录附带历史变更对照数据时展示）
                  ------------------------------------------------------------- */}
-              {inspectingRecord.status === 'change_pending' &&
+              {inspectingRecord.status === 'pending' &&
                 inspectingRecord.pendingChangeData && (
                   <div className="space-y-3">
                     <div className="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
@@ -708,7 +670,7 @@ export const AdminExpertCertificationManagement: React.FC<
                     <div className="rounded-xl border border-orange-200 bg-orange-50/35 overflow-hidden">
                       <div className="grid grid-cols-12 bg-orange-100/70 px-4 py-2 text-[11px] font-bold text-orange-900 border-b border-orange-200">
                         <div className="col-span-2">变更字段</div>
-                        <div className="col-span-5">变更前（当前生效）</div>
+                        <div className="col-span-5">变更前（原档案）</div>
                         <div className="col-span-5">变更后（本次申请）</div>
                       </div>
                       <div className="divide-y divide-orange-200/60 text-xs">
@@ -724,7 +686,7 @@ export const AdminExpertCertificationManagement: React.FC<
                             newVal: inspectingRecord.pendingChangeData.organization,
                           },
                           {
-                            label: '职位 / 职称',
+                            label: '职位',
                             oldVal: inspectingRecord.position,
                             newVal: inspectingRecord.pendingChangeData.position,
                           },
@@ -827,7 +789,7 @@ export const AdminExpertCertificationManagement: React.FC<
                     </span>
                   </div>
                   <div>
-                    <span className="text-slate-500">职位 / 职称：</span>
+                    <span className="text-slate-500">职位：</span>
                     <span className="font-bold text-slate-900">{inspectingRecord.position}</span>
                   </div>
                   <div className="sm:col-span-2">
@@ -881,9 +843,9 @@ export const AdminExpertCertificationManagement: React.FC<
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-bold text-slate-800">
                       证明材料附件（共 {inspectingAttachments.length} 份）
-                      {inspectingRecord.status === 'change_pending' && (
+                      {inspectingRecord.status === 'pending' && inspectingRecord.pendingChangeData && (
                         <span className="ml-2 text-orange-600 font-semibold">
-                          （展示本次变更提交的最新证明材料）
+                          （展示本次提交的最新证明材料）
                         </span>
                       )}
                     </span>
@@ -907,7 +869,7 @@ export const AdminExpertCertificationManagement: React.FC<
                             <div className="min-w-0 flex-1">
                               <div className="font-bold truncate">{att.name}</div>
                               <div className="text-[11px] opacity-75">
-                                {att.fileType === 'pdf' ? 'PDF文档' : '图片'} · {att.size}
+                                {(att.fileType || 'FILE').toUpperCase()} · {att.size}
                               </div>
                             </div>
                           </button>
@@ -1015,8 +977,7 @@ export const AdminExpertCertificationManagement: React.FC<
             </div>
 
             {/* 弹窗底部审核操作区 */}
-            {(inspectingRecord.status === 'pending' ||
-              inspectingRecord.status === 'change_pending') ? (
+            {inspectingRecord.status === 'pending' ? (
               <div className="px-6 py-4 bg-slate-50 border-t border-slate-200 space-y-3 shrink-0">
                 <div className="space-y-1.5">
                   <label className="block text-xs font-bold text-slate-700">

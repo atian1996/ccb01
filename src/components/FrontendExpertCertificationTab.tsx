@@ -159,16 +159,34 @@ export const FrontendExpertCertificationTab: React.FC<FrontendExpertCertificatio
   const handleUploadFiles = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
+    const allowedExts = ['jpg', 'jpeg', 'png', 'pdf', 'doc', 'docx', 'ppt', 'pptx', 'zip', 'rar'];
     const remain = 10 - attachments.length;
     if (remain <= 0) {
-      setFormError('证明材料最多支持上传 10 个文件，请先移除部分文件后再上传。');
+      setFormError('证明材料最多支持上传 10 个附件，请先移除部分文件后再上传。');
       e.target.value = '';
       return;
     }
-    const toProcess = Array.from(files).slice(0, remain);
+    const validFiles: File[] = [];
+    for (let i = 0; i < files.length; i += 1) {
+      const f = files[i];
+      const ext = f.name.split('.').pop()?.toLowerCase() || '';
+      if (!allowedExts.includes(ext)) {
+        setFormError(
+          `文件「${f.name}」格式暂不支持，请上传 jpg、jpeg、png、pdf、doc、docx、ppt、pptx、zip、rar 格式文件。`
+        );
+        e.target.value = '';
+        return;
+      }
+      validFiles.push(f);
+    }
+    const toProcess = validFiles.slice(0, remain);
+    if (validFiles.length > remain) {
+      setFormError('证明材料最多支持上传 10 个附件，已自动截取前 ' + remain + ' 个文件。');
+    } else {
+      setFormError(null);
+    }
     const added: VerificationAttachmentItem[] = toProcess.map((file, idx) => {
-      const ext = file.name.split('.').pop()?.toLowerCase() || '';
-      const isPdf = ext === 'pdf';
+      const ext = file.name.split('.').pop()?.toLowerCase() || 'file';
       const sizeStr =
         file.size >= 1024 * 1024
           ? `${(file.size / (1024 * 1024)).toFixed(2)} MB`
@@ -178,26 +196,26 @@ export const FrontendExpertCertificationTab: React.FC<FrontendExpertCertificatio
         name: file.name,
         url: URL.createObjectURL(file),
         size: sizeStr,
-        fileType: isPdf ? 'pdf' : 'image',
+        fileType: ext,
       };
     });
     setAttachments((prev) => [...prev, ...added]);
-    setFormError(null);
     e.target.value = '';
   };
 
   const handleAddSampleAttachment = () => {
     if (attachments.length >= 10) {
-      setFormError('证明材料已达上限（最多 10 个文件）。');
+      setFormError('证明材料已达上限（最多 10 个附件）。');
       return;
     }
     const sampleNames = [
       '职称聘任证书扫描件.pdf',
       '高校专家在职证明（盖章）.jpg',
       '省级以上竞赛评委聘书.pdf',
-      '行业高级安全架构师认证.jpg',
+      '行业高级安全架构师认证.docx',
     ];
     const name = sampleNames[attachments.length % sampleNames.length];
+    const ext = name.split('.').pop()?.toLowerCase() || 'pdf';
     setAttachments((prev) => [
       ...prev,
       {
@@ -205,7 +223,7 @@ export const FrontendExpertCertificationTab: React.FC<FrontendExpertCertificatio
         name: `${attachments.length + 1}_${name}`,
         url: 'https://images.unsplash.com/photo-1589829085413-56de8ae18c73?auto=format&fit=crop&w=1000&q=80',
         size: '1.25 MB',
-        fileType: name.endsWith('.pdf') ? 'pdf' : 'image',
+        fileType: ext,
       },
     ]);
     setFormError(null);
@@ -226,7 +244,7 @@ export const FrontendExpertCertificationTab: React.FC<FrontendExpertCertificatio
       return;
     }
     if (!position.trim()) {
-      setFormError('请填写您的职位或职称信息。');
+      setFormError('请填写您的职位信息。');
       return;
     }
     if (!specialty.trim()) {
@@ -261,19 +279,13 @@ export const FrontendExpertCertificationTab: React.FC<FrontendExpertCertificatio
 
     onSubmitExpertApplication(payload, isChangeModifyMode);
     setFormModalOpen(false);
-    showToast(
-      isChangeModifyMode
-        ? '专家资料变更申请已提交，审核期间不影响您处理现有评审任务。'
-        : '专家认证申请已提交，已推送至大赛后台【认证管理 -> 专家认证】待审！'
-    );
+    showToast('专家认证申请已提交，当前状态为“审核中”，请耐心等待平台管理员审核！');
   };
 
   // 赛事关键词编辑控制
   const hasActiveTasks = (expertState.activeTasks || []).length > 0;
-  const isChangePending = expertState.status === 'change_pending';
-  const showKeywordSection =
-    isPrereqMet && (expertState.status === 'verified' || expertState.status === 'change_pending');
-  const isKeywordDisabled = isChangePending || hasActiveTasks;
+  const showKeywordSection = isPrereqMet && expertState.status === 'verified';
+  const isKeywordDisabled = hasActiveTasks;
 
   const handlePrimaryChange = (rowIdx: number, primary: string) => {
     setKeywordRows((prev) =>
@@ -324,12 +336,12 @@ export const FrontendExpertCertificationTab: React.FC<FrontendExpertCertificatio
 
   return (
     <div className="space-y-6">
-      {/* 顶部全局状态演示切换台（与用户认证模块风格统一，便于快速体验 5 种状态与锁定逻辑） */}
+      {/* 顶部全局状态演示切换台 */}
       <div className="bg-slate-900 text-white rounded-xl p-4 text-xs space-y-2.5">
         <div className="flex items-center justify-between flex-wrap gap-2">
           <span className="font-bold text-sky-300 flex items-center gap-1.5">
             <SlidersHorizontal className="w-4 h-4" />
-            <span>【专家认证】全状态分支演示切换台（可一键切换 5 大状态及评审任务锁定态）</span>
+            <span>【专家认证】全状态分支演示切换台（可一键切换 4 大状态及评审任务锁定态）</span>
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -466,35 +478,6 @@ export const FrontendExpertCertificationTab: React.FC<FrontendExpertCertificatio
           >
             状态 D：已认证(有评审任务锁定关键词)
           </button>
-          <button
-            type="button"
-            onClick={() => {
-              onUpdateUser({
-                ...user,
-                name: user.name || '林远航',
-                phone: user.phone || '13810248866',
-                email: user.email || 'linyuanhang@buaa.edu.cn',
-                realNameStatus: 'verified',
-              });
-              onUpdateExpertState({
-                ...expertState,
-                status: 'change_pending',
-                verifiedAt: '2026-10-20 14:20:00',
-                submittedAt: '2026-10-28 11:20:00',
-                pendingChangeData: {
-                  schoolOption: '清华大学',
-                  organization: '清华大学网络科学与网络空间研究院',
-                  position: '教授 / 博导',
-                  specialty: '大模型红蓝对抗与内生安全',
-                  bio: expertState.bio,
-                  attachments: expertState.attachments,
-                },
-              });
-            }}
-            className="px-2.5 py-1 rounded bg-orange-500/25 hover:bg-orange-500/40 border border-orange-300/30 text-orange-100 cursor-pointer"
-          >
-            状态 E：变更审核中
-          </button>
         </div>
       </div>
 
@@ -540,7 +523,7 @@ export const FrontendExpertCertificationTab: React.FC<FrontendExpertCertificatio
             </div>
           </div>
 
-          {/* 右侧操作按钮（严格按 5 种状态规则展示） */}
+          {/* 右侧操作按钮 */}
           {isPrereqMet && expertState.status === 'unverified' && (
             <button
               type="button"
@@ -570,7 +553,7 @@ export const FrontendExpertCertificationTab: React.FC<FrontendExpertCertificatio
               修改认证信息
             </button>
           )}
-          {/* 状态 B（审核中）与状态 E（变更审核中）：右侧无按钮 */}
+          {/* 状态 B（审核中）：右侧无按钮 */}
         </div>
 
         {/* 前置校验提示条（沿用学生/教师认证的 3 项基础认证校验） */}
@@ -670,7 +653,7 @@ export const FrontendExpertCertificationTab: React.FC<FrontendExpertCertificatio
                     </span>
                   </div>
                   <div>
-                    <span className="text-slate-500">职位/职称：</span>
+                    <span className="text-slate-500">职位：</span>
                     <span className="font-bold text-slate-900">{expertState.position || '—'}</span>
                   </div>
                   <div>
@@ -713,61 +696,23 @@ export const FrontendExpertCertificationTab: React.FC<FrontendExpertCertificatio
             </>
           )}
 
-          {/* 状态 D：已认证（正常态） & 状态 E：变更审核中 */}
-          {(expertState.status === 'verified' || expertState.status === 'change_pending') && (
+          {/* 状态 D：已认证（正常态） */}
+          {expertState.status === 'verified' && (
             <>
               <div className="flex items-center gap-3">
                 <span className="text-slate-500 w-28 shrink-0">认证状态：</span>
-                {expertState.status === 'verified' ? (
-                  <span className="font-bold text-emerald-600 flex items-center gap-1.5">
-                    <CheckCircle2 className="w-4 h-4" />
-                    <span>验证成功</span>
-                  </span>
-                ) : (
-                  <span className="font-bold text-amber-600 flex items-center gap-1.5">
-                    <Clock className="w-4 h-4" />
-                    <span>变更审核中</span>
-                  </span>
-                )}
+                <span className="font-bold text-emerald-600 flex items-center gap-1.5">
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>验证成功</span>
+                </span>
               </div>
 
-              {/* 状态 E 专属提示条 */}
-              {expertState.status === 'change_pending' && (
-                <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 flex items-start gap-2.5 text-xs">
-                  <Clock className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                  <div className="space-y-1">
-                    <p className="font-bold text-amber-900 text-sm">
-                      您修改的专家资料正在复核中，审核期间不影响您处理现有的评审任务。
-                    </p>
-                    {expertState.pendingChangeData && (
-                      <p className="text-amber-800">
-                        本次申请变更：所在学校/单位 →{' '}
-                        <span className="font-bold">
-                          {formatExpertAffiliation(
-                            expertState.pendingChangeData.schoolOption,
-                            expertState.pendingChangeData.organization
-                          )}
-                        </span>
-                        ，职位/职称 →{' '}
-                        <span className="font-bold">{expertState.pendingChangeData.position}</span>
-                        ，专业领域 →{' '}
-                        <span className="font-bold">{expertState.pendingChangeData.specialty}</span>
-                      </p>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {/* 下方回显明细：所在学校/单位、职位/职称、专业领域、专家简介、证明材料（可点击预览） */}
+              {/* 下方回显明细：所在学校/单位、职位、专业领域、专家简介、证明材料（可点击预览） */}
               <div className="rounded-xl bg-slate-50/90 border border-slate-200/80 p-5 space-y-4 text-xs">
                 <div className="flex items-center justify-between border-b border-slate-200/80 pb-2.5">
                   <span className="font-bold text-slate-800 flex items-center gap-1.5">
                     <ShieldCheck className="w-4 h-4 text-[#0284C7]" />
-                    <span>
-                      {expertState.status === 'change_pending'
-                        ? '当前生效的专家认证档案'
-                        : '已认证专家档案明细'}
-                    </span>
+                    <span>已认证专家档案明细</span>
                   </span>
                   {expertState.verifiedAt && (
                     <span className="text-slate-500 font-mono">
@@ -789,7 +734,7 @@ export const FrontendExpertCertificationTab: React.FC<FrontendExpertCertificatio
                   <div className="space-y-1">
                     <div className="text-slate-500 flex items-center gap-1">
                       <Briefcase className="w-3.5 h-3.5 text-slate-400" />
-                      <span>职位/职称</span>
+                      <span>职位</span>
                     </div>
                     <div className="font-bold text-slate-900 text-sm">
                       {expertState.position || '—'}
@@ -830,7 +775,7 @@ export const FrontendExpertCertificationTab: React.FC<FrontendExpertCertificatio
                                   {att.name}
                                 </div>
                                 <div className="text-[11px] text-slate-400">
-                                  {att.fileType === 'pdf' ? 'PDF 文档' : '图片材料'} · {att.size}
+                                  {(att.fileType || 'FILE').toUpperCase()} · {att.size}
                                 </div>
                               </div>
                             </div>
@@ -853,7 +798,7 @@ export const FrontendExpertCertificationTab: React.FC<FrontendExpertCertificatio
       </div>
 
       {/* =====================================================================
-          第二段：【赛事关键词配置区】（仅在状态 D、状态 E 时展示）
+          第二段：【赛事关键词配置区】（仅在状态 D 时展示）
          ===================================================================== */}
       {showKeywordSection && (
         <div
@@ -897,7 +842,7 @@ export const FrontendExpertCertificationTab: React.FC<FrontendExpertCertificatio
             </button>
           </div>
 
-          {/* 置灰只读锁提示（优先展示评审任务锁定提示；其次变更审核中锁定提示） */}
+          {/* 置灰只读锁提示（存在进行中的评审任务） */}
           {hasActiveTasks && (
             <div className="mt-4 p-4 rounded-xl bg-amber-50 border border-amber-300 text-xs space-y-1.5">
               <div className="font-bold text-amber-900 flex items-center gap-2 text-sm">
@@ -912,15 +857,6 @@ export const FrontendExpertCertificationTab: React.FC<FrontendExpertCertificatio
                   </div>
                 ))}
               </div>
-            </div>
-          )}
-
-          {!hasActiveTasks && isChangePending && (
-            <div className="mt-4 p-3.5 rounded-xl bg-slate-100 border border-slate-200 text-xs text-slate-700 font-semibold flex items-center gap-2">
-              <Lock className="w-4 h-4 text-slate-500 shrink-0" />
-              <span>
-                您的专家资料当前处于「变更审核中」，审核期间赛事关键词配置区域置灰只读，待复核通过后自动解锁编辑。
-              </span>
             </div>
           )}
 
@@ -1090,7 +1026,7 @@ export const FrontendExpertCertificationTab: React.FC<FrontendExpertCertificatio
                   </h4>
                   <p className="text-xs text-slate-500">
                     {isChangeModifyMode
-                      ? '修改后将进入「变更审核中」，审核期间不影响您处理现有评审任务'
+                      ? '修改提交后将重新进入「审核中」状态，由平台管理员核验'
                       : '请如实填写您的院校/单位、专业领域并上传资质证明材料'}
                   </p>
                 </div>
@@ -1225,7 +1161,7 @@ export const FrontendExpertCertificationTab: React.FC<FrontendExpertCertificatio
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-1.5">
                   <label className="block text-xs font-bold text-slate-700">
-                    职位 / 职称 <span className="text-red-500">*</span>
+                    职位 <span className="text-red-500">*</span>
                   </label>
                   <input
                     type="text"
@@ -1284,83 +1220,90 @@ export const FrontendExpertCertificationTab: React.FC<FrontendExpertCertificatio
                 />
               </div>
 
-              {/* 6. 证明材料（最多 10 个） */}
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <label className="block text-xs font-bold text-slate-700">
-                    证明材料 <span className="text-red-500">*</span>
-                    <span className="font-normal text-slate-400 ml-2">
-                      （职称证书、专家聘书或在职证明，支持 PDF/JPG/PNG，最多 10 个）
-                    </span>
-                  </label>
-                  <span className="text-xs font-mono font-bold text-[#0284C7]">
-                    {attachments.length} / 10
+              {/* 6. 证明材料：[ 上传附件 ]（最多不超过10个，样式与学生/教师认证一致） */}
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  证明材料 <span className="text-red-500">*</span>
+                  <span className="text-slate-400 font-normal ml-1">
+                    （职称证书、专家聘书或在职证明等证明材料，仅用于审核）
                   </span>
-                </div>
-
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  multiple
-                  accept=".pdf,.jpg,.jpeg,.png"
-                  onChange={handleUploadFiles}
-                  className="hidden"
-                />
-
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <button
-                    type="button"
-                    disabled={attachments.length >= 10}
-                    onClick={() => fileInputRef.current?.click()}
-                    className="px-4 py-2 rounded-lg border border-dashed border-[#0284C7] bg-sky-50/50 hover:bg-sky-50 text-[#0284C7] text-xs font-bold flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
-                  >
-                    <Upload className="w-3.5 h-3.5" />
-                    <span>选择本地文件上传</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={attachments.length >= 10}
-                    onClick={handleAddSampleAttachment}
-                    className="px-3.5 py-2 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-600 text-xs font-semibold disabled:opacity-50 cursor-pointer"
-                  >
-                    + 快速添加演示证明文件
-                  </button>
-                </div>
-
-                {attachments.length > 0 && (
-                  <div className="space-y-2 pt-1">
-                    {attachments.map((att, idx) => (
-                      <div
-                        key={att.id}
-                        className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-slate-50 border border-slate-200 text-xs"
-                      >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span className="text-[11px] font-mono text-slate-400">{idx + 1}.</span>
-                          <FileText className="w-4 h-4 text-[#0284C7] shrink-0" />
-                          <span className="font-semibold text-slate-800 truncate">{att.name}</span>
-                          <span className="text-[11px] text-slate-400 shrink-0">({att.size})</span>
-                        </div>
-                        <div className="flex items-center gap-2 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => setPreviewAttachment(att)}
-                            className="text-[#0284C7] hover:underline font-semibold cursor-pointer"
-                          >
-                            预览
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveAttachment(att.id)}
-                            className="text-slate-400 hover:text-red-600 cursor-pointer"
-                            title="删除附件"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </div>
-                    ))}
+                </label>
+                <div className="p-4 rounded-xl border border-dashed border-slate-300 bg-slate-50/70 space-y-3">
+                  <div className="text-[11px] text-slate-500 leading-relaxed">
+                    支持上传最多不超过 <strong>10 个</strong>附件，格式支持：
+                    <strong>jpg、jpeg、png、pdf、doc、docx、ppt、pptx、zip、rar</strong>{' '}
+                    等常见文件格式。
                   </div>
-                )}
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-3">
+                      <label
+                        className={`px-3.5 py-2 rounded-lg bg-white border border-slate-300 hover:border-[#0284C7] text-xs font-semibold text-slate-700 flex items-center gap-1.5 cursor-pointer shadow-2xs ${
+                          attachments.length >= 10 ? 'opacity-50 pointer-events-none' : ''
+                        }`}
+                      >
+                        <Upload className="w-4 h-4 text-[#0284C7]" />
+                        <span>上传附件（可多选）</span>
+                        <input
+                          ref={fileInputRef}
+                          type="file"
+                          multiple
+                          accept=".jpg,.jpeg,.png,.pdf,.doc,.docx,.ppt,.pptx,.zip,.rar"
+                          onChange={handleUploadFiles}
+                          className="hidden"
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        disabled={attachments.length >= 10}
+                        onClick={handleAddSampleAttachment}
+                        className="text-xs text-[#0284C7] underline cursor-pointer disabled:opacity-50"
+                      >
+                        一键填入演示证明材料
+                      </button>
+                    </div>
+                    <span className="text-[11px] font-mono text-slate-600">
+                      已上传 <strong>{attachments.length}</strong> / 10 个附件
+                    </span>
+                  </div>
+                  {attachments.length > 0 && (
+                    <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
+                      {attachments.map((att, idx) => (
+                        <div
+                          key={att.id}
+                          className="px-3 py-1.5 rounded-lg bg-white border border-slate-200 flex items-center justify-between gap-2 text-xs"
+                        >
+                          <div className="flex items-center gap-2 min-w-0 flex-1">
+                            <span className="text-[11px] font-mono text-[#0284C7] font-bold">
+                              #{idx + 1}
+                            </span>
+                            <FileText className="w-3.5 h-3.5 text-[#0284C7] shrink-0" />
+                            <span className="text-slate-800 font-medium truncate">{att.name}</span>
+                            <span className="text-[11px] text-slate-400 font-mono shrink-0">
+                              ({att.size})
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => setPreviewAttachment(att)}
+                              className="text-[#0284C7] hover:underline font-semibold cursor-pointer"
+                            >
+                              预览
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveAttachment(att.id)}
+                              className="text-slate-400 hover:text-red-600 cursor-pointer p-0.5"
+                              title="移除该附件"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
 
               {/* 底部操作按钮 */}
@@ -1407,15 +1350,29 @@ export const FrontendExpertCertificationTab: React.FC<FrontendExpertCertificatio
               </button>
             </div>
             <div className="p-6 bg-slate-100 flex flex-col items-center justify-center min-h-[360px]">
-              <img
-                src={previewAttachment.url}
-                alt={previewAttachment.name}
-                className="max-h-[420px] rounded-xl border border-slate-200 shadow-sm object-contain bg-white"
-              />
+              {['jpg', 'jpeg', 'png', 'image'].includes((previewAttachment.fileType || '').toLowerCase()) ||
+              /\.(jpg|jpeg|png)$/i.test(previewAttachment.name) ||
+              previewAttachment.url.includes('unsplash.com') ? (
+                <img
+                  src={previewAttachment.url}
+                  alt={previewAttachment.name}
+                  className="max-h-[420px] rounded-xl border border-slate-200 shadow-sm object-contain bg-white"
+                />
+              ) : (
+                <div className="bg-white rounded-xl border border-slate-200 p-8 text-center space-y-3 max-w-md w-full shadow-xs">
+                  <FileText className="w-12 h-12 text-[#0284C7] mx-auto" />
+                  <div className="text-sm font-bold text-slate-900 break-all">
+                    {previewAttachment.name}
+                  </div>
+                  <div className="text-xs text-slate-500">
+                    文件类型：{(previewAttachment.fileType || '文档附件').toUpperCase()} · 大小：{previewAttachment.size}
+                  </div>
+                </div>
+              )}
               <p className="text-xs text-slate-500 mt-3">
                 {previewAttachment.fileType === 'pdf'
                   ? 'PDF 证明材料在线预览（仅限认证核验使用）'
-                  : '图片证明材料高清预览'}
+                  : '证明材料预览（仅限认证核验使用）'}
               </p>
             </div>
           </div>
