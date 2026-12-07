@@ -16,19 +16,38 @@ import {
   History,
   ShieldCheck,
   Tag,
+  Plus,
+  Edit3,
+  Upload,
+  UserCheck,
+  Building2,
 } from 'lucide-react';
 import {
+  EXPERT_KEYWORD_TAXONOMY,
+  EMPTY_KEYWORD_ROWS,
   formatExpertAffiliation,
   type ExpertCertApplicationRecord,
   type AdminExpertCertTabStatus,
   type ExpertActiveReviewTask,
+  type ExpertKeywordRow,
 } from '../data/expertAndReviewData';
 import type { WorksTeamRecord } from '../data/worksCompetitionData';
+import {
+  getEffectiveUserStatus,
+  type PlatformDirectoryUser,
+} from './TeamRegistrationSystem';
+import type {
+  InstitutionRecord,
+  VerificationAttachmentItem,
+} from './InstitutionAndContentManagement';
+import { STANDARD_UNIVERSITIES } from './AuthAndUserCenter';
 
 interface AdminExpertCertificationManagementProps {
   records: ExpertCertApplicationRecord[];
   onChangeRecords: React.Dispatch<React.SetStateAction<ExpertCertApplicationRecord[]>>;
   worksTeams?: WorksTeamRecord[];
+  platformUsers?: PlatformDirectoryUser[];
+  institutions?: InstitutionRecord[];
   reviewerName: string;
   onApproveSyncExpert?: (record: ExpertCertApplicationRecord, isChangeApproval: boolean) => void;
   onRejectSyncExpert?: (
@@ -36,6 +55,7 @@ interface AdminExpertCertificationManagementProps {
     reason: string,
     isChangeReject: boolean
   ) => void;
+  onEditSyncExpert?: (record: ExpertCertApplicationRecord) => void;
   onToast?: (msg: string) => void;
 }
 
@@ -51,9 +71,12 @@ export const AdminExpertCertificationManagement: React.FC<
   records,
   onChangeRecords,
   worksTeams = [],
+  platformUsers = [],
+  institutions = [],
   reviewerName,
   onApproveSyncExpert,
   onRejectSyncExpert,
+  onEditSyncExpert,
   onToast,
 }) => {
   const [activeTab, setActiveTab] = useState<AdminExpertCertTabStatus>('pending');
@@ -72,12 +95,91 @@ export const AdminExpertCertificationManagement: React.FC<
   const [reviewOpinion, setReviewOpinion] = useState('');
   const [opinionError, setOpinionError] = useState<string | null>(null);
 
+  // 新增专家（从已注册用户选择） / 编辑专家基本信息弹窗状态
+  const [expertFormModalOpen, setExpertFormModalOpen] = useState(false);
+  const [editingExpertRecord, setEditingExpertRecord] =
+    useState<ExpertCertApplicationRecord | null>(null);
+  const [selectedUserId, setSelectedUserId] = useState('');
+  const [userSearchKw, setUserSearchKw] = useState('');
+  const [userDropdownOpen, setUserDropdownOpen] = useState(false);
+
+  const [formRealName, setFormRealName] = useState('');
+  const [formPhone, setFormPhone] = useState('');
+  const [formEmail, setFormEmail] = useState('');
+  const [formSchoolOption, setFormSchoolOption] = useState('');
+  const [schoolSearchKw, setSchoolSearchKw] = useState('');
+  const [schoolDropdownOpen, setSchoolDropdownOpen] = useState(false);
+  const [formOrganization, setFormOrganization] = useState('');
+  const [formPosition, setFormPosition] = useState('');
+  const [formSpecialty, setFormSpecialty] = useState('');
+  const [formBio, setFormBio] = useState('');
+  const [formKeywordRows, setFormKeywordRows] = useState<ExpertKeywordRow[]>(EMPTY_KEYWORD_ROWS);
+  const [formCustomKeywords, setFormCustomKeywords] = useState<string[]>([]);
+  const [formCustomTagInput, setFormCustomTagInput] = useState('');
+  const [formAttachments, setFormAttachments] = useState<VerificationAttachmentItem[]>([]);
+  const [expertFormError, setExpertFormError] = useState<string | null>(null);
+
   const [localToast, setLocalToast] = useState<string | null>(null);
   const notify = (msg: string) => {
     setLocalToast(msg);
     setTimeout(() => setLocalToast((prev) => (prev === msg ? null : prev)), 3800);
     if (onToast) onToast(msg);
   };
+
+  // 可选院校池（启用状态的院校 + 标准院校库）
+  const schoolOptionList = useMemo(() => {
+    const enabledNames = institutions
+      .filter((inst) => inst.platformStatus !== 'disabled')
+      .map((inst) => inst.name);
+    const merged = enabledNames.length > 0 ? [...enabledNames, ...STANDARD_UNIVERSITIES] : STANDARD_UNIVERSITIES;
+    return Array.from(new Set(merged));
+  }, [institutions]);
+
+  const filteredSchoolOptions = useMemo(() => {
+    const kw = schoolSearchKw.trim().toLowerCase();
+    if (!kw) return schoolOptionList;
+    return schoolOptionList.filter((s) => s.toLowerCase().includes(kw));
+  }, [schoolOptionList, schoolSearchKw]);
+
+  // 判断已注册用户当前在专家认证表中的状态
+  const findExistingExpertRecordForUser = (user: PlatformDirectoryUser) => {
+    const uname = (user.username || '').toLowerCase();
+    return records.find(
+      (r) =>
+        (uname && r.username.toLowerCase() === uname) ||
+        (user.phone && r.phone && r.phone === user.phone)
+    );
+  };
+
+  // 已注册正常状态用户列表（优先展示教师与普通用户，排除已注销账号）
+  const selectableRegisteredUsers = useMemo(() => {
+    return platformUsers
+      .filter((u) => !u.isDeleted && getEffectiveUserStatus(u) === '正常')
+      .sort((a, b) => {
+        const scoreRole = (u: PlatformDirectoryUser) =>
+          u.baseRole === '教师' ? 0 : u.baseRole === '普通用户' ? 1 : 2;
+        return scoreRole(a) - scoreRole(b);
+      });
+  }, [platformUsers]);
+
+  const filteredRegisteredUsers = useMemo(() => {
+    const kw = userSearchKw.trim().toLowerCase();
+    if (!kw) return selectableRegisteredUsers;
+    return selectableRegisteredUsers.filter(
+      (u) =>
+        (u.realName || '').toLowerCase().includes(kw) ||
+        (u.name || '').toLowerCase().includes(kw) ||
+        (u.username || '').toLowerCase().includes(kw) ||
+        (u.phone || '').toLowerCase().includes(kw) ||
+        (u.email || '').toLowerCase().includes(kw) ||
+        (u.university || '').toLowerCase().includes(kw)
+    );
+  }, [selectableRegisteredUsers, userSearchKw]);
+
+  const selectedRegisteredUser = useMemo(
+    () => platformUsers.find((u) => u.id === selectedUserId) || null,
+    [platformUsers, selectedUserId]
+  );
 
   // 自动统计各 Tab 数量
   const tabCounts = useMemo(() => {
@@ -301,6 +403,319 @@ export const AdminExpertCertificationManagement: React.FC<
     notify(`已驳回【${updatedRecord.realName}】的专家认证申请。`);
   };
 
+  // 选择已注册用户后自动带入其基础信息到专家基本信息表单
+  const handleSelectRegisteredUser = (u: PlatformDirectoryUser) => {
+    setSelectedUserId(u.id);
+    setUserSearchKw('');
+    setUserDropdownOpen(false);
+    setExpertFormError(null);
+
+    const cleanRealName =
+      u.realName && u.realName.trim() && u.realName !== '-'
+        ? u.realName.trim()
+        : u.name.replace(/（.*?）/g, '').trim();
+    setFormRealName(cleanRealName);
+    setFormPhone(u.phone || '');
+    setFormEmail(u.email || '');
+
+    const rawUniv = (u.university || '').trim();
+    const isKnownSchool =
+      rawUniv &&
+      rawUniv !== '未绑定院校' &&
+      rawUniv !== '大赛组委会秘书处' &&
+      schoolOptionList.includes(rawUniv);
+    if (isKnownSchool) {
+      setFormSchoolOption(rawUniv);
+      setSchoolSearchKw(rawUniv);
+      setFormOrganization(u.majorOrDept || '');
+    } else if (rawUniv && rawUniv !== '未绑定院校') {
+      setFormSchoolOption('其他');
+      setSchoolSearchKw('其他（企业/科研院所）');
+      setFormOrganization(rawUniv);
+    } else {
+      setFormSchoolOption('');
+      setSchoolSearchKw('');
+      setFormOrganization('');
+    }
+
+    if (u.name.includes('副教授')) {
+      setFormPosition('副教授');
+    } else if (u.name.includes('教授')) {
+      setFormPosition('教授');
+    } else {
+      setFormPosition('');
+    }
+  };
+
+  // 打开【新增专家】弹窗
+  const handleOpenAddExpertModal = () => {
+    setEditingExpertRecord(null);
+    setSelectedUserId('');
+    setUserSearchKw('');
+    setUserDropdownOpen(false);
+    setFormRealName('');
+    setFormPhone('');
+    setFormEmail('');
+    setFormSchoolOption('');
+    setSchoolSearchKw('');
+    setSchoolDropdownOpen(false);
+    setFormOrganization('');
+    setFormPosition('');
+    setFormSpecialty('');
+    setFormBio('');
+    setFormKeywordRows(EMPTY_KEYWORD_ROWS());
+    setFormCustomKeywords([]);
+    setFormCustomTagInput('');
+    setFormAttachments([]);
+    setExpertFormError(null);
+    setExpertFormModalOpen(true);
+  };
+
+  // 打开【编辑专家基本信息】弹窗
+  const handleOpenEditExpertModal = (rec: ExpertCertApplicationRecord) => {
+    const sourceData =
+      rec.status === 'pending' && rec.pendingChangeData ? rec.pendingChangeData : rec;
+    setEditingExpertRecord(rec);
+    const matchedUser = platformUsers.find(
+      (u) =>
+        (u.username || '').toLowerCase() === rec.username.toLowerCase() ||
+        (rec.phone && u.phone === rec.phone)
+    );
+    setSelectedUserId(matchedUser?.id || '');
+    setUserSearchKw('');
+    setUserDropdownOpen(false);
+    setFormRealName(rec.realName || '');
+    setFormPhone(rec.phone || '');
+    setFormEmail(rec.email || '');
+    setFormSchoolOption(sourceData.schoolOption || '');
+    setSchoolSearchKw(
+      sourceData.schoolOption === '其他'
+        ? '其他（企业/科研院所）'
+        : sourceData.schoolOption || ''
+    );
+    setSchoolDropdownOpen(false);
+    setFormOrganization(sourceData.organization || '');
+    setFormPosition(sourceData.position || '');
+    setFormSpecialty(sourceData.specialty || '');
+    setFormBio(sourceData.bio || '');
+    const paddedRows = [...(rec.keywordRows || [])];
+    while (paddedRows.length < 5) paddedRows.push({ primary: '', secondary: '' });
+    setFormKeywordRows(paddedRows.slice(0, 5));
+    setFormCustomKeywords([...(rec.customKeywords || [])]);
+    setFormCustomTagInput('');
+    setFormAttachments([...(sourceData.attachments || rec.attachments || [])]);
+    setExpertFormError(null);
+    setExpertFormModalOpen(true);
+  };
+
+  const handleUploadExpertFormFiles = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    const remain = 10 - formAttachments.length;
+    if (remain <= 0) {
+      setExpertFormError('证明材料最多支持上传 10 个附件，请先移除部分文件后再上传。');
+      e.target.value = '';
+      return;
+    }
+    const added: VerificationAttachmentItem[] = [];
+    for (let i = 0; i < Math.min(files.length, remain); i += 1) {
+      const f = files[i];
+      const ext = f.name.split('.').pop()?.toLowerCase() || 'file';
+      const sizeStr =
+        f.size >= 1024 * 1024
+          ? `${(f.size / (1024 * 1024)).toFixed(2)} MB`
+          : `${Math.max(1, Math.round(f.size / 1024))} KB`;
+      added.push({
+        id: `adm-exp-att-${Date.now()}-${i}`,
+        name: f.name,
+        url: URL.createObjectURL(f),
+        size: sizeStr,
+        fileType: ext,
+      });
+    }
+    setFormAttachments((prev) => [...prev, ...added]);
+    setExpertFormError(null);
+    e.target.value = '';
+  };
+
+  const handleAddDemoExpertAttachment = () => {
+    if (formAttachments.length >= 10) return;
+    const samples = [
+      '评审专家资格聘任书.pdf',
+      '专业技术职务任职证书扫描件.jpg',
+      '单位专家推荐备案表（盖章）.pdf',
+    ];
+    const name = samples[formAttachments.length % samples.length];
+    const ext = name.split('.').pop()?.toLowerCase() || 'pdf';
+    setFormAttachments((prev) => [
+      ...prev,
+      {
+        id: `adm-exp-demo-${Date.now()}`,
+        name: `${formAttachments.length + 1}_${name}`,
+        url: 'https://images.unsplash.com/photo-1589829085413-56de8ae18c73?auto=format&fit=crop&w=1000&q=80',
+        size: '1.35 MB',
+        fileType: ext,
+      },
+    ]);
+  };
+
+  const handleAddFormCustomKeyword = () => {
+    const clean = formCustomTagInput.trim();
+    if (!clean) return;
+    if (formCustomKeywords.length >= 5) {
+      setExpertFormError('自定义研究方向标签最多支持添加 5 个。');
+      return;
+    }
+    if (!formCustomKeywords.includes(clean)) {
+      setFormCustomKeywords((prev) => [...prev, clean]);
+    }
+    setFormCustomTagInput('');
+    setExpertFormError(null);
+  };
+
+  // 保存新增专家或编辑专家基本信息
+  const handleSaveExpertForm = (e: React.FormEvent) => {
+    e.preventDefault();
+    setExpertFormError(null);
+
+    if (!editingExpertRecord && !selectedRegisteredUser) {
+      setExpertFormError('请先从已注册用户列表中搜索并选择要设为专家的用户。');
+      return;
+    }
+    if (!formRealName.trim()) {
+      setExpertFormError('请填写专家姓名。');
+      return;
+    }
+    if (!formPhone.trim()) {
+      setExpertFormError('请填写联系手机号。');
+      return;
+    }
+    if (!formSchoolOption.trim()) {
+      setExpertFormError('请选择所属院校（企业或科研院所专家请选择“其他”）。');
+      return;
+    }
+    if (formSchoolOption === '其他' && !formOrganization.trim()) {
+      setExpertFormError('所属院校选择“其他”时，必须填写所在单位名称。');
+      return;
+    }
+    if (!formPosition.trim()) {
+      setExpertFormError('请填写职位信息（如：教授 / 博士生导师 / 首席安全科学家）。');
+      return;
+    }
+    if (!formSpecialty.trim()) {
+      setExpertFormError('请填写专业领域（限 20 字以内）。');
+      return;
+    }
+    if (formSpecialty.trim().length > 20) {
+      setExpertFormError('专业领域字数不能超过 20 字。');
+      return;
+    }
+    if (!formBio.trim()) {
+      setExpertFormError('请填写专家简介（限 500 字以内）。');
+      return;
+    }
+    if (formBio.trim().length > 500) {
+      setExpertFormError('专家简介字数不能超过 500 字。');
+      return;
+    }
+
+    const nowTime = new Date().toISOString().slice(0, 19).replace('T', ' ');
+    const normalizedRows: ExpertKeywordRow[] = formKeywordRows.map((r) => ({
+      primary: r.primary.trim(),
+      secondary: r.primary.trim() ? r.secondary.trim() : '',
+    }));
+
+    if (editingExpertRecord) {
+      const updatedRecord: ExpertCertApplicationRecord = {
+        ...editingExpertRecord,
+        realName: formRealName.trim(),
+        phone: formPhone.trim(),
+        email: formEmail.trim() || editingExpertRecord.email,
+        schoolOption: formSchoolOption.trim(),
+        organization: formOrganization.trim(),
+        position: formPosition.trim(),
+        specialty: formSpecialty.trim(),
+        bio: formBio.trim(),
+        attachments: formAttachments,
+        keywordRows: normalizedRows,
+        customKeywords: formCustomKeywords,
+        pendingChangeData:
+          editingExpertRecord.status === 'pending' && editingExpertRecord.pendingChangeData
+            ? {
+                schoolOption: formSchoolOption.trim(),
+                organization: formOrganization.trim(),
+                position: formPosition.trim(),
+                specialty: formSpecialty.trim(),
+                bio: formBio.trim(),
+                attachments: formAttachments,
+              }
+            : editingExpertRecord.pendingChangeData,
+      };
+
+      onChangeRecords((prev) =>
+        prev.map((item) => (item.id === editingExpertRecord.id ? updatedRecord : item))
+      );
+      if (inspectingRecord?.id === editingExpertRecord.id) {
+        setInspectingRecord(updatedRecord);
+      }
+      if (onEditSyncExpert) {
+        onEditSyncExpert(updatedRecord);
+      }
+      setExpertFormModalOpen(false);
+      notify(`已保存专家【${updatedRecord.realName}】的基本信息修改！`);
+      return;
+    }
+
+    if (selectedRegisteredUser) {
+      const existing = findExistingExpertRecordForUser(selectedRegisteredUser);
+      if (existing && (existing.status === 'approved' || existing.status === 'pending')) {
+        setExpertFormError(
+          `用户【${selectedRegisteredUser.realName || selectedRegisteredUser.name}】当前已有${
+            existing.status === 'approved' ? '已通过' : '待审核'
+          }的专家认证记录，请勿重复添加。`
+        );
+        return;
+      }
+
+      const resolvedUsername = selectedRegisteredUser.username || selectedRegisteredUser.id;
+      const newRecord: ExpertCertApplicationRecord = {
+        id: `exp-cert-${Date.now()}`,
+        username: resolvedUsername,
+        realName: formRealName.trim(),
+        phone: formPhone.trim(),
+        email: formEmail.trim() || selectedRegisteredUser.email || `${resolvedUsername}@edu.cn`,
+        status: 'approved',
+        schoolOption: formSchoolOption.trim(),
+        organization: formOrganization.trim(),
+        position: formPosition.trim(),
+        specialty: formSpecialty.trim(),
+        bio: formBio.trim(),
+        attachments: formAttachments,
+        keywordRows: normalizedRows,
+        customKeywords: formCustomKeywords,
+        submittedAt: nowTime,
+        reviewedAt: nowTime,
+        reviewer: reviewerName,
+        reviewComment: '后台管理员从已注册用户直接录入并设为认证专家',
+        activeTasks: existing?.activeTasks || [],
+        historicalSnapshots: existing?.historicalSnapshots || [],
+      };
+
+      onChangeRecords((prev) => [
+        newRecord,
+        ...prev.filter((r) => !(existing && r.id === existing.id)),
+      ]);
+      if (onApproveSyncExpert) {
+        onApproveSyncExpert(newRecord, false);
+      }
+      setActiveTab('approved');
+      setExpertFormModalOpen(false);
+      notify(
+        `已成功将【${newRecord.realName}（@${newRecord.username}）】设为评审专家并保存基本信息，已纳入“已通过（专家库）”！`
+      );
+    }
+  };
+
   const renderStatusBadge = (status: AdminExpertCertTabStatus) => {
     if (status === 'pending') {
       return (
@@ -355,10 +770,19 @@ export const AdminExpertCertificationManagement: React.FC<
           <div>
             <h2 className="text-lg font-extrabold text-slate-900">专家认证管理</h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              审核全国评审专家认证及资料修改申请，自动执行未完成评审任务与回避规则预警校验
+              审核全国评审专家认证及资料修改申请，支持从已注册用户中直接新增专家并维护基本信息
             </p>
           </div>
         </div>
+
+        <button
+          type="button"
+          onClick={handleOpenAddExpertModal}
+          className="px-4 py-2.5 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer shrink-0 self-start lg:self-auto"
+        >
+          <Plus className="w-4 h-4" />
+          <span>新增专家</span>
+        </button>
       </div>
 
       {localToast && (
@@ -563,6 +987,14 @@ export const AdminExpertCertificationManagement: React.FC<
                           >
                             <Eye className="w-3.5 h-3.5 text-slate-500" />
                             <span>查看详情</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenEditExpertModal(rec)}
+                            className="px-2.5 py-1.5 rounded-lg border border-sky-200 bg-sky-50 hover:bg-sky-100 text-[#0284C7] font-bold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                            <span>编辑</span>
                           </button>
                           {canReview && (
                             <button
@@ -1029,7 +1461,19 @@ export const AdminExpertCertificationManagement: React.FC<
                 </div>
               </div>
             ) : (
-              <div className="px-6 py-3.5 bg-slate-50 border-t border-slate-200 flex justify-end shrink-0">
+              <div className="px-6 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const rec = inspectingRecord;
+                    setInspectingRecord(null);
+                    handleOpenEditExpertModal(rec);
+                  }}
+                  className="px-4 py-2 rounded-lg border border-sky-200 bg-sky-50 hover:bg-sky-100 text-[#0284C7] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Edit3 className="w-3.5 h-3.5" />
+                  <span>编辑专家基本信息</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => setInspectingRecord(null)}
@@ -1039,6 +1483,633 @@ export const AdminExpertCertificationManagement: React.FC<
                 </button>
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* =====================================================================
+          新增专家（选择已注册用户） / 编辑专家基本信息 弹窗
+         ===================================================================== */}
+      {expertFormModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-3xl my-6 overflow-hidden flex flex-col max-h-[92vh]">
+            {/* 头部 */}
+            <div className="px-6 py-4 bg-gradient-to-r from-[#0369A1] to-[#0284C7] text-white flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-white/15 flex items-center justify-center">
+                  <Award className="w-5 h-5 text-white" />
+                </div>
+                <div>
+                  <h3 className="text-base font-extrabold">
+                    {editingExpertRecord
+                      ? `编辑专家基本信息 — ${editingExpertRecord.realName}`
+                      : '新增专家（从已注册用户选择并配置基本信息）'}
+                  </h3>
+                  <p className="text-xs text-sky-100 mt-0.5">
+                    {editingExpertRecord
+                      ? '可维护该专家的所属院校/单位、职位、专业领域、简介、赛事关键词及证明材料'
+                      : '选择平台已注册用户成为认证专家，保存后默认通过审核并纳入评审专家库'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setExpertFormModalOpen(false)}
+                className="p-1.5 rounded-lg text-white/80 hover:text-white hover:bg-white/10 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveExpertForm} className="flex flex-col flex-1 min-h-0">
+              <div className="p-6 space-y-5 overflow-y-auto flex-1">
+                {expertFormError && (
+                  <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                    <span>{expertFormError}</span>
+                  </div>
+                )}
+
+                {/* 第一部分：选择已注册用户（新增模式）或 账号信息回显（编辑模式） */}
+                {!editingExpertRecord ? (
+                  <div className="space-y-2.5 p-4 rounded-xl bg-slate-50 border border-slate-200">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
+                        <UserCheck className="w-4 h-4 text-[#0284C7]" />
+                        <span>第一步：从已注册用户中选择目标用户</span>
+                        <span className="text-red-500">*</span>
+                      </label>
+                      {selectedRegisteredUser && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedUserId('');
+                            setUserSearchKw('');
+                            setUserDropdownOpen(true);
+                          }}
+                          className="text-xs text-[#0284C7] hover:underline font-bold cursor-pointer"
+                        >
+                          重新选择用户
+                        </button>
+                      )}
+                    </div>
+
+                    {!selectedRegisteredUser ? (
+                      <div className="relative">
+                        <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type="text"
+                          value={userSearchKw}
+                          onFocus={() => setUserDropdownOpen(true)}
+                          onChange={(e) => {
+                            setUserSearchKw(e.target.value);
+                            setUserDropdownOpen(true);
+                          }}
+                          placeholder="输入姓名、用户名、手机号、邮箱或所在院校搜索已注册用户..."
+                          className="w-full pl-9 pr-9 py-2.5 rounded-lg bg-white border border-slate-300 text-xs text-slate-900 focus:border-[#0284C7] focus:outline-none"
+                        />
+                        {userSearchKw && (
+                          <button
+                            type="button"
+                            onClick={() => setUserSearchKw('')}
+                            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                          >
+                            <X className="w-4 h-4" />
+                          </button>
+                        )}
+
+                        {userDropdownOpen && (
+                          <div className="mt-2 rounded-xl border border-slate-200 bg-white max-h-56 overflow-y-auto divide-y divide-slate-100 shadow-lg">
+                            {filteredRegisteredUsers.length === 0 ? (
+                              <div className="p-4 text-center text-xs text-slate-400">
+                                未找到匹配的正常状态已注册用户
+                              </div>
+                            ) : (
+                              filteredRegisteredUsers.map((u) => {
+                                const existingRec = findExistingExpertRecordForUser(u);
+                                const isAlreadyExpert = existingRec?.status === 'approved';
+                                const isPendingExpert = existingRec?.status === 'pending';
+                                const isDisabled = isAlreadyExpert || isPendingExpert;
+                                const displayName =
+                                  u.realName && u.realName.trim() && u.realName !== '-'
+                                    ? u.realName.trim()
+                                    : u.name;
+
+                                return (
+                                  <button
+                                    key={u.id}
+                                    type="button"
+                                    disabled={isDisabled}
+                                    onClick={() => {
+                                      if (!isDisabled) handleSelectRegisteredUser(u);
+                                    }}
+                                    className={`w-full px-3.5 py-2.5 text-left flex items-center justify-between gap-3 text-xs transition-colors ${
+                                      isDisabled
+                                        ? 'bg-slate-50/80 opacity-60 cursor-not-allowed'
+                                        : 'hover:bg-sky-50 cursor-pointer'
+                                    }`}
+                                  >
+                                    <div className="min-w-0 space-y-0.5">
+                                      <div className="flex items-center gap-2 flex-wrap">
+                                        <span className="font-bold text-slate-900">
+                                          {displayName}
+                                        </span>
+                                        <span className="font-mono text-slate-500">
+                                          @{u.username || u.id}
+                                        </span>
+                                        {u.baseRole && (
+                                          <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200 text-[10px] font-bold">
+                                            {u.baseRole}
+                                          </span>
+                                        )}
+                                        {(u.extendedRoles || []).map((r) => (
+                                          <span
+                                            key={r}
+                                            className="px-1.5 py-0.5 rounded bg-sky-50 text-[#0369A1] border border-sky-200 text-[10px] font-bold"
+                                          >
+                                            {r}
+                                          </span>
+                                        ))}
+                                      </div>
+                                      <div className="text-[11px] text-slate-500 font-mono truncate">
+                                        手机：{u.phone || '未绑定'} ｜ 邮箱：{u.email || '未绑定'} ｜
+                                        院校：{u.university || '未绑定院校'}
+                                      </div>
+                                    </div>
+                                    <div className="shrink-0">
+                                      {isAlreadyExpert ? (
+                                        <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-bold">
+                                          已在专家库
+                                        </span>
+                                      ) : isPendingExpert ? (
+                                        <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200 text-[11px] font-bold">
+                                          认证审核中
+                                        </span>
+                                      ) : (
+                                        <span className="px-2.5 py-1 rounded-lg bg-sky-50 text-[#0284C7] border border-sky-200 font-bold">
+                                          选择该用户
+                                        </span>
+                                      )}
+                                    </div>
+                                  </button>
+                                );
+                              })
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="p-3 rounded-xl bg-sky-50/80 border border-sky-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                          <div>
+                            <span className="text-slate-500">已选账号：</span>
+                            <span className="font-bold text-slate-900">
+                              {selectedRegisteredUser.realName &&
+                              selectedRegisteredUser.realName !== '-'
+                                ? selectedRegisteredUser.realName
+                                : selectedRegisteredUser.name}
+                            </span>
+                            <span className="font-mono text-[#0284C7] ml-1.5">
+                              @{selectedRegisteredUser.username || selectedRegisteredUser.id}
+                            </span>
+                          </div>
+                          <div>
+                            <span className="text-slate-500">当前身份：</span>
+                            <span className="font-semibold text-slate-800">
+                              {selectedRegisteredUser.baseRole || '普通用户'}
+                            </span>
+                          </div>
+                          <div>
+                            <span className="text-slate-500">原属院校：</span>
+                            <span className="font-semibold text-slate-800">
+                              {selectedRegisteredUser.university || '未绑定院校'}
+                            </span>
+                          </div>
+                        </div>
+                        <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold text-[11px]">
+                          已选中
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="p-3.5 rounded-xl bg-sky-50/70 border border-sky-200/80 flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
+                      <div>
+                        <span className="text-slate-500">专家账号：</span>
+                        <span className="font-mono font-bold text-slate-900">
+                          @{editingExpertRecord.username}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500">当前认证状态：</span>
+                        {renderStatusBadge(editingExpertRecord.status)}
+                      </div>
+                      <div>
+                        <span className="text-slate-500">提交时间：</span>
+                        <span className="font-mono text-slate-700">
+                          {editingExpertRecord.submittedAt}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* 第二部分：编辑专家基本信息 */}
+                <div className="space-y-4">
+                  <div className="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
+                    <span className="w-1.5 h-4 rounded-full bg-[#0284C7]" />
+                    <span>
+                      {editingExpertRecord
+                        ? '专家基本信息'
+                        : '第二步：完善并编辑该用户的专家基本信息'}
+                    </span>
+                  </div>
+
+                  {/* 姓名 / 手机 / 邮箱 */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                    <div className="space-y-1">
+                      <label className="block text-xs font-bold text-slate-700">
+                        专家姓名 <span className="text-red-500">*</span>
+                      </label>
+                      <input
+                        type="text"
+                        value={formRealName}
+                        onChange={(e) => setFormRealName(e.target.value)}
+                        placeholder="请输入专家真实姓名"
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs text-slate-900 focus:border-[#0284C7] focus:outline-none"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="block text-xs font-bold text-slate-700">
+                        联系手机 <span className="text-red-500">*</span>
+                      </label>
+                      <input
+                        type="text"
+                        value={formPhone}
+                        onChange={(e) => setFormPhone(e.target.value)}
+                        placeholder="请输入联系手机号"
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs font-mono text-slate-900 focus:border-[#0284C7] focus:outline-none"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="block text-xs font-bold text-slate-700">
+                        联系邮箱
+                      </label>
+                      <input
+                        type="email"
+                        value={formEmail}
+                        onChange={(e) => setFormEmail(e.target.value)}
+                        placeholder="请输入联系邮箱"
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs font-mono text-slate-900 focus:border-[#0284C7] focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  {/* 所属院校 + 所在单位 */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    <div className="space-y-1 relative">
+                      <label className="block text-xs font-bold text-slate-700">
+                        所属院校 <span className="text-red-500">*</span>
+                        <span className="font-normal text-slate-400 ml-1">
+                          （非高校专家请选“其他”）
+                        </span>
+                      </label>
+                      <div className="relative">
+                        <Building2 className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type="text"
+                          value={schoolSearchKw}
+                          onFocus={() => setSchoolDropdownOpen(true)}
+                          onBlur={() => setTimeout(() => setSchoolDropdownOpen(false), 180)}
+                          onChange={(e) => {
+                            setSchoolSearchKw(e.target.value);
+                            setSchoolDropdownOpen(true);
+                            if (!e.target.value.trim()) setFormSchoolOption('');
+                          }}
+                          placeholder="搜索选择高校，或选“其他（企业/科研院所）”"
+                          className="w-full pl-8 pr-8 py-2 rounded-lg border border-slate-300 text-xs text-slate-900 focus:border-[#0284C7] focus:outline-none"
+                        />
+                        <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      </div>
+                      {schoolDropdownOpen && (
+                        <div className="absolute z-30 left-0 right-0 mt-1 bg-white border border-slate-200 rounded-xl shadow-xl max-h-48 overflow-y-auto divide-y divide-slate-100">
+                          <button
+                            type="button"
+                            onMouseDown={() => {
+                              setFormSchoolOption('其他');
+                              setSchoolSearchKw('其他（企业/科研院所）');
+                              setSchoolDropdownOpen(false);
+                            }}
+                            className={`w-full px-3 py-2 text-left text-xs font-bold flex items-center justify-between hover:bg-amber-50 cursor-pointer ${
+                              formSchoolOption === '其他'
+                                ? 'bg-amber-50 text-amber-800'
+                                : 'text-amber-700'
+                            }`}
+                          >
+                            <span>其他（企业 / 科研院所 / 测评机构）</span>
+                            <span className="text-[10px] font-normal">需必填所在单位</span>
+                          </button>
+                          {filteredSchoolOptions.map((s) => (
+                            <button
+                              key={s}
+                              type="button"
+                              onMouseDown={() => {
+                                setFormSchoolOption(s);
+                                setSchoolSearchKw(s);
+                                setSchoolDropdownOpen(false);
+                              }}
+                              className={`w-full px-3 py-2 text-left text-xs hover:bg-sky-50 cursor-pointer ${
+                                formSchoolOption === s
+                                  ? 'bg-sky-50 text-[#0284C7] font-bold'
+                                  : 'text-slate-700'
+                              }`}
+                            >
+                              {s}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="block text-xs font-bold text-slate-700">
+                        所在单位 {formSchoolOption === '其他' && <span className="text-red-500">*</span>}
+                        <span className="font-normal text-slate-400 ml-1">
+                          {formSchoolOption === '其他' ? '（必填）' : '（院系/实验室，选填）'}
+                        </span>
+                      </label>
+                      <input
+                        type="text"
+                        value={formOrganization}
+                        onChange={(e) => setFormOrganization(e.target.value)}
+                        placeholder={
+                          formSchoolOption === '其他'
+                            ? '请输入企业或科研院所全称'
+                            : '例如：网络空间安全学院 · 系统安全实验室'
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs text-slate-900 focus:border-[#0284C7] focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  {/* 职位 + 专业领域 */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    <div className="space-y-1">
+                      <label className="block text-xs font-bold text-slate-700">
+                        职位 / 职称 <span className="text-red-500">*</span>
+                      </label>
+                      <input
+                        type="text"
+                        value={formPosition}
+                        onChange={(e) => setFormPosition(e.target.value)}
+                        placeholder="例如：教授 / 博士生导师 / 首席安全架构师"
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs text-slate-900 focus:border-[#0284C7] focus:outline-none"
+                      />
+                    </div>
+
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between">
+                        <label className="block text-xs font-bold text-slate-700">
+                          专业领域 <span className="text-red-500">*</span>
+                        </label>
+                        <span
+                          className={`text-[11px] font-mono ${
+                            formSpecialty.length >= 20
+                              ? 'text-amber-600 font-bold'
+                              : 'text-slate-400'
+                          }`}
+                        >
+                          {formSpecialty.length} / 20
+                        </span>
+                      </div>
+                      <input
+                        type="text"
+                        maxLength={20}
+                        value={formSpecialty}
+                        onChange={(e) => setFormSpecialty(e.target.value)}
+                        placeholder="限 20 字以内（如：大模型安全与漏洞挖掘）"
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs text-slate-900 focus:border-[#0284C7] focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  {/* 专家简介 */}
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between">
+                      <label className="block text-xs font-bold text-slate-700">
+                        专家简介 <span className="text-red-500">*</span>
+                      </label>
+                      <span
+                        className={`text-[11px] font-mono ${
+                          formBio.length >= 480
+                            ? 'text-amber-600 font-bold'
+                            : 'text-slate-400'
+                        }`}
+                      >
+                        {formBio.length} / 500
+                      </span>
+                    </div>
+                    <textarea
+                      rows={3}
+                      maxLength={500}
+                      value={formBio}
+                      onChange={(e) => setFormBio(e.target.value)}
+                      placeholder="简述该专家的学术背景、代表性安全研究成果及历届竞赛评审经历（限 500 字以内）"
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs text-slate-900 focus:border-[#0284C7] focus:outline-none resize-none"
+                    />
+                  </div>
+
+                  {/* 赛事关键词配置（选填，用于分配专家智能匹配） */}
+                  <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <label className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+                        <Tag className="w-3.5 h-3.5 text-[#0284C7]" />
+                        <span>擅长赛道与赛事关键词（选填，用于评审分配智能匹配）</span>
+                      </label>
+                    </div>
+                    <div className="space-y-2">
+                      {formKeywordRows.slice(0, 3).map((row, rIdx) => {
+                        const cat = EXPERT_KEYWORD_TAXONOMY.find((c) => c.primary === row.primary);
+                        return (
+                          <div key={rIdx} className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <select
+                              value={row.primary}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setFormKeywordRows((prev) =>
+                                  prev.map((item, idx) =>
+                                    idx === rIdx
+                                      ? { primary: val, secondary: '' }
+                                      : item
+                                  )
+                                );
+                              }}
+                              className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-xs text-slate-800 focus:border-[#0284C7] focus:outline-none"
+                            >
+                              <option value="">第 {rIdx + 1} 组：选择一级技术领域</option>
+                              {EXPERT_KEYWORD_TAXONOMY.map((c) => (
+                                <option key={c.primary} value={c.primary}>
+                                  {c.primary}
+                                </option>
+                              ))}
+                            </select>
+                            <select
+                              value={row.secondary}
+                              disabled={!row.primary}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setFormKeywordRows((prev) =>
+                                  prev.map((item, idx) =>
+                                    idx === rIdx ? { ...item, secondary: val } : item
+                                  )
+                                );
+                              }}
+                              className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-xs text-slate-800 focus:border-[#0284C7] focus:outline-none disabled:opacity-50"
+                            >
+                              <option value="">选择二级细分关键词</option>
+                              {(cat?.secondaries || []).map((sec) => (
+                                <option key={sec} value={sec}>
+                                  {sec}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <input
+                        type="text"
+                        value={formCustomTagInput}
+                        onChange={(e) => setFormCustomTagInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleAddFormCustomKeyword();
+                          }
+                        }}
+                        placeholder="输入自定义研究方向标签（最多5个）"
+                        className="flex-1 min-w-[200px] px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-xs text-slate-800 focus:border-[#0284C7] focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleAddFormCustomKeyword}
+                        className="px-3 py-1.5 rounded-lg bg-white border border-slate-300 hover:border-[#0284C7] text-xs font-bold text-slate-700 cursor-pointer"
+                      >
+                        + 添加标签
+                      </button>
+                    </div>
+                    {formCustomKeywords.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {formCustomKeywords.map((tag) => (
+                          <span
+                            key={tag}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-sky-50 border border-sky-200 text-[#0284C7] text-[11px] font-bold"
+                          >
+                            <span># {tag}</span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setFormCustomKeywords((prev) => prev.filter((k) => k !== tag))
+                              }
+                              className="hover:text-red-600 cursor-pointer"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* 证明材料（选填） */}
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-bold text-slate-700">
+                      资质证明材料（选填，最多 10 份）
+                    </label>
+                    <div className="p-3.5 rounded-xl border border-dashed border-slate-300 bg-slate-50/70 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2.5">
+                          <label className="px-3 py-1.5 rounded-lg bg-white border border-slate-300 hover:border-[#0284C7] text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 cursor-pointer">
+                            <Upload className="w-3.5 h-3.5 text-[#0284C7]" />
+                            <span>上传附件</span>
+                            <input
+                              type="file"
+                              multiple
+                              accept=".jpg,.jpeg,.png,.pdf,.doc,.docx,.ppt,.pptx,.zip,.rar"
+                              onChange={handleUploadExpertFormFiles}
+                              className="hidden"
+                            />
+                          </label>
+                          <button
+                            type="button"
+                            onClick={handleAddDemoExpertAttachment}
+                            className="text-xs text-[#0284C7] hover:underline cursor-pointer"
+                          >
+                            一键填入演示材料
+                          </button>
+                        </div>
+                        <span className="text-[11px] font-mono text-slate-500">
+                          已传 {formAttachments.length} / 10
+                        </span>
+                      </div>
+                      {formAttachments.length > 0 && (
+                        <div className="space-y-1.5 max-h-32 overflow-y-auto">
+                          {formAttachments.map((att, idx) => (
+                            <div
+                              key={att.id}
+                              className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 flex items-center justify-between gap-2 text-xs"
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span className="font-mono text-[#0284C7] font-bold">
+                                  #{idx + 1}
+                                </span>
+                                <FileText className="w-3.5 h-3.5 text-[#0284C7] shrink-0" />
+                                <span className="truncate text-slate-800">{att.name}</span>
+                                <span className="text-[11px] text-slate-400 font-mono shrink-0">
+                                  ({att.size})
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setFormAttachments((prev) =>
+                                    prev.filter((item) => item.id !== att.id)
+                                  )
+                                }
+                                className="text-slate-400 hover:text-red-600 cursor-pointer shrink-0"
+                                title="移除"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* 底部按钮 */}
+              <div className="px-6 py-4 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setExpertFormModalOpen(false)}
+                  className="px-4 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-600 text-xs font-bold cursor-pointer"
+                >
+                  取消
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold cursor-pointer shadow-2xs"
+                >
+                  {editingExpertRecord ? '保存基本信息修改' : '确认添加为专家（默认审核通过）'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

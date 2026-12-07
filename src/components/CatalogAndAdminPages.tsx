@@ -1070,6 +1070,7 @@ interface AdminDashboardPageProps {
     reason: string,
     isChangeReject: boolean
   ) => void;
+  onEditExpertCertSync?: (record: ExpertCertApplicationRecord) => void;
   onAddAuditLog: (entry: Omit<AuditLogEntry, 'id' | 'time'>) => void;
   onSendSystemNotification: (title: string, desc: string) => void;
   onBackToFrontend: () => void;
@@ -1122,6 +1123,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   onUpdateExpertCertRecords = () => {},
   onApproveExpertCertSync,
   onRejectExpertCertSync,
+  onEditExpertCertSync,
   onAddAuditLog,
   onSendSystemNotification,
   onBackToFrontend,
@@ -2551,9 +2553,12 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               records={expertCertRecords}
               onChangeRecords={onUpdateExpertCertRecords}
               worksTeams={worksTeams}
+              platformUsers={platformUsers}
+              institutions={institutions}
               reviewerName={effectiveAdminDisplayName}
               onApproveSyncExpert={onApproveExpertCertSync}
               onRejectSyncExpert={onRejectExpertCertSync}
+              onEditSyncExpert={onEditExpertCertSync}
               onToast={showToast}
             />
           ) : activeMenu === 'institutions' ? (

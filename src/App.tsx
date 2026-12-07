@@ -1300,6 +1300,39 @@ export default function App() {
             detail: `专家：${record.realName} (${record.username})，驳回原因：${reason}`,
           });
         }}
+        onEditExpertCertSync={(record) => {
+          if (
+            record.status === 'approved' &&
+            ((currentUser.username || '').toLowerCase() === record.username.toLowerCase() ||
+              (record.phone && currentUser.phone === record.phone))
+          ) {
+            setCurrentUserExpertState((prev) => ({
+              ...prev,
+              status: 'verified',
+              schoolOption: record.schoolOption,
+              organization: record.organization,
+              position: record.position,
+              specialty: record.specialty,
+              bio: record.bio,
+              attachments: record.attachments,
+              keywordRows: record.keywordRows,
+              customKeywords: record.customKeywords,
+              pendingChangeData: undefined,
+            }));
+          }
+          handleAddAuditLog({
+            operator: currentUser.username || 'admin',
+            ip: currentUser.currentLoginIp,
+            location: currentUser.currentLoginLocation,
+            device: 'Windows 11 / Chrome 130.0',
+            action: '编辑专家基本信息',
+            result: '成功',
+            detail: `专家：${record.realName} (${record.username})，单位：${formatExpertAffiliation(
+              record.schoolOption,
+              record.organization
+            )}，专业领域：${record.specialty}`,
+          });
+        }}
         onApproveVerificationSync={(record) => {
           if (record.applicantType === 'univ_admin') {
             setPlatformUsers((prev) =>
