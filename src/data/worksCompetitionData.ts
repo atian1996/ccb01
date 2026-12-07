@@ -147,6 +147,7 @@ export interface WorksAttachmentItem {
   sizeLabel: string;
   ext: string;
   uploadedAt: string;
+  fileUrl?: string;
 }
 
 export interface WorksVersionRecord {
@@ -246,6 +247,7 @@ export interface WorksSchoolPromotionBatch {
   teamIds: string[];
   proofFileName: string;
   proofFileSize: string;
+  proofFileUrl?: string;
   status: 'pending' | 'approved' | 'rejected';
   rejectReason?: string;
   reviewedBy?: string;
@@ -1316,6 +1318,15 @@ export const INITIAL_WORKS_TEAMS: WorksTeamRecord[] = [
         ext: 'pdf',
         uploadedAt: '2026-10-27 15:32:00',
       },
+      {
+        id: 'watt-105',
+        slot: 'supplement',
+        name: 'LLM-GuardMesh系统架构与安全护栏拓扑图.png',
+        sizeBytes: 1850000,
+        sizeLabel: '1.8 MB',
+        ext: 'png',
+        uploadedAt: '2026-10-27 15:33:00',
+      },
     ],
     finalSupplementAttachments: [],
     versions: [
@@ -1762,10 +1773,10 @@ export const INITIAL_WORKS_TEAMS: WorksTeamRecord[] = [
       {
         id: 'watt-604',
         slot: 'supplement',
-        name: '软件著作权证书及实验室部署证明.pdf',
-        sizeBytes: 6100000,
-        sizeLabel: '5.8 MB',
-        ext: 'pdf',
+        name: '软件著作权证书及实验室部署证明扫描件.jpg',
+        sizeBytes: 3100000,
+        sizeLabel: '3.0 MB',
+        ext: 'jpg',
         uploadedAt: '2026-09-10 16:15:00',
       },
     ],
@@ -3215,6 +3226,15 @@ function buildSeedWorksTeam(spec: SeedTeamSpec): WorksTeamRecord {
       sizeBytes: 56000000,
       sizeLabel: '53.4 MB',
       ext: 'zip',
+      uploadedAt: submittedAt,
+    },
+    {
+      id: `${spec.id}-att4`,
+      slot: 'supplement',
+      name: `${shortWork}_系统总体安全架构图.png`,
+      sizeBytes: 2150000,
+      sizeLabel: '2.1 MB',
+      ext: 'png',
       uploadedAt: submittedAt,
     },
   ];
@@ -6157,7 +6177,7 @@ export const INITIAL_WORKS_PROMOTION_BATCHES: WorksSchoolPromotionBatch[] = [
     submittedBy: '电子科大竞赛办·李老师（高校管理员）',
     submittedAt: '2026-10-27 11:05:00',
     teamIds: ['wteam-llm-uestc-promo'],
-    proofFileName: '电子科技大学2026作品赛校内选拔晋级推荐公函.pdf',
+    proofFileName: '电子科技大学2026作品赛校内选拔晋级推荐公函（盖章扫描件）.jpg',
     proofFileSize: '1.7 MB',
     status: 'pending',
   },

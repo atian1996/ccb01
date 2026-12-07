@@ -36,6 +36,11 @@ import {
   FileSpreadsheet,
   GripVertical,
   UserMinus,
+  ExternalLink,
+  ZoomIn,
+  ZoomOut,
+  RotateCcw,
+  Image as ImageIcon,
 } from 'lucide-react';
 import {
   INITIAL_DIVISIONS,
@@ -91,6 +96,14 @@ import {
   type UnifiedPoolExpert,
 } from './WorksExpertAssignDrawer';
 import { WorksAssignmentDetailModal } from './WorksAssignmentDetailModal';
+import {
+  getAttachmentPreviewCategory,
+  isPreviewableAttachment,
+  buildMockPreviewImageDataUrl,
+  openDocumentPreviewInNewWindow,
+  resolveAttachmentExt,
+  type PreviewableAttachmentMeta,
+} from '../utils/attachmentPreview';
 
 interface AdminWorksRegistrationManagementProps {
   competitions: CompetitionCatalogItem[];
@@ -224,8 +237,19 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
   const [promoSelectMode, setPromoSelectMode] = useState<'auto' | 'manual'>('auto');
   const [promoCheckedIds, setPromoCheckedIds] = useState<string[]>([]);
   const [promoLeftCheckedIds, setPromoLeftCheckedIds] = useState<string[]>([]);
-  const [promoProofFile, setPromoProofFile] = useState<{ name: string; size: string } | null>(null);
+  const [promoProofFile, setPromoProofFile] = useState<{
+    name: string;
+    size: string;
+    fileUrl?: string;
+    ext?: string;
+  } | null>(null);
   const promoFileInputRef = useRef<HTMLInputElement | null>(null);
+  const [previewModalState, setPreviewModalState] = useState<{
+    kind: 'image' | 'video';
+    mediaUrl?: string;
+    meta: PreviewableAttachmentMeta;
+  } | null>(null);
+  const [previewZoom, setPreviewZoom] = useState<75 | 100 | 125 | 150>(100);
 
   // 秘书处 Tab 3：晋级名单初审
   const [viewingBatchModal, setViewingBatchModal] = useState<WorksSchoolPromotionBatch | null>(
@@ -663,24 +687,76 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
   };
 
   // 单个作品附件下载与一键打包下载
-  const handleDownloadSingleAttachment = (file: WorksAttachmentItem, teamName: string) => {
+  const handleDownloadPreviewMeta = (meta: PreviewableAttachmentMeta) => {
+    if (meta.fileUrl) {
+      const link = document.createElement('a');
+      link.href = meta.fileUrl;
+      link.download = meta.name;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      notify(`已开始下载附件：${meta.name}`);
+      return;
+    }
     const content = [
       `作品赛附件下载凭证`,
-      `所属队伍：${teamName}`,
-      `文件名称：${file.name}`,
-      `文件大小：${file.sizeLabel}`,
-      `上传时间：${file.uploadedAt}`,
-    ].join('\n');
+      meta.university ? `所属高校：${meta.university}` : '',
+      meta.teamName ? `所属队伍：${meta.teamName}` : '',
+      `文件名称：${meta.name}`,
+      `文件大小：${meta.sizeLabel || '—'}`,
+      `上传时间：${meta.uploadedAt || '—'}`,
+    ]
+      .filter(Boolean)
+      .join('\n');
     const blob = new Blob([content], { type: 'text/plain;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = file.name;
+    link.download = meta.name;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    notify(`已开始下载附件：${file.name}`);
+    notify(`已开始下载附件：${meta.name}`);
+  };
+
+  const handleDownloadSingleAttachment = (file: WorksAttachmentItem, teamName: string) => {
+    handleDownloadPreviewMeta({
+      name: file.name,
+      ext: file.ext,
+      sizeLabel: file.sizeLabel,
+      uploadedAt: file.uploadedAt,
+      fileUrl: file.fileUrl,
+      teamName,
+    });
+  };
+
+  // 统一附件预览入口：图片弹窗预览 / PDF与文档新窗口预览 / 视频弹窗预览
+  const handlePreviewAttachment = (meta: PreviewableAttachmentMeta) => {
+    const category = getAttachmentPreviewCategory(meta.name, meta.ext);
+    if (category === 'image') {
+      setPreviewZoom(100);
+      setPreviewModalState({
+        kind: 'image',
+        mediaUrl: meta.fileUrl || buildMockPreviewImageDataUrl(meta),
+        meta,
+      });
+      return;
+    }
+    if (category === 'document') {
+      openDocumentPreviewInNewWindow(meta);
+      notify(`已在新窗口打开预览：${meta.name}`);
+      return;
+    }
+    if (category === 'video') {
+      setPreviewModalState({
+        kind: 'video',
+        mediaUrl: meta.fileUrl,
+        meta,
+      });
+      return;
+    }
+    notify('当前附件格式（压缩包）暂不支持在线预览，请点击【下载】到本地查看。');
   };
 
   const handleBatchDownloadTeamAttachments = (team: WorksTeamRecord) => {
@@ -1509,6 +1585,7 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
       teamIds: promoCheckedIds,
       proofFileName: promoProofFile.name,
       proofFileSize: promoProofFile.size,
+      proofFileUrl: promoProofFile.fileUrl,
       status: 'pending',
     };
     onUpdatePromotionBatches([
@@ -2255,6 +2332,164 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
       ? worksTeams.find((t) => t.id === viewingWorkTeam.id) || viewingWorkTeam
       : null;
 
+    const renderAttachmentPreviewModal = () => {
+      if (!previewModalState) return null;
+      const { kind, mediaUrl, meta } = previewModalState;
+      const extUpper = (resolveAttachmentExt(meta.name, meta.ext) || 'FILE').toUpperCase();
+      const imageSizeClass =
+        previewZoom === 75
+          ? 'max-w-[70%] max-h-[54vh]'
+          : previewZoom === 125
+          ? 'w-[115%] max-w-none max-h-none'
+          : previewZoom === 150
+          ? 'w-[140%] max-w-none max-h-none'
+          : 'max-w-full max-h-[70vh]';
+
+      return (
+        <div
+          onClick={() => setPreviewModalState(null)}
+          className="fixed inset-0 z-[80] bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-2xl border border-slate-200 max-w-4xl w-full max-h-[92vh] flex flex-col overflow-hidden shadow-2xl"
+          >
+            <div className="px-5 py-3.5 bg-slate-900 text-white flex flex-wrap items-center justify-between gap-3 shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                {kind === 'image' ? (
+                  <ImageIcon className="w-4 h-4 text-sky-400 shrink-0" />
+                ) : (
+                  <Video className="w-4 h-4 text-sky-400 shrink-0" />
+                )}
+                <span className="px-2 py-0.5 rounded bg-[#0284C7] text-[10px] font-extrabold tracking-wide shrink-0">
+                  {extUpper}
+                </span>
+                <span className="text-xs sm:text-sm font-bold truncate">{meta.name}</span>
+                {meta.sizeLabel && (
+                  <span className="text-[11px] text-slate-400 font-mono-num shrink-0">
+                    ({meta.sizeLabel})
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                {kind === 'image' && (
+                  <div className="inline-flex items-center gap-1 bg-slate-800 rounded-lg p-1 border border-slate-700">
+                    <button
+                      type="button"
+                      disabled={previewZoom <= 75}
+                      onClick={() =>
+                        setPreviewZoom((z) =>
+                          z === 150 ? 125 : z === 125 ? 100 : 75
+                        )
+                      }
+                      className="p-1 rounded hover:bg-slate-700 disabled:opacity-35 text-slate-200 cursor-pointer"
+                      title="缩小"
+                    >
+                      <ZoomOut className="w-3.5 h-3.5" />
+                    </button>
+                    <span className="px-1.5 text-[11px] font-mono-num font-bold text-slate-200">
+                      {previewZoom}%
+                    </span>
+                    <button
+                      type="button"
+                      disabled={previewZoom >= 150}
+                      onClick={() =>
+                        setPreviewZoom((z) =>
+                          z === 75 ? 100 : z === 100 ? 125 : 150
+                        )
+                      }
+                      className="p-1 rounded hover:bg-slate-700 disabled:opacity-35 text-slate-200 cursor-pointer"
+                      title="放大"
+                    >
+                      <ZoomIn className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPreviewZoom(100)}
+                      className="p-1 rounded hover:bg-slate-700 text-slate-200 cursor-pointer"
+                      title="重置比例"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => handleDownloadPreviewMeta(meta)}
+                  className="px-3 py-1.5 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>下载</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreviewModalState(null)}
+                  className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-auto bg-slate-100 p-4 sm:p-6 flex items-center justify-center min-h-[340px]">
+              {kind === 'image' ? (
+                <img
+                  src={mediaUrl}
+                  alt={meta.name}
+                  className={`${imageSizeClass} object-contain rounded-xl shadow-lg bg-white border border-slate-200 transition-all`}
+                />
+              ) : mediaUrl ? (
+                <video
+                  src={mediaUrl}
+                  controls
+                  autoPlay
+                  className="w-full max-h-[68vh] rounded-xl bg-black shadow-lg"
+                />
+              ) : (
+                <div className="w-full max-w-2xl rounded-2xl bg-slate-900 text-white p-8 text-center space-y-4 border border-slate-700 shadow-xl">
+                  <div className="w-14 h-14 rounded-full bg-sky-500/20 border border-sky-400/40 flex items-center justify-center mx-auto">
+                    <Video className="w-7 h-7 text-sky-400" />
+                  </div>
+                  <div className="space-y-1">
+                    <div className="text-sm font-extrabold">{meta.name}</div>
+                    <div className="text-xs text-slate-400">
+                      {meta.teamName ? `${meta.teamName} · ` : ''}
+                      {meta.workTitle || '作品演示视频'}
+                    </div>
+                  </div>
+                  <p className="text-xs text-slate-300 leading-relaxed max-w-lg mx-auto">
+                    当前为平台示例视频条目，完整实机演示视频包（{meta.sizeLabel || '—'}）支持点击下方按钮下载查看；管理员在编辑弹窗中上传本地视频文件后即可在此直接播放。
+                  </p>
+                  <div className="pt-2">
+                    <button
+                      type="button"
+                      onClick={() => handleDownloadPreviewMeta(meta)}
+                      className="px-4 py-2 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>下载演示视频</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 shrink-0">
+              <span>
+                {meta.university ? `所属院校：${meta.university} · ` : ''}
+                {meta.teamName ? `队伍：${meta.teamName}` : '附件预览弹窗'}
+              </span>
+              <span className="font-mono-num">
+                {meta.uploadedAt ? `上传时间：${meta.uploadedAt}` : '支持点击空白处或右上角关闭'}
+              </span>
+            </div>
+          </div>
+        </div>
+      );
+    };
+
     // 申报晋级弹窗内的可选列表与自动勾选预览（含未晋级初赛以便重报）
     const eligiblePromoTeams = schoolReviewCandidates.filter(
       (t) =>
@@ -2589,29 +2824,77 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                         <div className="text-slate-400">未上传文件</div>
                       ) : (
                         <div className="space-y-1.5">
-                          {files.map((f) => (
-                            <div
-                              key={f.id}
-                              className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-white border border-slate-200"
-                            >
-                              <span className="font-semibold text-slate-800 truncate">{f.name}</span>
-                              <div className="flex items-center gap-2 shrink-0">
-                                <span className="font-mono-num text-[11px] text-slate-400">
-                                  {f.sizeLabel}
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    handleDownloadSingleAttachment(f, activeViewingWorkTeam.teamName)
-                                  }
-                                  className="px-2 py-0.5 rounded bg-sky-50 hover:bg-[#0284C7] text-[#0284C7] hover:text-white border border-sky-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors"
-                                >
-                                  <Download className="w-3 h-3" />
-                                  <span>下载</span>
-                                </button>
+                          {files.map((f) => {
+                            const previewCategory = getAttachmentPreviewCategory(f.name, f.ext);
+                            const canPreview = previewCategory !== 'unsupported';
+                            const isDocNewWin = previewCategory === 'document';
+                            const previewMeta: PreviewableAttachmentMeta = {
+                              name: f.name,
+                              ext: f.ext,
+                              sizeLabel: f.sizeLabel,
+                              uploadedAt: f.uploadedAt,
+                              fileUrl: f.fileUrl,
+                              slotLabel: m.label,
+                              teamName: activeViewingWorkTeam.teamName,
+                              university: activeViewingWorkTeam.university,
+                              workTitle: activeViewingWorkTeam.workTitle,
+                              workSummary: activeViewingWorkTeam.workSummary,
+                              workInnovation: activeViewingWorkTeam.workInnovation,
+                              propositionDirection: activeViewingWorkTeam.propositionDirection,
+                              kind: 'work_attachment',
+                            };
+                            return (
+                              <div
+                                key={f.id}
+                                className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-white border border-slate-200"
+                              >
+                                {canPreview ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => handlePreviewAttachment(previewMeta)}
+                                    title={isDocNewWin ? '点击在新窗口预览文档' : '点击打开弹窗预览'}
+                                    className="font-semibold text-slate-800 hover:text-[#0284C7] hover:underline truncate text-left cursor-pointer"
+                                  >
+                                    {f.name}
+                                  </button>
+                                ) : (
+                                  <span className="font-semibold text-slate-800 truncate">
+                                    {f.name}
+                                  </span>
+                                )}
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <span className="font-mono-num text-[11px] text-slate-400 mr-0.5">
+                                    {f.sizeLabel}
+                                  </span>
+                                  {canPreview && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handlePreviewAttachment(previewMeta)}
+                                      title={isDocNewWin ? '新窗口打开预览' : '打开弹窗预览'}
+                                      className="px-2 py-0.5 rounded bg-slate-100 hover:bg-[#0284C7] text-slate-700 hover:text-white border border-slate-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                                    >
+                                      {isDocNewWin ? (
+                                        <ExternalLink className="w-3 h-3" />
+                                      ) : (
+                                        <Eye className="w-3 h-3" />
+                                      )}
+                                      <span>预览</span>
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleDownloadSingleAttachment(f, activeViewingWorkTeam.teamName)
+                                    }
+                                    className="px-2 py-0.5 rounded bg-sky-50 hover:bg-[#0284C7] text-[#0284C7] hover:text-white border border-sky-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                                  >
+                                    <Download className="w-3 h-3" />
+                                    <span>下载</span>
+                                  </button>
+                                </div>
                               </div>
-                            </div>
-                          ))}
+                            );
+                          })}
                         </div>
                       )}
                     </div>
@@ -2625,29 +2908,75 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                     决赛补充材料（{activeViewingWorkTeam.finalSupplementAttachments.length} 个）
                   </div>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                    {activeViewingWorkTeam.finalSupplementAttachments.map((f) => (
-                      <div
-                        key={f.id}
-                        className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-white border border-emerald-200"
-                      >
-                        <span className="font-semibold text-slate-800 truncate">{f.name}</span>
-                        <div className="flex items-center gap-2 shrink-0">
-                          <span className="font-mono-num text-[11px] text-slate-400">
-                            {f.sizeLabel}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              handleDownloadSingleAttachment(f, activeViewingWorkTeam.teamName)
-                            }
-                            className="px-2 py-0.5 rounded bg-emerald-50 hover:bg-emerald-600 text-emerald-700 hover:text-white border border-emerald-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors"
-                          >
-                            <Download className="w-3 h-3" />
-                            <span>下载</span>
-                          </button>
+                    {activeViewingWorkTeam.finalSupplementAttachments.map((f) => {
+                      const previewCategory = getAttachmentPreviewCategory(f.name, f.ext);
+                      const canPreview = previewCategory !== 'unsupported';
+                      const isDocNewWin = previewCategory === 'document';
+                      const previewMeta: PreviewableAttachmentMeta = {
+                        name: f.name,
+                        ext: f.ext,
+                        sizeLabel: f.sizeLabel,
+                        uploadedAt: f.uploadedAt,
+                        fileUrl: f.fileUrl,
+                        slotLabel: '决赛补充材料',
+                        teamName: activeViewingWorkTeam.teamName,
+                        university: activeViewingWorkTeam.university,
+                        workTitle: activeViewingWorkTeam.workTitle,
+                        workSummary: activeViewingWorkTeam.workSummary,
+                        workInnovation: activeViewingWorkTeam.workInnovation,
+                        propositionDirection: activeViewingWorkTeam.propositionDirection,
+                        kind: 'work_attachment',
+                      };
+                      return (
+                        <div
+                          key={f.id}
+                          className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-white border border-emerald-200"
+                        >
+                          {canPreview ? (
+                            <button
+                              type="button"
+                              onClick={() => handlePreviewAttachment(previewMeta)}
+                              title={isDocNewWin ? '点击在新窗口预览文档' : '点击打开弹窗预览'}
+                              className="font-semibold text-slate-800 hover:text-emerald-700 hover:underline truncate text-left cursor-pointer"
+                            >
+                              {f.name}
+                            </button>
+                          ) : (
+                            <span className="font-semibold text-slate-800 truncate">{f.name}</span>
+                          )}
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <span className="font-mono-num text-[11px] text-slate-400 mr-0.5">
+                              {f.sizeLabel}
+                            </span>
+                            {canPreview && (
+                              <button
+                                type="button"
+                                onClick={() => handlePreviewAttachment(previewMeta)}
+                                title={isDocNewWin ? '新窗口打开预览' : '打开弹窗预览'}
+                                className="px-2 py-0.5 rounded bg-slate-100 hover:bg-emerald-600 text-slate-700 hover:text-white border border-slate-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                              >
+                                {isDocNewWin ? (
+                                  <ExternalLink className="w-3 h-3" />
+                                ) : (
+                                  <Eye className="w-3 h-3" />
+                                )}
+                                <span>预览</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleDownloadSingleAttachment(f, activeViewingWorkTeam.teamName)
+                              }
+                              className="px-2 py-0.5 rounded bg-emerald-50 hover:bg-emerald-600 text-emerald-700 hover:text-white border border-emerald-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                            >
+                              <Download className="w-3 h-3" />
+                              <span>下载</span>
+                            </button>
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               )}
@@ -2754,6 +3083,7 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
               </div>
             </div>
           )}
+          {renderAttachmentPreviewModal()}
         </div>
       );
     }
@@ -3665,13 +3995,39 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                                 </div>
                               </td>
                               <td className="py-3.5 px-4">
-                                <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-slate-700 font-semibold max-w-[260px]">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handlePreviewAttachment({
+                                      name: batch.proofFileName,
+                                      sizeLabel: batch.proofFileSize,
+                                      uploadedAt: batch.submittedAt,
+                                      fileUrl: batch.proofFileUrl,
+                                      university: batch.university,
+                                      teamName: batchTeams.map((bt) => bt.teamName).join('、'),
+                                      slotLabel: '校赛成绩单及晋级公章证明',
+                                      kind: 'proof_document',
+                                      extraLines: batchTeams.map(
+                                        (bt, i) =>
+                                          `第 ${bt.schoolRank ?? i + 1} 名：${bt.teamName} —— 《${bt.workTitle}》（${formatWorksTrackLabel(bt)}）`
+                                      ),
+                                    })
+                                  }
+                                  title={
+                                    getAttachmentPreviewCategory(batch.proofFileName) === 'document'
+                                      ? '点击在新窗口预览证明材料'
+                                      : '点击打开弹窗预览证明图片'
+                                  }
+                                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-50 hover:bg-sky-50 border border-slate-200 hover:border-sky-300 text-slate-700 hover:text-[#0284C7] font-semibold max-w-[260px] cursor-pointer transition-colors"
+                                >
                                   <Paperclip className="w-3.5 h-3.5 text-[#0284C7] shrink-0" />
-                                  <span className="truncate">{batch.proofFileName}</span>
+                                  <span className="truncate underline decoration-slate-300 underline-offset-2">
+                                    {batch.proofFileName}
+                                  </span>
                                   <span className="text-slate-400 font-mono-num shrink-0">
                                     ({batch.proofFileSize})
                                   </span>
-                                </div>
+                                </button>
                               </td>
                               <td className="py-3.5 px-4 whitespace-nowrap">
                                 <div className="font-bold text-slate-800">{batch.submittedBy}</div>
@@ -4840,6 +5196,7 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                             setPromoProofFile({
                               name: `${targetUniv}_2026作品赛校赛成绩单及公章证明.pdf`,
                               size: '2.6 MB',
+                              ext: 'pdf',
                             })
                           }
                           className="px-2.5 py-1.5 rounded-lg bg-sky-50 border border-sky-200 text-[#0284C7] font-bold cursor-pointer"
@@ -4857,6 +5214,8 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                             setPromoProofFile({
                               name: f.name,
                               size: `${(f.size / (1024 * 1024)).toFixed(2)} MB`,
+                              fileUrl: URL.createObjectURL(f),
+                              ext: resolveAttachmentExt(f.name),
                             });
                           }
                           e.target.value = '';
@@ -4865,17 +5224,68 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                       />
                     </div>
                     {promoProofFile ? (
-                      <div className="flex items-center justify-between px-3 py-2 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 font-bold">
-                        <span>
-                          已上传：{promoProofFile.name}（{promoProofFile.size}）
-                        </span>
+                      <div className="flex items-center justify-between gap-3 px-3 py-2 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 font-bold">
                         <button
                           type="button"
-                          onClick={() => setPromoProofFile(null)}
-                          className="text-red-600 hover:underline cursor-pointer"
+                          onClick={() =>
+                            handlePreviewAttachment({
+                              name: promoProofFile.name,
+                              ext: promoProofFile.ext,
+                              sizeLabel: promoProofFile.size,
+                              fileUrl: promoProofFile.fileUrl,
+                              university: targetUniv,
+                              teamName: rightSelectedTeams.map((t) => t.teamName).join('、'),
+                              slotLabel: '校赛成绩单及公章证明',
+                              kind: 'proof_document',
+                              extraLines: rightSelectedTeams.map(
+                                (t, i) =>
+                                  `校内第 ${i + 1} 名：${t.teamName} —— 《${t.workTitle}》（${getWorksTrackGroupKey(t)}）`
+                              ),
+                            })
+                          }
+                          className="truncate text-left hover:underline cursor-pointer"
                         >
-                          移除
+                          已上传：{promoProofFile.name}（{promoProofFile.size}）
                         </button>
+                        <div className="flex items-center gap-2.5 shrink-0">
+                          {isPreviewableAttachment(promoProofFile.name, promoProofFile.ext) && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handlePreviewAttachment({
+                                  name: promoProofFile.name,
+                                  ext: promoProofFile.ext,
+                                  sizeLabel: promoProofFile.size,
+                                  fileUrl: promoProofFile.fileUrl,
+                                  university: targetUniv,
+                                  teamName: rightSelectedTeams.map((t) => t.teamName).join('、'),
+                                  slotLabel: '校赛成绩单及公章证明',
+                                  kind: 'proof_document',
+                                  extraLines: rightSelectedTeams.map(
+                                    (t, i) =>
+                                      `校内第 ${i + 1} 名：${t.teamName} —— 《${t.workTitle}》（${getWorksTrackGroupKey(t)}）`
+                                  ),
+                                })
+                              }
+                              className="px-2.5 py-0.5 rounded bg-white hover:bg-[#0284C7] text-[#0284C7] hover:text-white border border-emerald-300 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                            >
+                              {getAttachmentPreviewCategory(promoProofFile.name, promoProofFile.ext) ===
+                              'document' ? (
+                                <ExternalLink className="w-3 h-3" />
+                              ) : (
+                                <Eye className="w-3 h-3" />
+                              )}
+                              <span>预览</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setPromoProofFile(null)}
+                            className="text-red-600 hover:underline cursor-pointer"
+                          >
+                            移除
+                          </button>
+                        </div>
                       </div>
                     ) : (
                       <div className="text-[11px] text-slate-500">
@@ -5080,18 +5490,78 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                     <h4 className="text-xs sm:text-sm font-extrabold text-slate-900">
                       二、校赛成绩单与证明材料
                     </h4>
-                    <div className="flex flex-wrap items-center justify-between gap-2 p-3.5 rounded-xl bg-slate-50 border border-slate-200">
-                      <span className="inline-flex items-center gap-2 font-bold text-slate-700">
-                        <Paperclip className="w-4 h-4 text-[#0284C7]" />
-                        <span>{viewingBatchModal.proofFileName}</span>
-                        <span className="text-slate-400 font-mono-num">
-                          ({viewingBatchModal.proofFileSize})
-                        </span>
-                      </span>
-                      <span className="text-slate-500 font-mono-num">
-                        申报时间：{viewingBatchModal.submittedAt}
-                      </span>
-                    </div>
+                    {(() => {
+                      const batchProofMeta: PreviewableAttachmentMeta = {
+                        name: viewingBatchModal.proofFileName,
+                        sizeLabel: viewingBatchModal.proofFileSize,
+                        uploadedAt: viewingBatchModal.submittedAt,
+                        fileUrl: viewingBatchModal.proofFileUrl,
+                        university: viewingBatchModal.university,
+                        teamName: batchTeams.map((bt) => bt.teamName).join('、'),
+                        slotLabel: '校赛成绩单及晋级公章证明',
+                        kind: 'proof_document',
+                        extraLines: batchTeams.map(
+                          (bt, i) =>
+                            `第 ${bt.schoolRank ?? i + 1} 名：${bt.teamName} —— 《${bt.workTitle}》（${formatWorksTrackLabel(bt)}）`
+                        ),
+                      };
+                      const proofCategory = getAttachmentPreviewCategory(
+                        viewingBatchModal.proofFileName
+                      );
+                      const canPreviewProof = proofCategory !== 'unsupported';
+                      const isProofDoc = proofCategory === 'document';
+                      return (
+                        <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <Paperclip className="w-4 h-4 text-[#0284C7] shrink-0" />
+                            {canPreviewProof ? (
+                              <button
+                                type="button"
+                                onClick={() => handlePreviewAttachment(batchProofMeta)}
+                                title={isProofDoc ? '点击在新窗口预览' : '点击打开弹窗预览'}
+                                className="font-bold text-slate-800 hover:text-[#0284C7] hover:underline truncate text-left cursor-pointer"
+                              >
+                                {viewingBatchModal.proofFileName}
+                              </button>
+                            ) : (
+                              <span className="font-bold text-slate-700 truncate">
+                                {viewingBatchModal.proofFileName}
+                              </span>
+                            )}
+                            <span className="text-slate-400 font-mono-num shrink-0">
+                              ({viewingBatchModal.proofFileSize})
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className="text-slate-500 font-mono-num mr-1">
+                              申报时间：{viewingBatchModal.submittedAt}
+                            </span>
+                            {canPreviewProof && (
+                              <button
+                                type="button"
+                                onClick={() => handlePreviewAttachment(batchProofMeta)}
+                                className="px-2.5 py-1 rounded-lg bg-white hover:bg-[#0284C7] text-[#0284C7] hover:text-white border border-sky-200 text-xs font-bold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                              >
+                                {isProofDoc ? (
+                                  <ExternalLink className="w-3.5 h-3.5" />
+                                ) : (
+                                  <Eye className="w-3.5 h-3.5" />
+                                )}
+                                <span>预览</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleDownloadPreviewMeta(batchProofMeta)}
+                              className="px-2.5 py-1 rounded-lg bg-sky-50 hover:bg-[#0284C7] text-[#0284C7] hover:text-white border border-sky-200 text-xs font-bold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                            >
+                              <Download className="w-3.5 h-3.5" />
+                              <span>下载</span>
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </div>
                 </div>
 
@@ -6215,10 +6685,12 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                             const f = e.target.files?.[0];
                             if (f) {
                               const ext = f.name.split('.').pop()?.toLowerCase() || 'pdf';
-                              const slot: WorksAttachmentSlot = ['mp4', 'mov', 'avi'].includes(ext)
+                              const slot: WorksAttachmentSlot = ['mp4', 'mov', 'avi', 'mkv', 'webm'].includes(ext)
                                 ? 'demoVideo'
-                                : ['zip', 'rar', '7z', 'gz'].includes(ext)
+                                : ['zip', 'rar', '7z', 'gz', 'tar'].includes(ext)
                                 ? 'codePackage'
+                                : ['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'svg'].includes(ext)
+                                ? 'supplement'
                                 : 'techDoc';
                               const item: WorksAttachmentItem = {
                                 id: `watt-edit-${Date.now()}`,
@@ -6228,6 +6700,7 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                                 sizeLabel: formatBytesReadable(f.size),
                                 ext,
                                 uploadedAt: '2026-10-28 17:38:00',
+                                fileUrl: URL.createObjectURL(f),
                               };
                               setEditingWorkTeam({
                                 ...editingWorkTeam,
@@ -6240,47 +6713,160 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                       </label>
                     </div>
                     <div className="space-y-2">
-                      {editingWorkTeam.attachments.map((att, idx) => (
-                        <div
-                          key={att.id}
-                          className="px-3 py-2 rounded-lg bg-white border border-slate-200 flex items-center justify-between gap-2"
-                        >
-                          <div className="flex items-center gap-2 min-w-0 flex-1">
-                            <Paperclip className="w-3.5 h-3.5 text-[#0284C7] shrink-0" />
-                            <input
-                              type="text"
-                              value={att.name}
-                              onChange={(e) =>
-                                setEditingWorkTeam({
-                                  ...editingWorkTeam,
-                                  attachments: editingWorkTeam.attachments.map((a, i) =>
-                                    i === idx ? { ...a, name: e.target.value } : a
-                                  ),
-                                })
-                              }
-                              className="flex-1 min-w-0 px-2 py-0.5 rounded border border-slate-200 font-semibold text-slate-800"
-                            />
-                            <span className="text-[11px] font-mono-num text-slate-400 shrink-0">
-                              {att.sizeLabel}
-                            </span>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setEditingWorkTeam({
-                                ...editingWorkTeam,
-                                attachments: editingWorkTeam.attachments.filter(
-                                  (_, i) => i !== idx
-                                ),
-                              })
-                            }
-                            className="text-red-600 hover:underline font-bold shrink-0 cursor-pointer"
+                      {editingWorkTeam.attachments.map((att, idx) => {
+                        const previewCategory = getAttachmentPreviewCategory(att.name, att.ext);
+                        const canPreview = previewCategory !== 'unsupported';
+                        const isDocNewWin = previewCategory === 'document';
+                        const previewMeta: PreviewableAttachmentMeta = {
+                          name: att.name,
+                          ext: att.ext,
+                          sizeLabel: att.sizeLabel,
+                          uploadedAt: att.uploadedAt,
+                          fileUrl: att.fileUrl,
+                          teamName: editingWorkTeam.teamName,
+                          university: editingWorkTeam.university,
+                          workTitle: editingWorkTeam.workTitle,
+                          workSummary: editingWorkTeam.workSummary,
+                          workInnovation: editingWorkTeam.workInnovation,
+                          propositionDirection: editingWorkTeam.propositionDirection,
+                          kind: 'work_attachment',
+                        };
+                        return (
+                          <div
+                            key={att.id}
+                            className="px-3 py-2 rounded-lg bg-white border border-slate-200 flex items-center justify-between gap-2"
                           >
-                            移除
-                          </button>
-                        </div>
-                      ))}
+                            <div className="flex items-center gap-2 min-w-0 flex-1">
+                              <Paperclip className="w-3.5 h-3.5 text-[#0284C7] shrink-0" />
+                              <input
+                                type="text"
+                                value={att.name}
+                                onChange={(e) =>
+                                  setEditingWorkTeam({
+                                    ...editingWorkTeam,
+                                    attachments: editingWorkTeam.attachments.map((a, i) =>
+                                      i === idx ? { ...a, name: e.target.value } : a
+                                    ),
+                                  })
+                                }
+                                className="flex-1 min-w-0 px-2 py-0.5 rounded border border-slate-200 font-semibold text-slate-800"
+                              />
+                              <span className="text-[11px] font-mono-num text-slate-400 shrink-0">
+                                {att.sizeLabel}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-2 shrink-0">
+                              {canPreview && (
+                                <button
+                                  type="button"
+                                  onClick={() => handlePreviewAttachment(previewMeta)}
+                                  title={isDocNewWin ? '新窗口打开预览' : '打开弹窗预览'}
+                                  className="px-2 py-0.5 rounded bg-sky-50 hover:bg-[#0284C7] text-[#0284C7] hover:text-white border border-sky-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                                >
+                                  {isDocNewWin ? (
+                                    <ExternalLink className="w-3 h-3" />
+                                  ) : (
+                                    <Eye className="w-3 h-3" />
+                                  )}
+                                  <span>预览</span>
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setEditingWorkTeam({
+                                    ...editingWorkTeam,
+                                    attachments: editingWorkTeam.attachments.filter(
+                                      (_, i) => i !== idx
+                                    ),
+                                  })
+                                }
+                                className="text-red-600 hover:underline font-bold cursor-pointer"
+                              >
+                                移除
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
+
+                    {editingWorkTeam.finalSupplementAttachments.length > 0 && (
+                      <div className="pt-2 border-t border-slate-200 space-y-2">
+                        <div className="text-[11px] font-bold text-emerald-700">
+                          决赛补充材料（{editingWorkTeam.finalSupplementAttachments.length} 个）
+                        </div>
+                        <div className="space-y-1.5">
+                          {editingWorkTeam.finalSupplementAttachments.map((att, idx) => {
+                            const previewCategory = getAttachmentPreviewCategory(att.name, att.ext);
+                            const canPreview = previewCategory !== 'unsupported';
+                            const isDocNewWin = previewCategory === 'document';
+                            const previewMeta: PreviewableAttachmentMeta = {
+                              name: att.name,
+                              ext: att.ext,
+                              sizeLabel: att.sizeLabel,
+                              uploadedAt: att.uploadedAt,
+                              fileUrl: att.fileUrl,
+                              slotLabel: '决赛补充材料',
+                              teamName: editingWorkTeam.teamName,
+                              university: editingWorkTeam.university,
+                              workTitle: editingWorkTeam.workTitle,
+                              workSummary: editingWorkTeam.workSummary,
+                              workInnovation: editingWorkTeam.workInnovation,
+                              propositionDirection: editingWorkTeam.propositionDirection,
+                              kind: 'work_attachment',
+                            };
+                            return (
+                              <div
+                                key={att.id}
+                                className="px-3 py-2 rounded-lg bg-emerald-50/50 border border-emerald-200 flex items-center justify-between gap-2"
+                              >
+                                <div className="flex items-center gap-2 min-w-0 flex-1">
+                                  <Paperclip className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                                  <span className="font-semibold text-slate-800 truncate">
+                                    {att.name}
+                                  </span>
+                                  <span className="text-[11px] font-mono-num text-slate-400 shrink-0">
+                                    {att.sizeLabel}
+                                  </span>
+                                </div>
+                                <div className="flex items-center gap-2 shrink-0">
+                                  {canPreview && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handlePreviewAttachment(previewMeta)}
+                                      className="px-2 py-0.5 rounded bg-white hover:bg-emerald-600 text-emerald-700 hover:text-white border border-emerald-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                                    >
+                                      {isDocNewWin ? (
+                                        <ExternalLink className="w-3 h-3" />
+                                      ) : (
+                                        <Eye className="w-3 h-3" />
+                                      )}
+                                      <span>预览</span>
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setEditingWorkTeam({
+                                        ...editingWorkTeam,
+                                        finalSupplementAttachments:
+                                          editingWorkTeam.finalSupplementAttachments.filter(
+                                            (_, i) => i !== idx
+                                          ),
+                                      })
+                                    }
+                                    className="text-red-600 hover:underline font-bold cursor-pointer"
+                                  >
+                                    移除
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </section>
               </div>
@@ -6453,6 +7039,7 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
             </div>
           </div>
         )}
+        {renderAttachmentPreviewModal()}
       </div>
     );
   }
