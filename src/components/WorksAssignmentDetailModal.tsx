@@ -4,6 +4,8 @@ import {
   Ban,
   CheckCircle2,
   Clock,
+  FileCheck2,
+  History,
   Lock,
   MessageSquare,
   Plus,
@@ -19,12 +21,14 @@ import type { AuditLogEntry } from './AuthAndUserCenter';
 import type { ExpertCertApplicationRecord } from '../data/expertAndReviewData';
 import {
   computeExpertReviewSummary,
+  getLatestWorksVersion,
   type WorksExpertScoreRecord,
   type WorksRegistrationConfig,
   type WorksTeamRecord,
 } from '../data/worksCompetitionData';
 import {
   buildUnifiedExpertPool,
+  calcWorksExpertMatchDetail,
   type UnifiedPoolExpert,
 } from './WorksExpertAssignDrawer';
 
@@ -78,6 +82,7 @@ export const WorksAssignmentDetailModal: React.FC<WorksAssignmentDetailModalProp
   const [selectedNewExpertId, setSelectedNewExpertId] = useState<string>('');
   const [actionReason, setActionReason] = useState('');
   const [pickerError, setPickerError] = useState<string | null>(null);
+  const [showVersionHistory, setShowVersionHistory] = useState(false);
 
   const allPoolExperts = useMemo(
     () => buildUnifiedExpertPool(expertCertRecords, allEventTeams, stage),
@@ -86,6 +91,7 @@ export const WorksAssignmentDetailModal: React.FC<WorksAssignmentDetailModalProp
 
   if (!isOpen || !team) return null;
 
+  const latestVersion = getLatestWorksVersion(team);
   const records =
     stage === 'school' ? team.schoolAssignedExperts : team.prelimAssignedExperts;
   const summary = computeExpertReviewSummary(records);
@@ -94,12 +100,12 @@ export const WorksAssignmentDetailModal: React.FC<WorksAssignmentDetailModalProp
   const assignedIdSet = new Set(records.map((r) => r.expertId));
   const isFrozen = isFinalistListPublished;
 
-  // 构建可选候选专家列表（自动过滤已分配给该作品的专家）
+  // 构建可选候选专家列表（自动过滤已分配给该作品的专家；校赛严格限定本校专家）
   const candidateExperts = allPoolExperts
     .filter((exp) => {
       if (assignedIdSet.has(exp.id)) return false;
       if (stage === 'school' && exp.university !== team.university) {
-        // 校赛优先展示本校，但也允许超管看到跨校（不硬隐藏，优先排序）
+        return false;
       }
       if (!pickerSearch.trim()) return true;
       const q = pickerSearch.trim().toLowerCase();
@@ -121,10 +127,9 @@ export const WorksAssignmentDetailModal: React.FC<WorksAssignmentDetailModalProp
         const bConflict = b.university === team.university ? 1 : 0;
         if (aConflict !== bConflict) return aConflict - bConflict;
       }
-      const dir = team.propositionDirection || '';
-      const aMatch = a.keywords.some((k) => dir && (k.includes(dir) || dir.includes(k))) ? 1 : 0;
-      const bMatch = b.keywords.some((k) => dir && (k.includes(dir) || dir.includes(k))) ? 1 : 0;
-      if (bMatch !== aMatch) return bMatch - aMatch;
+      const matchA = calcWorksExpertMatchDetail(a, team, activeConfig).score;
+      const matchB = calcWorksExpertMatchDetail(b, team, activeConfig).score;
+      if (matchB !== matchA) return matchB - matchA;
       return a.existingTaskCount - b.existingTaskCount;
     });
 
@@ -191,6 +196,12 @@ export const WorksAssignmentDetailModal: React.FC<WorksAssignmentDetailModalProp
     );
     if (!chosen) {
       setPickerError('请先从推荐列表中选择一位新专家。');
+      return;
+    }
+    if (stage === 'school' && chosen.university !== team.university) {
+      setPickerError(
+        `校赛范围拦截：专家【${chosen.name}（${chosen.university}）】不属于队伍所属高校「${team.university}」，校内评审仅可选本校专家！`
+      );
       return;
     }
     if (stage === 'prelim' && chosen.university === team.university) {
@@ -277,6 +288,12 @@ export const WorksAssignmentDetailModal: React.FC<WorksAssignmentDetailModalProp
     const chosen = allPoolExperts.find((e) => e.id === selectedNewExpertId);
     if (!chosen) {
       setPickerError('请先选择一位要增派的专家。');
+      return;
+    }
+    if (stage === 'school' && chosen.university !== team.university) {
+      setPickerError(
+        `校赛范围拦截：专家【${chosen.name}（${chosen.university}）】不属于队伍所属高校「${team.university}」，校内评审仅可增派本校专家！`
+      );
       return;
     }
     if (stage === 'prelim' && chosen.university === team.university) {
@@ -395,8 +412,18 @@ export const WorksAssignmentDetailModal: React.FC<WorksAssignmentDetailModalProp
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
             {/* 基本信息卡片 */}
             <div className="lg:col-span-7 p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
-              <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
-                作品与队伍基本信息
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                  作品与队伍基本信息
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowVersionHistory(true)}
+                  className="px-2.5 py-1 rounded-lg bg-white hover:bg-sky-50 text-[#0284C7] border border-sky-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <History className="w-3.5 h-3.5" />
+                  <span>修改记录（{team.versions.length}）</span>
+                </button>
               </div>
               <div className="text-sm font-extrabold text-slate-900">{team.workTitle}</div>
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-slate-600 pt-1">
@@ -411,6 +438,32 @@ export const WorksAssignmentDetailModal: React.FC<WorksAssignmentDetailModalProp
                   <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 font-bold">
                     {team.propositionDirection || '自由作品赛'}
                   </span>
+                </span>
+              </div>
+              <div className="pt-2 mt-1 border-t border-slate-200/80 grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-[11px] text-slate-600">
+                <span>
+                  当前版本：
+                  <strong className="font-mono-num text-[#0369A1]">
+                    {latestVersion?.version || 'V1.0'}
+                  </strong>
+                </span>
+                <span>
+                  提交时间戳：
+                  <strong className="font-mono-num text-slate-800">
+                    {latestVersion?.submittedAt || team.submittedAt || '—'}
+                  </strong>
+                </span>
+                <span className="truncate">
+                  提交编号：
+                  <strong className="font-mono-num text-slate-800">
+                    {latestVersion?.submissionCode || '—'}
+                  </strong>
+                </span>
+                <span className="truncate">
+                  电子回执：
+                  <strong className="font-mono-num text-emerald-700">
+                    {latestVersion?.receiptNo || '—'}
+                  </strong>
                 </span>
               </div>
             </div>
@@ -826,14 +879,7 @@ export const WorksAssignmentDetailModal: React.FC<WorksAssignmentDetailModalProp
                     const isSameSchoolConflict =
                       stage === 'prelim' && exp.university === team.university;
                     const isSelected = selectedNewExpertId === exp.id;
-                    const isDirMatch = Boolean(
-                      team.propositionDirection &&
-                        exp.keywords.some(
-                          (k) =>
-                            k.includes(team.propositionDirection || '') ||
-                            (team.propositionDirection || '').includes(k)
-                        )
-                    );
+                    const matchDetail = calcWorksExpertMatchDetail(exp, team, activeConfig);
 
                     return (
                       <button
@@ -863,9 +909,9 @@ export const WorksAssignmentDetailModal: React.FC<WorksAssignmentDetailModalProp
                             <span className="text-[#0369A1] font-bold">
                               （{exp.university}）
                             </span>
-                            {isDirMatch && (
+                            {matchDetail.score > 0 && (
                               <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">
-                                方向匹配
+                                {matchDetail.label || '关键词匹配'}
                               </span>
                             )}
                           </div>
@@ -1063,6 +1109,124 @@ export const WorksAssignmentDetailModal: React.FC<WorksAssignmentDetailModalProp
                   确认移除
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================
+          子弹窗 D：作品版本回执与修改记录弹窗
+         ======================================================================== */}
+      {showVersionHistory && (
+        <div className="fixed inset-0 z-[65] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 max-w-2xl w-full overflow-hidden shadow-2xl flex flex-col max-h-[85vh]">
+            <div className="px-6 py-4 bg-slate-900 text-white font-bold text-sm flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <FileCheck2 className="w-4 h-4 text-sky-400 shrink-0" />
+                <span className="truncate">
+                  作品版本回执与修改记录（{team.versions.length} 次）
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowVersionHistory(false)}
+                className="text-white/80 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-6 overflow-y-auto space-y-3 text-xs">
+              {team.versions.length === 0 ? (
+                <div className="py-10 text-center text-slate-400">暂无正式提交或修改记录</div>
+              ) : (
+                [...team.versions].reverse().map((v, idx) => (
+                  <div
+                    key={`${v.version}-${v.submittedAt}-${idx}`}
+                    className={`rounded-xl border p-4 space-y-2 ${
+                      idx === 0
+                        ? 'bg-sky-50/70 border-sky-200'
+                        : 'bg-slate-50/70 border-slate-200'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="px-2 py-0.5 rounded bg-[#0284C7] text-white font-mono-num font-bold text-[11px]">
+                          {v.version}
+                        </span>
+                        {idx === 0 && (
+                          <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-700 font-bold text-[10px]">
+                            最新版本
+                          </span>
+                        )}
+                        <span className="font-bold text-slate-900">
+                          {v.actionLabel || '作品提交'}
+                        </span>
+                      </div>
+                      <span className="font-mono-num text-[11px] text-slate-500">
+                        {v.submittedAt}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px] bg-white rounded-lg border border-slate-200/80 px-3 py-2">
+                      <div>
+                        <span className="text-slate-400">提交编号：</span>
+                        <span className="font-mono-num font-bold text-slate-800 break-all">
+                          {v.submissionCode || '—'}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-slate-400">电子回执：</span>
+                        <span className="font-mono-num font-bold text-emerald-700 break-all">
+                          {v.receiptNo || '—'}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-slate-400">操作人：</span>
+                        <span className="font-semibold text-slate-800">
+                          {v.operatorName || team.captainName}
+                        </span>
+                      </div>
+                    </div>
+
+                    {v.workTitle && (
+                      <div className="text-[11px] text-slate-700">
+                        <span className="text-slate-400">版本作品名称：</span>
+                        <span className="font-semibold text-slate-900">{v.workTitle}</span>
+                      </div>
+                    )}
+
+                    <div className="text-[11px] text-slate-600 leading-relaxed">
+                      <span className="text-slate-400">变更说明：</span>
+                      {v.changeDetails && v.changeDetails.length > 0
+                        ? v.changeDetails.join('；')
+                        : v.summary}
+                    </div>
+
+                    {v.attachmentNames && v.attachmentNames.length > 0 && (
+                      <div className="text-[11px] text-slate-500 flex flex-wrap gap-1.5 pt-0.5">
+                        <span className="text-slate-400">版本附件：</span>
+                        {v.attachmentNames.map((name, aIdx) => (
+                          <span
+                            key={aIdx}
+                            className="px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-700 font-medium"
+                          >
+                            {name}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+            <div className="px-6 py-3.5 bg-slate-50 border-t border-slate-200 flex justify-end shrink-0">
+              <button
+                type="button"
+                onClick={() => setShowVersionHistory(false)}
+                className="px-5 py-2 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold cursor-pointer"
+              >
+                关闭
+              </button>
             </div>
           </div>
         </div>

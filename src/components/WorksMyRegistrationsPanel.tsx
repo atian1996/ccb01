@@ -18,7 +18,8 @@ import {
   Clock,
   ShieldCheck,
   X,
-  Plus,
+  FileCheck2,
+  CalendarClock,
 } from 'lucide-react';
 import type { CompetitionCatalogItem } from '../data/competitionData';
 import type { UserProfileData } from './AuthAndUserCenter';
@@ -33,9 +34,15 @@ import {
   formatWorksTrackLabel,
   formatBytesReadable,
   resolveWorksAuditStages,
+  getWorksCurrentDateTimeString,
+  resolveFinalistModifyDeadline,
+  isBeforeFinalistModifyDeadline,
+  createWorksSubmissionVersionRecord,
+  getLatestWorksVersion,
   type WorksRegistrationConfig,
   type WorksTeamRecord,
   type WorksAttachmentItem,
+  type WorksAttachmentSlot,
 } from '../data/worksCompetitionData';
 
 interface WorksMyRegistrationsPanelProps {
@@ -63,15 +70,25 @@ export const WorksMyRegistrationsPanel: React.FC<WorksMyRegistrationsPanelProps>
   const [disbandConfirmTeam, setDisbandConfirmTeam] = useState<WorksTeamRecord | null>(null);
   const [finalSupplementModalTeam, setFinalSupplementModalTeam] =
     useState<WorksTeamRecord | null>(null);
+  const [suppWorkTitle, setSuppWorkTitle] = useState('');
+  const [suppWorkSummary, setSuppWorkSummary] = useState('');
+  const [suppWorkInnovation, setSuppWorkInnovation] = useState('');
+  const [suppAttachments, setSuppAttachments] = useState<WorksAttachmentItem[]>([]);
+  const [suppError, setSuppError] = useState<string | null>(null);
+  const [suppConfirmOpen, setSuppConfirmOpen] = useState(false);
+  const [historyModalTeam, setHistoryModalTeam] = useState<WorksTeamRecord | null>(null);
   const [declineModalTeam, setDeclineModalTeam] = useState<WorksTeamRecord | null>(null);
   const [declineReason, setDeclineReason] = useState('');
   const [toastMsg, setToastMsg] = useState<string | null>(null);
-  const finalUploadRef = useRef<HTMLInputElement | null>(null);
+  const suppSlotInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
 
   const triggerToast = (msg: string) => {
     setToastMsg(msg);
-    setTimeout(() => setToastMsg((prev) => (prev === msg ? null : prev)), 3200);
+    setTimeout(() => setToastMsg((prev) => (prev === msg ? null : prev)), 4200);
   };
+
+  const getTeamWorksConfig = (competitionId: string) =>
+    worksConfigs.find((c) => c.eventId === competitionId) || null;
 
   // 严格校验仅展示【作品赛】赛事记录，防止与防护赛数据混杂
   const isWorksCompetition = (competitionId: string) => {
@@ -80,8 +97,15 @@ export const WorksMyRegistrationsPanel: React.FC<WorksMyRegistrationsPanelProps>
     return true;
   };
 
-  const resolveRegEndTime = (competitionId: string): string => {
+  const resolveRegEndTime = (competitionId: string, university?: string): string => {
     const cfg = worksConfigs.find((c) => c.eventId === competitionId);
+    const schoolOverride =
+      university && cfg?.schoolRegDeadlinesByUni?.[university]
+        ? cfg.schoolRegDeadlinesByUni[university]
+        : '';
+    if (schoolOverride) {
+      return schoolOverride.replace('T', ' ');
+    }
     if (cfg?.regEndTime) {
       return cfg.regEndTime.replace('T', ' ');
     }
@@ -112,16 +136,49 @@ export const WorksMyRegistrationsPanel: React.FC<WorksMyRegistrationsPanelProps>
         (Boolean(currentUser.phone) && m.phone === currentUser.phone)
     );
 
-  const myCreatedTeams = worksTeams.filter(
-    (t) => t.status !== 'disbanded' && isWorksCompetition(t.competitionId) && isCaptainOf(t)
-  );
-  const myParticipatedTeams = worksTeams.filter(
-    (t) =>
-      t.status !== 'disbanded' &&
-      isWorksCompetition(t.competitionId) &&
-      !isCaptainOf(t) &&
-      Boolean(findMyMembership(t))
-  );
+  const getWorksRegistrationSortOrder = (team: WorksTeamRecord): number => {
+    switch (team.status) {
+      case 'draft':
+        return 10; // 1. 组建中
+      case 'inviting':
+        return 20; // 2. 邀请中
+      case 'pending_review':
+        return 30; // 3. 已提交
+      case 'rejected':
+        return 40; // 4. 已驳回
+      case 'school_reviewing':
+        return 50; // 5. 校内评审中
+      case 'not_promoted_prelim':
+        return 60; // 6. 未晋级初赛
+      case 'pending_promotion':
+        // 7. 待秘书处初审：待初审在前，初审驳回在后
+        return team.secretariatAuditStatus === 'rejected' ? 71 : 70;
+      case 'prelim_reviewing':
+        return 80; // 8. 初赛评审中
+      case 'eliminated':
+        return 90; // 9. 止步初赛
+      case 'finalist':
+        return 100; // 10. 已晋级决赛
+      default:
+        return 999;
+    }
+  };
+
+  const myCreatedTeams = worksTeams
+    .filter(
+      (t) => t.status !== 'disbanded' && isWorksCompetition(t.competitionId) && isCaptainOf(t)
+    )
+    .sort((a, b) => getWorksRegistrationSortOrder(a) - getWorksRegistrationSortOrder(b));
+  const myParticipatedTeams = worksTeams
+    .filter(
+      (t) =>
+        t.status !== 'disbanded' &&
+        t.status !== 'draft' &&
+        isWorksCompetition(t.competitionId) &&
+        !isCaptainOf(t) &&
+        Boolean(findMyMembership(t))
+    )
+    .sort((a, b) => getWorksRegistrationSortOrder(a) - getWorksRegistrationSortOrder(b));
 
   const activeDetailTeam = selectedTeamId
     ? worksTeams.find(
@@ -145,97 +202,194 @@ export const WorksMyRegistrationsPanel: React.FC<WorksMyRegistrationsPanelProps>
     setDisbandConfirmTeam(null);
   };
 
-  // 上传决赛补充材料（支持新增与移除补充附件，原初赛作品文件锁定不可改动）
-  const handleFinalSupplementUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (!finalSupplementModalTeam) return;
+  // 打开晋级决赛【补充修改】弹窗（校验作品修改截止时间，并默认加载最新版作品信息与 4 类附件）
+  const handleOpenFinalSupplementModal = (team: WorksTeamRecord) => {
+    const cfg = getTeamWorksConfig(team.competitionId);
+    const deadline = resolveFinalistModifyDeadline(cfg);
+    if (!isBeforeFinalistModifyDeadline(cfg)) {
+      triggerToast(`已超过作品修改截止时间（${deadline}），当前不可再修改作品信息。`);
+      return;
+    }
+    setSuppWorkTitle(team.workTitle || '');
+    setSuppWorkSummary(team.workSummary || '');
+    setSuppWorkInnovation(team.workInnovation || '');
+    setSuppAttachments((team.attachments || []).map((a) => ({ ...a })));
+    setSuppError(null);
+    setSuppConfirmOpen(false);
+    setFinalSupplementModalTeam(team);
+  };
+
+  const handleSuppSlotFileChange = (
+    slot: Exclude<WorksAttachmentSlot, 'finalSupplement'>,
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
+    setSuppError(null);
 
-    const now = new Date();
-    const ts = `2026-10-28 ${String(now.getHours()).padStart(2, '0')}:${String(
-      now.getMinutes()
-    ).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
+    const slotMeta = WORKS_ATTACHMENT_SLOTS_META.find((m) => m.slot === slot)!;
+    const ts = getWorksCurrentDateTimeString();
+    const added: WorksAttachmentItem[] = [];
 
-    const newAtts: WorksAttachmentItem[] = Array.from(files).map((file, i) => {
+    for (const file of Array.from(files)) {
       const extMatch = file.name.toLowerCase().match(/\.([a-z0-9]+)$/);
-      return {
-        id: `wfin-${Date.now()}-${i}`,
-        slot: 'finalSupplement',
+      const ext = extMatch ? extMatch[1] : '';
+      if (!ext || !slotMeta.acceptExts.includes(ext)) {
+        setSuppError(
+          `格式校验失败：【${slotMeta.label}】仅支持 ${slotMeta.acceptExts
+            .map((x) => `.${x}`)
+            .join(' / ')} 格式，文件「${file.name}」不被允许。`
+        );
+        continue;
+      }
+      const sizeBytes = Math.max(file.size, 1024 * 256);
+      added.push({
+        id: `watt-fin-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        slot,
         name: file.name,
-        sizeBytes: Math.max(file.size, 1024 * 128),
-        sizeLabel: formatBytesReadable(Math.max(file.size, 1024 * 128)),
-        ext: extMatch ? extMatch[1] : 'file',
+        sizeBytes,
+        sizeLabel: formatBytesReadable(sizeBytes),
+        ext,
         uploadedAt: ts,
-      };
-    });
+        fileUrl: URL.createObjectURL(file),
+      });
+    }
 
-    onUpdateWorksTeams(
-      worksTeams.map((t) =>
-        t.id === finalSupplementModalTeam.id
-          ? {
-              ...t,
-              finalSupplementAttachments: [
-                ...(t.finalSupplementAttachments || []),
-                ...newAtts,
-              ],
-              updatedAt: ts,
-            }
-          : t
-      )
-    );
-    triggerToast(`已成功新增 ${newAtts.length} 份决赛补充材料（原有初赛作品文件保持锁定未修改）。`);
+    if (added.length > 0) {
+      setSuppAttachments((prev) => [...prev, ...added]);
+    }
     e.target.value = '';
   };
 
-  const handleDemoAddFinalSupplement = () => {
+  const handleDemoReplaceSuppSlot = (slot: Exclude<WorksAttachmentSlot, 'finalSupplement'>) => {
+    const ts = getWorksCurrentDateTimeString();
+    const baseTitle = (suppWorkTitle.trim() || '决赛作品').slice(0, 20);
+    const verNext = (finalSupplementModalTeam?.versions?.length || 0) + 1;
+    const demoMap: Record<
+      Exclude<WorksAttachmentSlot, 'finalSupplement'>,
+      { name: string; sizeBytes: number; ext: string }
+    > = {
+      techDoc: {
+        name: `${baseTitle}_决赛更新版技术方案_V${verNext}.pdf`,
+        sizeBytes: 16400000,
+        ext: 'pdf',
+      },
+      demoVideo: {
+        name: `${baseTitle}_决赛实机演示录像_V${verNext}.mp4`,
+        sizeBytes: 245000000,
+        ext: 'mp4',
+      },
+      codePackage: {
+        name: `${baseTitle}_final_v${verNext}.zip`,
+        sizeBytes: 98000000,
+        ext: 'zip',
+      },
+      supplement: {
+        name: `${baseTitle}_决赛答辩PPT及佐证材料_V${verNext}.pptx`,
+        sizeBytes: 22600000,
+        ext: 'pptx',
+      },
+    };
+    const spec = demoMap[slot];
+    const newFile: WorksAttachmentItem = {
+      id: `watt-fin-demo-${Date.now()}-${slot}`,
+      slot,
+      name: spec.name,
+      sizeBytes: spec.sizeBytes,
+      sizeLabel: formatBytesReadable(spec.sizeBytes),
+      ext: spec.ext,
+      uploadedAt: ts,
+    };
+    setSuppAttachments((prev) => [...prev.filter((f) => f.slot !== slot), newFile]);
+    setSuppError(null);
+  };
+
+  const handleRequestSubmitFinalModify = () => {
+    if (!finalSupplementModalTeam) return;
+    const cfg = getTeamWorksConfig(finalSupplementModalTeam.competitionId);
+    const deadline = resolveFinalistModifyDeadline(cfg);
+    if (!isBeforeFinalistModifyDeadline(cfg)) {
+      setSuppError(`已超过作品修改截止时间（${deadline}），无法继续提交修改。`);
+      return;
+    }
+    if (!suppWorkTitle.trim()) {
+      setSuppError('请填写作品名称（60字以内）。');
+      return;
+    }
+    if (!suppWorkSummary.trim()) {
+      setSuppError('请填写作品简介（500字以内）。');
+      return;
+    }
+    if (!suppWorkInnovation.trim()) {
+      setSuppError('请填写核心创新点。');
+      return;
+    }
+    const missingRequired = WORKS_ATTACHMENT_SLOTS_META.filter(
+      (m) => m.required && !suppAttachments.some((a) => a.slot === m.slot)
+    );
+    if (missingRequired.length > 0) {
+      setSuppError(
+        `以下必传作品附件槽位不能为空：${missingRequired.map((m) => m.label).join('、')}。`
+      );
+      return;
+    }
+    setSuppError(null);
+    setSuppConfirmOpen(true);
+  };
+
+  const handleConfirmFinalModifySubmit = () => {
     if (!finalSupplementModalTeam) return;
     const currentTeam =
       worksTeams.find((t) => t.id === finalSupplementModalTeam.id) || finalSupplementModalTeam;
-    const ts = '2026-10-28 16:45:00';
-    const demoFile: WorksAttachmentItem = {
-      id: `wfin-demo-${Date.now()}`,
-      slot: 'finalSupplement',
-      name: `全国总决赛补充演示PPT与现场答辩讲稿_${
-        (currentTeam.finalSupplementAttachments?.length || 0) + 1
-      }.pptx`,
-      sizeBytes: 19400000,
-      sizeLabel: '18.5 MB',
-      ext: 'pptx',
-      uploadedAt: ts,
-    };
+    const cfg = getTeamWorksConfig(currentTeam.competitionId);
+    const deadline = resolveFinalistModifyDeadline(cfg);
+    if (!isBeforeFinalistModifyDeadline(cfg)) {
+      setSuppConfirmOpen(false);
+      setSuppError(`已超过作品修改截止时间（${deadline}），无法提交修改。`);
+      return;
+    }
+
+    const ts = getWorksCurrentDateTimeString();
+    const newVersion = createWorksSubmissionVersionRecord({
+      teamId: currentTeam.id,
+      prevVersions: currentTeam.versions || [],
+      submittedAt: ts,
+      actionType: 'finalist_modify',
+      operatorName: currentUser.name || currentTeam.captainName,
+      workTitle: suppWorkTitle.trim(),
+      workSummary: suppWorkSummary.trim(),
+      workInnovation: suppWorkInnovation.trim(),
+      attachments: suppAttachments,
+      previousSnapshot: {
+        workTitle: currentTeam.workTitle,
+        workSummary: currentTeam.workSummary,
+        workInnovation: currentTeam.workInnovation,
+        attachments: currentTeam.attachments,
+      },
+    });
+
     onUpdateWorksTeams(
       worksTeams.map((t) =>
         t.id === currentTeam.id
           ? {
               ...t,
-              finalSupplementAttachments: [
-                ...(t.finalSupplementAttachments || []),
-                demoFile,
-              ],
+              workTitle: suppWorkTitle.trim(),
+              workSummary: suppWorkSummary.trim(),
+              workInnovation: suppWorkInnovation.trim(),
+              attachments: suppAttachments.map((a) => ({ ...a })),
+              versions: [...(t.versions || []), newVersion],
+              submittedAt: ts,
               updatedAt: ts,
             }
           : t
       )
     );
-    triggerToast('已新增决赛补充材料附件（原有初赛作品文件保持锁定不可修改）。');
-  };
 
-  const handleRemoveFinalSupplement = (teamId: string, attId: string) => {
-    const ts = '2026-10-28 16:48:00';
-    onUpdateWorksTeams(
-      worksTeams.map((t) =>
-        t.id === teamId
-          ? {
-              ...t,
-              finalSupplementAttachments: (t.finalSupplementAttachments || []).filter(
-                (a) => a.id !== attId
-              ),
-              updatedAt: ts,
-            }
-          : t
-      )
+    setSuppConfirmOpen(false);
+    setFinalSupplementModalTeam(null);
+    triggerToast(
+      `补充修改已提交！生成 ${newVersion.version}｜提交编号：${newVersion.submissionCode}｜电子回执：${newVersion.receiptNo}（${ts}）`
     );
-    triggerToast('已移除该份决赛补充材料。');
   };
 
   // 我参与的：同意 / 拒绝邀请
@@ -320,108 +474,468 @@ export const WorksMyRegistrationsPanel: React.FC<WorksMyRegistrationsPanelProps>
           </div>
         )}
 
-        {/* 决赛补充修改弹窗 */}
-        {activeSuppTeam && (
-          <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
-            <div className="bg-white rounded-2xl border border-slate-200 max-w-lg w-full shadow-2xl overflow-hidden">
-              <div className="px-6 py-4 bg-gradient-to-r from-emerald-600 to-teal-600 text-white flex items-center justify-between">
-                <div className="font-extrabold text-sm flex items-center gap-2">
-                  <Upload className="w-4 h-4" />
-                  <span>补充修改 · 决赛补充材料（{activeSuppTeam.teamName}）</span>
+        {/* 决赛补充修改弹窗（作品名称、作品简介、核心创新点 + 4个作品附件槽位 + 查看修改记录 + 生成新回执） */}
+        {activeSuppTeam && (() => {
+          const suppCfg = getTeamWorksConfig(activeSuppTeam.competitionId);
+          const suppDeadline = resolveFinalistModifyDeadline(suppCfg);
+          const latestVer = getLatestWorksVersion(activeSuppTeam);
+          const nextVerNumber = (activeSuppTeam.versions?.length || 0) + 1;
+          return (
+            <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+              <div className="bg-white rounded-2xl border border-slate-200 max-w-4xl w-full max-h-[92vh] flex flex-col shadow-2xl overflow-hidden my-auto">
+                <div className="px-6 py-4 bg-gradient-to-r from-[#072A47] via-[#0369A1] to-emerald-600 text-white flex items-center justify-between shrink-0">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] text-sky-100">
+                      <span className="px-2 py-0.5 rounded bg-white/15 border border-white/25 font-bold">
+                        当前版本：{latestVer?.version || 'V1.0'}
+                      </span>
+                      {latestVer?.submissionCode && (
+                        <span className="font-mono-num">
+                          最新提交编号：{latestVer.submissionCode}
+                        </span>
+                      )}
+                      <span className="inline-flex items-center gap-1 text-emerald-100 font-bold">
+                        <CalendarClock className="w-3.5 h-3.5" />
+                        <span>修改截止时间：{suppDeadline}</span>
+                      </span>
+                    </div>
+                    <h3 className="text-base font-extrabold mt-0.5 truncate">
+                      补充修改作品信息 —— {activeSuppTeam.teamName}
+                    </h3>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setHistoryModalTeam(activeSuppTeam)}
+                      className="px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 border border-white/25 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <History className="w-3.5 h-3.5" />
+                      <span>修改记录（{activeSuppTeam.versions.length}）</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFinalSupplementModalTeam(null);
+                        setSuppConfirmOpen(false);
+                      }}
+                      className="p-1 text-white/80 hover:text-white cursor-pointer"
+                    >
+                      <X className="w-5 h-5" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="p-6 space-y-5 overflow-y-auto flex-1 text-xs">
+                  <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 flex flex-wrap items-center justify-between gap-2">
+                    <div className="leading-relaxed">
+                      <strong>决赛补充修改说明：</strong>
+                      已默认加载最新一版（{latestVer?.version || 'V1.0'}）的作品名称、简介、创新点及 4 类作品附件；确认提交后将覆盖展示最新版作品，生成新的{' '}
+                      <strong className="font-mono-num">V{nextVerNumber}.0</strong> 提交编号、时间戳与电子回执，并记入修改记录。
+                    </div>
+                  </div>
+
+                  {suppError && (
+                    <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 font-bold flex items-center gap-2">
+                      <AlertTriangle className="w-4 h-4 shrink-0" />
+                      <span>{suppError}</span>
+                    </div>
+                  )}
+
+                  {/* 1. 作品名称 */}
+                  <div>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label className="font-bold text-slate-800">
+                        作品名称 <span className="text-red-500">*</span>
+                      </label>
+                      <span className="text-[11px] font-mono-num text-slate-400">
+                        {suppWorkTitle.length}/60 字
+                      </span>
+                    </div>
+                    <input
+                      type="text"
+                      maxLength={60}
+                      value={suppWorkTitle}
+                      onChange={(e) => setSuppWorkTitle(e.target.value)}
+                      placeholder="请输入参赛作品正式名称（60字以内）"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs font-bold text-slate-900 focus:border-[#0284C7] focus:outline-none"
+                    />
+                  </div>
+
+                  {/* 2. 作品简介 & 核心创新点 */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                      <div className="flex items-center justify-between mb-1.5">
+                        <label className="font-bold text-slate-800">
+                          作品简介 <span className="text-red-500">*</span>
+                        </label>
+                        <span className="text-[11px] font-mono-num text-slate-400">
+                          {suppWorkSummary.length}/500 字
+                        </span>
+                      </div>
+                      <textarea
+                        rows={4}
+                        maxLength={500}
+                        value={suppWorkSummary}
+                        onChange={(e) => setSuppWorkSummary(e.target.value)}
+                        placeholder="简述作品背景、技术架构、核心功能与实际应用场景（500字以内）"
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs leading-relaxed focus:border-[#0284C7] focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <div className="flex items-center justify-between mb-1.5">
+                        <label className="font-bold text-slate-800">
+                          核心创新点 <span className="text-red-500">*</span>
+                        </label>
+                      </div>
+                      <textarea
+                        rows={4}
+                        value={suppWorkInnovation}
+                        onChange={(e) => setSuppWorkInnovation(e.target.value)}
+                        placeholder="提炼作品相比现有方案的核心技术创新点与对比优势"
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs leading-relaxed focus:border-[#0284C7] focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  {/* 3. 作品附件上传（4个槽位，与报名填写页完全一致） */}
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-extrabold text-slate-900">
+                        作品附件上传（4 类槽位 · 默认保留最新版文件，可删除替换或新增）
+                      </span>
+                      <span className="text-[11px] text-slate-500 font-mono-num">
+                        当前共 {suppAttachments.length} 份附件
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                      {WORKS_ATTACHMENT_SLOTS_META.map((slotMeta) => {
+                        const slotFiles = suppAttachments.filter((a) => a.slot === slotMeta.slot);
+                        const SlotIcon =
+                          slotMeta.slot === 'techDoc'
+                            ? FileText
+                            : slotMeta.slot === 'demoVideo'
+                            ? Video
+                            : slotMeta.slot === 'codePackage'
+                            ? FileArchive
+                            : Paperclip;
+                        return (
+                          <div
+                            key={slotMeta.slot}
+                            className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 flex flex-col justify-between gap-2.5"
+                          >
+                            <div>
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-1.5 font-extrabold text-slate-900">
+                                  <SlotIcon className="w-4 h-4 text-[#0284C7]" />
+                                  <span>{slotMeta.label}</span>
+                                  {slotMeta.required ? (
+                                    <span className="px-1.5 py-0.5 rounded bg-red-50 text-red-600 border border-red-200 text-[10px] font-bold">
+                                      必传
+                                    </span>
+                                  ) : (
+                                    <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 text-[10px] font-semibold">
+                                      选传
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDemoReplaceSuppSlot(slotMeta.slot)}
+                                    className="px-2 py-1 rounded-lg bg-white hover:bg-emerald-50 border border-emerald-200 text-[11px] font-bold text-emerald-700 cursor-pointer"
+                                    title="演示快捷替换该槽位文件"
+                                  >
+                                    演示更新
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => suppSlotInputRefs.current[slotMeta.slot]?.click()}
+                                    className="px-2.5 py-1 rounded-lg bg-white hover:bg-sky-50 border border-slate-300 hover:border-[#0284C7] text-[11px] font-bold text-[#0284C7] inline-flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <Upload className="w-3 h-3" />
+                                    <span>选择文件</span>
+                                  </button>
+                                </div>
+                                <input
+                                  ref={(el) => {
+                                    suppSlotInputRefs.current[slotMeta.slot] = el;
+                                  }}
+                                  type="file"
+                                  multiple
+                                  accept={slotMeta.acceptExts.map((ext) => `.${ext}`).join(',')}
+                                  onChange={(e) => handleSuppSlotFileChange(slotMeta.slot, e)}
+                                  className="hidden"
+                                />
+                              </div>
+                              <p className="text-[11px] text-slate-500 mt-1 leading-relaxed">
+                                {slotMeta.hint}
+                              </p>
+                            </div>
+
+                            {slotFiles.length === 0 ? (
+                              <div className="py-3 text-center rounded-lg border border-dashed border-slate-300 bg-white/80 text-[11px] text-slate-400">
+                                暂未上传{slotMeta.label}
+                              </div>
+                            ) : (
+                              <div className="space-y-1.5">
+                                {slotFiles.map((f) => (
+                                  <div
+                                    key={f.id}
+                                    className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-white border border-slate-200"
+                                  >
+                                    <div className="min-w-0 flex items-center gap-1.5">
+                                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                                      <span
+                                        className="font-semibold text-slate-800 truncate"
+                                        title={f.name}
+                                      >
+                                        {f.name}
+                                      </span>
+                                      <span className="text-[11px] text-slate-400 font-mono-num shrink-0">
+                                        ({f.sizeLabel})
+                                      </span>
+                                    </div>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setSuppAttachments((prev) =>
+                                          prev.filter((item) => item.id !== f.id)
+                                        )
+                                      }
+                                      className="text-slate-400 hover:text-red-600 p-0.5 cursor-pointer shrink-0"
+                                      title="删除附件"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="px-6 py-4 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3 shrink-0">
+                  <span className="text-[11px] text-slate-500">
+                    修改截止时间：<strong className="font-mono-num text-slate-700">{suppDeadline}</strong>
+                  </span>
+                  <div className="flex items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFinalSupplementModalTeam(null);
+                        setSuppConfirmOpen(false);
+                      }}
+                      className="px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-bold cursor-pointer"
+                    >
+                      取消
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleRequestSubmitFinalModify}
+                      className="px-5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>确认修改并提交</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+
+        {/* 决赛补充修改二次确认弹窗 */}
+        {suppConfirmOpen && activeSuppTeam && (
+          <div className="fixed inset-0 z-[60] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+            <div className="bg-white rounded-2xl border border-slate-200 max-w-md w-full shadow-2xl overflow-hidden">
+              <div className="px-6 py-4 bg-gradient-to-r from-[#072A47] via-[#0369A1] to-emerald-600 text-white flex items-center justify-between">
+                <div className="flex items-center gap-2 font-extrabold text-sm">
+                  <FileCheck2 className="w-4 h-4" />
+                  <span>确认提交补充修改</span>
                 </div>
                 <button
                   type="button"
-                  onClick={() => setFinalSupplementModalTeam(null)}
+                  onClick={() => setSuppConfirmOpen(false)}
                   className="text-white/80 hover:text-white cursor-pointer"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
-              <div className="p-6 space-y-4 text-xs">
-                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 font-medium leading-relaxed">
-                  规则说明：为保障评审公平性，初赛已提交的 4 类原作品文件已永久锁定不可删除或替换；此处仅支持对
-                  <strong>决赛补充材料</strong>进行新增或调整（如总决赛答辩 PPT、最新测试报告或补充演示材料）。
-                </div>
-
-                <div className="p-5 rounded-xl border-2 border-dashed border-emerald-300 bg-emerald-50/40 text-center space-y-3">
-                  <div className="flex flex-wrap items-center justify-center gap-2.5">
-                    <button
-                      type="button"
-                      onClick={() => finalUploadRef.current?.click()}
-                      className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>选择新增补充文件</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleDemoAddFinalSupplement}
-                      className="px-3.5 py-2 rounded-xl bg-white hover:bg-emerald-50 border border-emerald-300 text-emerald-700 text-xs font-bold cursor-pointer"
-                    >
-                      [演示辅助] 一键追加答辩PPT
-                    </button>
+              <div className="p-6 space-y-4 text-xs text-slate-700">
+                <p className="text-sm font-bold text-slate-900">
+                  确认提交本次决赛作品补充修改并生成新版提交凭证？
+                </p>
+                <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+                  <div>
+                    作品名称：<strong className="text-slate-900">{suppWorkTitle.trim()}</strong>
                   </div>
-                  <input
-                    ref={finalUploadRef}
-                    type="file"
-                    multiple
-                    onChange={handleFinalSupplementUpload}
-                    className="hidden"
-                  />
-                  <p className="text-[11px] text-slate-500">
-                    支持 PDF / PPTX / DOCX / MP4 / ZIP 等常见格式
-                  </p>
-                </div>
-
-                <div className="space-y-1.5">
-                  <div className="font-bold text-slate-700">
-                    已上传的决赛补充材料（
-                    {(activeSuppTeam.finalSupplementAttachments || []).length} 份）：
+                  <div>
+                    即将生成版本：
+                    <strong className="font-mono-num text-[#0284C7]">
+                      V{(activeSuppTeam.versions?.length || 0) + 1}.0
+                    </strong>
+                    （共 {suppAttachments.length} 份附件）
                   </div>
-                  {(activeSuppTeam.finalSupplementAttachments || []).length === 0 ? (
-                    <div className="px-3 py-4 text-center rounded-lg bg-slate-50 border border-dashed border-slate-200 text-slate-400">
-                      暂无决赛补充材料，请点击上方按钮上传
-                    </div>
-                  ) : (
-                    <div className="space-y-1.5 max-h-48 overflow-y-auto">
-                      {(activeSuppTeam.finalSupplementAttachments || []).map((f) => (
-                        <div
-                          key={f.id}
-                          className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-slate-50 border border-slate-200"
-                        >
-                          <div className="min-w-0">
-                            <div className="font-semibold text-slate-800 truncate">{f.name}</div>
-                            <div className="text-[11px] text-slate-400 font-mono-num">
-                              {f.sizeLabel} · {f.uploadedAt}
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveFinalSupplement(activeSuppTeam.id, f.id)}
-                            className="text-slate-400 hover:text-red-600 p-1 cursor-pointer shrink-0"
-                            title="移除该补充材料"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  )}
+                  <div className="text-[11px] text-slate-500 pt-1 border-t border-slate-200/80">
+                    提交后将更新最新版作品展示，并自动生成一组新的<strong>作品提交编号、提交时间戳与电子回执</strong>。
+                  </div>
                 </div>
-
-                <div className="flex justify-end pt-2">
+                <div className="flex justify-end gap-2.5">
                   <button
                     type="button"
-                    onClick={() => setFinalSupplementModalTeam(null)}
-                    className="px-5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer"
+                    onClick={() => setSuppConfirmOpen(false)}
+                    className="px-4 py-2 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer"
                   >
-                    完成并保存
+                    返回修改
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleConfirmFinalModifySubmit}
+                    className="px-5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold cursor-pointer"
+                  >
+                    确认提交生成回执
                   </button>
                 </div>
               </div>
             </div>
           </div>
         )}
+
+        {/* 作品提交回执与修改记录弹窗（我发起的 / 我参与的成员均可在查看详情中查阅） */}
+        {historyModalTeam && (() => {
+          const liveTeam =
+            worksTeams.find((t) => t.id === historyModalTeam.id) || historyModalTeam;
+          const orderedVersions = [...(liveTeam.versions || [])].reverse();
+          return (
+            <div className="fixed inset-0 z-[65] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+              <div className="bg-white rounded-2xl border border-slate-200 max-w-2xl w-full max-h-[88vh] flex flex-col shadow-2xl overflow-hidden my-auto">
+                <div className="px-6 py-4 bg-gradient-to-r from-[#072A47] via-[#0369A1] to-[#0284C7] text-white flex items-center justify-between shrink-0">
+                  <div className="min-w-0">
+                    <div className="text-[11px] text-sky-100">
+                      {liveTeam.competitionTitle} · {liveTeam.teamName}
+                    </div>
+                    <h3 className="text-base font-extrabold mt-0.5 flex items-center gap-2">
+                      <History className="w-4 h-4 shrink-0" />
+                      <span>作品提交回执与修改记录（共 {orderedVersions.length} 条）</span>
+                    </h3>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setHistoryModalTeam(null)}
+                    className="p-1 text-white/80 hover:text-white cursor-pointer shrink-0"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+
+                <div className="p-6 space-y-4 overflow-y-auto flex-1 text-xs">
+                  <div className="p-3 rounded-xl bg-sky-50 border border-sky-200 text-slate-700 leading-relaxed">
+                    系统默认保留并展示最新版作品信息与附件；每次正式提交或合规修改提交均会自动签发独立的
+                    <strong>作品提交编号、提交时间戳与电子回执</strong>，全队成员均可在此追溯历次变更记录。
+                  </div>
+
+                  {orderedVersions.length === 0 ? (
+                    <div className="py-10 text-center rounded-xl bg-slate-50 border border-dashed border-slate-200 text-slate-400">
+                      当前队伍尚未正式提交作品审核，首次提交后将生成第 1 组提交编号、时间戳与电子回执。
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      {orderedVersions.map((ver, idx) => {
+                        const isLatest = idx === 0;
+                        return (
+                          <div
+                            key={`${ver.version}-${ver.submittedAt}`}
+                            className={`p-4 rounded-xl border space-y-2.5 ${
+                              isLatest
+                                ? 'bg-sky-50/50 border-sky-200'
+                                : 'bg-slate-50/70 border-slate-200'
+                            }`}
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="px-2 py-0.5 rounded bg-[#0284C7] text-white font-mono-num font-extrabold text-[11px]">
+                                  {ver.version}
+                                </span>
+                                {isLatest && (
+                                  <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold text-[10px]">
+                                    最新版本
+                                  </span>
+                                )}
+                                <span className="px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-700 font-bold text-[11px]">
+                                  {ver.actionLabel || '作品提交'}
+                                </span>
+                                {ver.operatorName && (
+                                  <span className="text-slate-500">
+                                    提交人：<strong className="text-slate-800">{ver.operatorName}</strong>
+                                  </span>
+                                )}
+                              </div>
+                              <span className="font-mono-num text-slate-500">
+                                {ver.submittedAt}
+                              </span>
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 p-2.5 rounded-lg bg-white border border-slate-200/80">
+                              <div>
+                                <span className="text-slate-400">作品提交编号：</span>
+                                <strong className="font-mono-num text-slate-900">
+                                  {ver.submissionCode || '—'}
+                                </strong>
+                              </div>
+                              <div>
+                                <span className="text-slate-400">电子回执编号：</span>
+                                <strong className="font-mono-num text-[#0369A1]">
+                                  {ver.receiptNo || '—'}
+                                </strong>
+                              </div>
+                            </div>
+
+                            {ver.workTitle && (
+                              <div className="text-slate-700">
+                                <span className="text-slate-500 font-semibold">作品名称：</span>
+                                <strong className="text-slate-900">{ver.workTitle}</strong>
+                              </div>
+                            )}
+
+                            <div className="text-slate-700 leading-relaxed">
+                              <span className="text-slate-500 font-semibold">变更说明：</span>
+                              <span>
+                                {ver.changeDetails && ver.changeDetails.length > 0
+                                  ? ver.changeDetails.join('；')
+                                  : ver.summary}
+                              </span>
+                            </div>
+
+                            <div className="text-[11px] text-slate-500">
+                              当次提交附件（{ver.fileCount} 份）
+                              {ver.attachmentNames && ver.attachmentNames.length > 0 && (
+                                <span>：{ver.attachmentNames.join('、')}</span>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                <div className="px-6 py-3.5 bg-slate-50 border-t border-slate-200 flex justify-end shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setHistoryModalTeam(null)}
+                    className="px-5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer"
+                  >
+                    关闭
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
 
         {/* 拒绝邀请弹窗 */}
         {declineModalTeam && (
@@ -486,8 +1000,11 @@ export const WorksMyRegistrationsPanel: React.FC<WorksMyRegistrationsPanelProps>
     const studentMembers = team.members.filter((m) => m.role === 'member');
     const advisorMembers = team.members.filter((m) => m.role === 'advisor');
 
-    const latestVersion =
-      team.versions.length > 0 ? team.versions[team.versions.length - 1].version : null;
+    const latestVerRec = getLatestWorksVersion(team);
+    const latestVersion = latestVerRec?.version || null;
+    const teamConfig = getTeamWorksConfig(team.competitionId);
+    const finalistDeadline = resolveFinalistModifyDeadline(teamConfig);
+    const canModifyFinalistNow = isBeforeFinalistModifyDeadline(teamConfig);
 
     return (
       <div className="space-y-5">
@@ -655,21 +1172,34 @@ export const WorksMyRegistrationsPanel: React.FC<WorksMyRegistrationsPanelProps>
             <div className="space-y-1">
               <div className="text-sm sm:text-base font-extrabold text-emerald-900 flex items-center gap-2">
                 <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
-                <span>已晋级全国总决赛 · 原初赛作品已锁定，支持新增或调整决赛补充材料</span>
+                <span>
+                  {canModifyFinalistNow
+                    ? '已晋级全国总决赛 · 作品补充修改通道开放中'
+                    : '已晋级全国总决赛 · 作品补充修改已截止锁定'}
+                </span>
               </div>
               <p className="text-xs text-emerald-800">
-                恭喜！您的作品已通过秘书处初赛评选并入选全国总决赛名单。您可点击下方【补充修改】按钮上传或调整现场答辩 PPT 等决赛补充材料。
+                {canModifyFinalistNow
+                  ? `恭喜晋级全国总决赛！队长可在作品修改截止时间（${finalistDeadline}）前点击【补充修改】调整作品名称、简介、创新点及 4 类作品附件，提交后将生成新的提交编号与电子回执。`
+                  : `恭喜晋级全国总决赛！当前已超过作品修改截止时间（${finalistDeadline}），作品信息与附件已最终锁定。`}
               </p>
             </div>
             {isCaptain && (
-              <button
-                type="button"
-                onClick={() => setFinalSupplementModalTeam(team)}
-                className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0 shadow-xs"
-              >
-                <Upload className="w-3.5 h-3.5" />
-                <span>补充修改</span>
-              </button>
+              canModifyFinalistNow ? (
+                <button
+                  type="button"
+                  onClick={() => handleOpenFinalSupplementModal(team)}
+                  className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0 shadow-xs"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>补充修改</span>
+                </button>
+              ) : (
+                <span className="px-3.5 py-2 rounded-lg bg-white border border-emerald-300 text-emerald-800 text-xs font-bold inline-flex items-center gap-1.5 shrink-0">
+                  <Lock className="w-3.5 h-3.5" />
+                  <span>已截止修改</span>
+                </span>
+              )
             )}
           </div>
         )}
@@ -679,7 +1209,7 @@ export const WorksMyRegistrationsPanel: React.FC<WorksMyRegistrationsPanelProps>
             <div className="space-y-1">
               <div className="text-xs sm:text-sm font-extrabold text-slate-800 flex items-center gap-2">
                 <Clock className="w-4 h-4 text-slate-500 shrink-0" />
-                <span>未晋级决赛 · 本次参赛流程已结束</span>
+                <span>止步初赛 · 本次参赛流程已结束</span>
               </div>
               <p className="text-xs text-slate-600">
                 大赛秘书处已完成全国初赛评审与决赛晋级名单公布，本作品未入选全国总决赛，当前记录已归档为只读状态。
@@ -694,7 +1224,7 @@ export const WorksMyRegistrationsPanel: React.FC<WorksMyRegistrationsPanelProps>
         {/* 队员/指导教师待处理邀请操作条 */}
         {!isCaptain &&
           myMembership?.confirmStatus === 'pending' &&
-          (team.status === 'inviting' || team.status === 'draft') && (
+          team.status === 'inviting' && (
             <div className="bg-amber-50/80 rounded-xl border border-amber-200 p-4 flex flex-wrap items-center justify-between gap-3">
               <span className="text-xs sm:text-sm font-bold text-amber-900">
                 队长【{team.captainName}】邀请您作为「
@@ -779,7 +1309,7 @@ export const WorksMyRegistrationsPanel: React.FC<WorksMyRegistrationsPanelProps>
                   <span>
                     报名截止：
                     <strong className="font-mono-num text-slate-700">
-                      {resolveRegEndTime(team.competitionId)}
+                      {resolveRegEndTime(team.competitionId, team.university)}
                     </strong>
                   </span>
                   <span>·</span>
@@ -826,18 +1356,6 @@ export const WorksMyRegistrationsPanel: React.FC<WorksMyRegistrationsPanelProps>
                 <div>
                   <span className="text-slate-400 block mb-1">发起队长</span>
                   <span className="font-bold text-slate-800">{team.captainName}</span>
-                </div>
-                <div>
-                  <span className="text-slate-400 block mb-1">队长联系电话</span>
-                  <span className="font-mono-num font-semibold text-slate-700">
-                    {maskPhone(team.captainPhone)}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-slate-400 block mb-1">队长联系邮箱</span>
-                  <span className="font-mono-num font-semibold text-slate-700">
-                    {maskEmail(team.captainEmail)}
-                  </span>
                 </div>
                 <div className="sm:col-span-2 lg:col-span-3 pt-1 border-t border-slate-200/70">
                   <span className="text-slate-400 block mb-1">队伍简介</span>
@@ -1040,9 +1558,16 @@ export const WorksMyRegistrationsPanel: React.FC<WorksMyRegistrationsPanelProps>
                       {team.workTitle || '暂未填写作品名称'}
                     </div>
                   </div>
-                  <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-white border border-sky-200 text-xs font-bold text-[#0369A1] shrink-0">
-                    {formatWorksTrackLabel(team)}
-                  </span>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-white border border-sky-200 text-xs font-bold text-[#0369A1]">
+                      {formatWorksTrackLabel(team)}
+                    </span>
+                    {team.trackType === '自由作品赛' && team.freeTrackKeyword?.primary && (
+                      <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-xs font-bold text-emerald-700">
+                        {team.freeTrackKeyword.primary} / {team.freeTrackKeyword.secondary || '—'}
+                      </span>
+                    )}
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -1062,20 +1587,68 @@ export const WorksMyRegistrationsPanel: React.FC<WorksMyRegistrationsPanelProps>
               </div>
             </section>
 
-            {/* 四、作品文件与历史版本区 */}
+            {/* 四、作品文件与最新提交回执区 */}
             <section className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
                 <h4 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
                   <FileArchive className="w-4 h-4 text-[#0284C7]" />
-                  <span>四、作品文件与历史版本区</span>
+                  <span>四、作品文件与最新提交凭证（默认展示最新版本）</span>
                 </h4>
-                <span className="text-xs text-slate-500">
-                  当前版本：
-                  <strong className="font-mono-num text-[#0284C7]">
-                    {latestVersion || '草稿未发版'}
-                  </strong>
-                </span>
+                <div className="flex flex-wrap items-center gap-2.5 text-xs">
+                  <span className="text-slate-500">
+                    当前版本：
+                    <strong className="font-mono-num text-[#0284C7]">
+                      {latestVersion || '草稿未发版'}
+                    </strong>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setHistoryModalTeam(team)}
+                    className="px-3 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-200 text-[#0369A1] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <History className="w-3.5 h-3.5" />
+                    <span>修改记录（{team.versions.length}）</span>
+                  </button>
+                </div>
               </div>
+
+              {/* 最新版本提交编号、时间戳与电子回执卡片（队长与团队成员均可查看） */}
+              {latestVerRec ? (
+                <div className="p-4 rounded-xl bg-sky-50/70 border border-sky-200/90 flex flex-col lg:flex-row lg:items-center justify-between gap-3 text-xs">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 flex-1">
+                    <div>
+                      <span className="text-[11px] text-slate-500 block">最新作品提交编号</span>
+                      <strong className="font-mono-num text-slate-900 text-xs sm:text-sm">
+                        {latestVerRec.submissionCode || '—'}
+                      </strong>
+                    </div>
+                    <div>
+                      <span className="text-[11px] text-slate-500 block">最新提交时间戳</span>
+                      <strong className="font-mono-num text-slate-900 text-xs sm:text-sm">
+                        {latestVerRec.submittedAt}
+                      </strong>
+                    </div>
+                    <div>
+                      <span className="text-[11px] text-slate-500 block">电子回执编号</span>
+                      <strong className="font-mono-num text-[#0369A1] text-xs sm:text-sm">
+                        {latestVerRec.receiptNo || '—'}
+                      </strong>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setHistoryModalTeam(team)}
+                    className="px-3 py-1.5 rounded-lg bg-white hover:bg-sky-50 border border-sky-200 text-[#0284C7] font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0 self-start lg:self-center"
+                  >
+                    <FileCheck2 className="w-3.5 h-3.5" />
+                    <span>查看全部回执与修改记录</span>
+                  </button>
+                </div>
+              ) : (
+                <div className="p-3.5 rounded-xl bg-slate-50 border border-dashed border-slate-200 text-xs text-slate-500">
+                  尚未正式提交审核，队长正式提交后将生成第 1 组作品提交编号、时间戳与电子回执。
+                </div>
+              )}
 
               {/* 4个附件槽位 */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
@@ -1130,75 +1703,33 @@ export const WorksMyRegistrationsPanel: React.FC<WorksMyRegistrationsPanelProps>
                 })}
               </div>
 
-              {/* 决赛补充材料区 */}
-              {(auditStages.canSupplementFinal ||
-                (team.finalSupplementAttachments?.length || 0) > 0) && (
+              {/* 兼容展示已有的决赛补充材料（若有历史数据） */}
+              {(team.finalSupplementAttachments?.length || 0) > 0 && (
                 <div className="p-4 rounded-xl bg-emerald-50/60 border border-emerald-200 space-y-2.5">
                   <div className="flex items-center justify-between">
                     <div className="text-xs font-extrabold text-emerald-800 flex items-center gap-1.5">
                       <Sparkles className="w-3.5 h-3.5 text-emerald-600" />
-                      <span>
-                        决赛补充材料（原有初赛作品文件已锁定不可更改，仅支持补充修改决赛扩展材料）
-                      </span>
+                      <span>决赛扩展补充材料</span>
                     </div>
                     <span className="text-[11px] font-mono-num text-emerald-700 font-bold">
                       {team.finalSupplementAttachments?.length || 0} 份
                     </span>
                   </div>
-                  {!team.finalSupplementAttachments ||
-                  team.finalSupplementAttachments.length === 0 ? (
-                    <div className="text-xs text-emerald-700/80">
-                      暂无决赛补充材料，您可点击【补充修改】按钮上传现场答辩 PPT、演示补丁或佐证材料。
-                    </div>
-                  ) : (
-                    <div className="space-y-1.5">
-                      {team.finalSupplementAttachments.map((f) => (
-                        <div
-                          key={f.id}
-                          className="flex items-center justify-between px-3 py-2 rounded-lg bg-white border border-emerald-200/80 text-xs"
-                        >
-                          <span className="font-bold text-slate-800 truncate">{f.name}</span>
-                          <span className="text-[11px] font-mono-num text-slate-500 shrink-0">
-                            {f.sizeLabel} · {f.uploadedAt}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* 历史版本记录 */}
-              <div className="space-y-2">
-                <div className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
-                  <History className="w-3.5 h-3.5 text-[#0284C7]" />
-                  <span>历史提交版本记录（{team.versions.length}）</span>
-                </div>
-                {team.versions.length === 0 ? (
-                  <div className="text-xs text-slate-400 bg-slate-50 rounded-xl p-3 border border-slate-200/80">
-                    尚未正式提交审核，首次提交后将自动生成 V1.0 锁定版本。
-                  </div>
-                ) : (
-                  <div className="space-y-2">
-                    {team.versions.map((v) => (
+                  <div className="space-y-1.5">
+                    {team.finalSupplementAttachments.map((f) => (
                       <div
-                        key={v.version}
-                        className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200/80 text-xs"
+                        key={f.id}
+                        className="flex items-center justify-between px-3 py-2 rounded-lg bg-white border border-emerald-200/80 text-xs"
                       >
-                        <div className="flex items-center gap-2.5">
-                          <span className="px-2 py-0.5 rounded bg-[#0284C7] text-white font-mono-num font-bold text-[11px]">
-                            {v.version}
-                          </span>
-                          <span className="font-semibold text-slate-800">{v.summary}</span>
-                        </div>
-                        <div className="text-[11px] font-mono-num text-slate-500">
-                          含 {v.fileCount} 份附件 · {v.submittedAt}
-                        </div>
+                        <span className="font-bold text-slate-800 truncate">{f.name}</span>
+                        <span className="text-[11px] font-mono-num text-slate-500 shrink-0">
+                          {f.sizeLabel} · {f.uploadedAt}
+                        </span>
                       </div>
                     ))}
                   </div>
-                )}
-              </div>
+                </div>
+              )}
             </section>
 
             {/* 五、审核流转与双列状态记录（与防护赛“三段式审核”对齐） */}
@@ -1345,16 +1876,27 @@ export const WorksMyRegistrationsPanel: React.FC<WorksMyRegistrationsPanelProps>
               <>
                 <span className="text-xs font-bold text-emerald-700 inline-flex items-center gap-1.5">
                   <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                  <span>恭喜晋级全国总决赛！原初赛作品已锁定，支持点击【补充修改】调整决赛补充材料。</span>
+                  <span>
+                    {canModifyFinalistNow
+                      ? `恭喜晋级全国总决赛！可在 ${finalistDeadline} 前点击【补充修改】调整作品信息与附件。`
+                      : `已超过作品修改截止时间（${finalistDeadline}），作品已最终锁定。`}
+                  </span>
                 </span>
-                <button
-                  type="button"
-                  onClick={() => setFinalSupplementModalTeam(team)}
-                  className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
-                >
-                  <Upload className="w-3.5 h-3.5" />
-                  <span>补充修改</span>
-                </button>
+                {canModifyFinalistNow ? (
+                  <button
+                    type="button"
+                    onClick={() => handleOpenFinalSupplementModal(team)}
+                    className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>补充修改</span>
+                  </button>
+                ) : (
+                  <span className="px-3.5 py-2 rounded-lg bg-slate-100 border border-slate-200 text-slate-500 text-xs font-bold inline-flex items-center gap-1.5">
+                    <Lock className="w-3.5 h-3.5" />
+                    <span>已截止修改</span>
+                  </span>
+                )}
               </>
             )}
 
@@ -1393,9 +1935,7 @@ export const WorksMyRegistrationsPanel: React.FC<WorksMyRegistrationsPanelProps>
   // 列表视图（二级 Tab：我发起的 | 我参与的 —— 与防护赛报名列表完全一致的 8 列表格排版）
   // ============================================================================
   const pendingParticipatedWorksCount = myParticipatedTeams.filter(
-    (t) =>
-      findMyMembership(t)?.confirmStatus === 'pending' &&
-      (t.status === 'inviting' || t.status === 'draft')
+    (t) => findMyMembership(t)?.confirmStatus === 'pending' && t.status === 'inviting'
   ).length;
 
   return (
@@ -1528,7 +2068,7 @@ export const WorksMyRegistrationsPanel: React.FC<WorksMyRegistrationsPanelProps>
 
                       {/* 3. 报名截止时间 */}
                       <td className="py-3.5 px-4 align-middle whitespace-nowrap font-mono-num text-xs text-slate-600">
-                        {resolveRegEndTime(team.competitionId)}
+                        {resolveRegEndTime(team.competitionId, team.university)}
                       </td>
 
                       {/* 4. 成员确认进度 */}
@@ -1627,24 +2167,39 @@ export const WorksMyRegistrationsPanel: React.FC<WorksMyRegistrationsPanelProps>
                           </div>
                         )}
 
-                        {team.status === 'finalist' && (
-                          <div className="inline-flex items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() => setSelectedTeamId(team.id)}
-                              className="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-bold cursor-pointer"
-                            >
-                              查看详情
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setFinalSupplementModalTeam(team)}
-                              className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
-                            >
-                              补充修改
-                            </button>
-                          </div>
-                        )}
+                        {team.status === 'finalist' && (() => {
+                          const rowCfg = getTeamWorksConfig(team.competitionId);
+                          const rowDeadline = resolveFinalistModifyDeadline(rowCfg);
+                          const rowCanModify = isBeforeFinalistModifyDeadline(rowCfg);
+                          return (
+                            <div className="inline-flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setSelectedTeamId(team.id)}
+                                className="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-bold cursor-pointer"
+                              >
+                                查看详情
+                              </button>
+                              {rowCanModify ? (
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenFinalSupplementModal(team)}
+                                  className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
+                                >
+                                  补充修改
+                                </button>
+                              ) : (
+                                <span
+                                  title={`已超过作品修改截止时间（${rowDeadline}）`}
+                                  className="px-2.5 py-1.5 rounded-lg bg-slate-100 border border-slate-200 text-slate-400 text-xs font-bold inline-flex items-center gap-1 cursor-not-allowed"
+                                >
+                                  <Lock className="w-3 h-3" />
+                                  <span>已截止修改</span>
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })()}
 
                         {team.status !== 'draft' &&
                           team.status !== 'inviting' &&
@@ -1693,8 +2248,7 @@ export const WorksMyRegistrationsPanel: React.FC<WorksMyRegistrationsPanelProps>
                   const auditStages = resolveWorksAuditStages(team);
                   const myMem = findMyMembership(team);
                   const isPendingInvite =
-                    myMem?.confirmStatus === 'pending' &&
-                    (team.status === 'inviting' || team.status === 'draft');
+                    myMem?.confirmStatus === 'pending' && team.status === 'inviting';
 
                   return (
                     <tr
@@ -1742,7 +2296,7 @@ export const WorksMyRegistrationsPanel: React.FC<WorksMyRegistrationsPanelProps>
 
                       {/* 3. 报名截止时间 */}
                       <td className="py-3.5 px-4 align-middle whitespace-nowrap font-mono-num text-xs text-slate-600">
-                        {resolveRegEndTime(team.competitionId)}
+                        {resolveRegEndTime(team.competitionId, team.university)}
                       </td>
 
                       {/* 4. 发起队长 / 所属院校 */}

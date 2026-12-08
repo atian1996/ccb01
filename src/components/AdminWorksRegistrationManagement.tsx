@@ -41,6 +41,8 @@ import {
   ZoomOut,
   RotateCcw,
   Image as ImageIcon,
+  CalendarClock,
+  FileCheck2,
 } from 'lucide-react';
 import {
   INITIAL_DIVISIONS,
@@ -67,13 +69,18 @@ import {
 } from './TeamRegistrationSystem';
 import {
   INITIAL_EXPERT_CERT_RECORDS,
+  EXPERT_KEYWORD_TAXONOMY,
   type ExpertCertApplicationRecord,
+  type ExpertKeywordRow,
 } from '../data/expertAndReviewData';
 import {
   WORKS_STATUS_META,
   WORKS_ATTACHMENT_SLOTS_META,
   WORKS_PROPOSITION_DIRECTIONS,
   DEFAULT_WORKS_SCORING_DIMENSIONS,
+  DEFAULT_DIRECTION_KEYWORD_MAP,
+  createFallbackDirectionKeywordTuple,
+  buildDefaultDirectionExpertKeywords,
   computeWorksRegStatus,
   computeExpertReviewSummary,
   formatWorksTrackLabel,
@@ -81,6 +88,12 @@ import {
   buildWorksDivisionSummaryText,
   resolveWorksAuditStages,
   formatBytesReadable,
+  getWorksCurrentDateTimeString,
+  resolveFinalistModifyDeadline,
+  isBeforeFinalistModifyDeadline,
+  createWorksSubmissionVersionRecord,
+  getLatestWorksVersion,
+  type WorksDirectionKeywordTuple,
   type WorksRegistrationConfig,
   type WorksScoringDimension,
   type WorksTeamRecord,
@@ -162,18 +175,21 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
   const [cfgEditingId, setCfgEditingId] = useState<string | null>(null);
   const [cfgEventId, setCfgEventId] = useState('');
   const [cfgStartTime, setCfgStartTime] = useState('2026-10-20 09:00:00');
+  const [cfgSchoolNominationDeadline, setCfgSchoolNominationDeadline] =
+    useState('2026-12-05 23:59:59');
   const [cfgEndTime, setCfgEndTime] = useState('2026-12-05 23:59:59');
   const [cfgEarlyClosed, setCfgEarlyClosed] = useState(false);
+  const [cfgHasSchoolReviewStage, setCfgHasSchoolReviewStage] = useState(false);
   const [cfgTeamMin, setCfgTeamMin] = useState(1);
   const [cfgTeamMax, setCfgTeamMax] = useState(5);
   const [cfgIncludeAdvisor, setCfgIncludeAdvisor] = useState(true);
   const [cfgAdvMin, setCfgAdvMin] = useState(0);
   const [cfgAdvMax, setCfgAdvMax] = useState(2);
-  const [cfgCrossSchool, setCfgCrossSchool] = useState(false);
-  const [cfgSchoolPromoMode, setCfgSchoolPromoMode] = useState<'ratio' | 'count'>('ratio');
-  const [cfgSchoolPromoVal, setCfgSchoolPromoVal] = useState(20);
-  const [cfgPrelimPromoMode, setCfgPrelimPromoMode] = useState<'ratio' | 'count'>('ratio');
-  const [cfgPrelimPromoVal, setCfgPrelimPromoVal] = useState(30);
+  const [cfgDirections, setCfgDirections] = useState<string[]>([...WORKS_PROPOSITION_DIRECTIONS]);
+  const [cfgNewDirectionInput, setCfgNewDirectionInput] = useState('');
+  const [cfgDirectionKeywords, setCfgDirectionKeywords] = useState<
+    Record<string, WorksDirectionKeywordTuple>
+  >(() => buildDefaultDirectionExpertKeywords(WORKS_PROPOSITION_DIRECTIONS));
   const [cfgScoreDiffThreshold, setCfgScoreDiffThreshold] = useState(3);
   const [cfgDimensions, setCfgDimensions] = useState<WorksScoringDimension[]>([]);
   const [cfgError, setCfgError] = useState<string | null>(null);
@@ -192,13 +208,6 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
   // --- 二级业务台状态 ---
   type WorkbenchTabKey = 'audit' | 'review_promote' | 'promo_audit' | 'prelim_final' | 'final_roster';
   const [workbenchTab, setWorkbenchTab] = useState<WorkbenchTabKey>('audit');
-  const activeWorkbenchTab: WorkbenchTabKey =
-    adminRole === 'school_admin' &&
-    (workbenchTab === 'promo_audit' ||
-      workbenchTab === 'prelim_final' ||
-      workbenchTab === 'final_roster')
-      ? 'audit'
-      : workbenchTab;
 
   // 各 Tab 筛选条件
   const [tab1Keyword, setTab1Keyword] = useState('');
@@ -231,12 +240,24 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
     stage: 'school' | 'prelim';
   } | null>(null);
 
+  // Tab 1 本校报名截止时间配置状态
+  const [tab1DeadlineUniv, setTab1DeadlineUniv] = useState('');
+  const [tab1DeadlineDraft, setTab1DeadlineDraft] = useState<{
+    key: string;
+    value: string;
+  } | null>(null);
+  const [tab1DeadlineError, setTab1DeadlineError] = useState<string | null>(null);
+
   // 高校 Tab 2：多选队伍 & 申报晋级队伍（双栏穿梭）
   const [selectedSchoolTeamIds, setSelectedSchoolTeamIds] = useState<string[]>([]);
   const [showPromoDeclareModal, setShowPromoDeclareModal] = useState(false);
   const [promoSelectMode, setPromoSelectMode] = useState<'auto' | 'manual'>('auto');
   const [promoCheckedIds, setPromoCheckedIds] = useState<string[]>([]);
   const [promoLeftCheckedIds, setPromoLeftCheckedIds] = useState<string[]>([]);
+  const [promoLeftSearch, setPromoLeftSearch] = useState('');
+  const [promoLeftDirFilter, setPromoLeftDirFilter] = useState('all');
+  const [promoLeftPage, setPromoLeftPage] = useState(1);
+  const [promoLeftPageSize, setPromoLeftPageSize] = useState<10 | 20 | 50>(10);
   const [promoProofFile, setPromoProofFile] = useState<{
     name: string;
     size: string;
@@ -263,6 +284,10 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
   const [showFinalistGenModal, setShowFinalistGenModal] = useState(false);
   const [finalistCheckedIds, setFinalistCheckedIds] = useState<string[]>([]);
   const [finalistLeftCheckedIds, setFinalistLeftCheckedIds] = useState<string[]>([]);
+  const [finalistLeftSearch, setFinalistLeftSearch] = useState('');
+  const [finalistLeftDirFilter, setFinalistLeftDirFilter] = useState('all');
+  const [finalistLeftPage, setFinalistLeftPage] = useState(1);
+  const [finalistLeftPageSize, setFinalistLeftPageSize] = useState<10 | 20 | 50>(10);
 
   // Tab 1 & Tab 5 统一作品与队伍信息编辑弹窗 + 移除队长指定新队长
   const [finalRosterKeyword, setFinalRosterKeyword] = useState('');
@@ -279,6 +304,14 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
   } | null>(null);
   const [editingWorkTeam, setEditingWorkTeam] = useState<WorksTeamRecord | null>(null);
   const [workEditError, setWorkEditError] = useState<string | null>(null);
+  const [versionHistoryModalTeam, setVersionHistoryModalTeam] = useState<WorksTeamRecord | null>(
+    null
+  );
+  const [tab5ModifyDeadlineDraft, setTab5ModifyDeadlineDraft] = useState<{
+    configId: string;
+    value: string;
+  } | null>(null);
+  const [tab5DeadlineError, setTab5DeadlineError] = useState<string | null>(null);
   const [newWorkMemberKw, setNewWorkMemberKw] = useState('');
   const [newWorkMemberRole, setNewWorkMemberRole] = useState<'member' | 'advisor'>('member');
   const [removeCaptainModalOpen, setRemoveCaptainModalOpen] = useState(false);
@@ -295,6 +328,19 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
     () => worksConfigs.find((c) => c.id === activeConfigId) || worksConfigs[0] || null,
     [worksConfigs, activeConfigId]
   );
+
+  const activeHasSchoolReviewStage = activeConfig
+    ? (activeConfig.hasSchoolReviewStage ?? activeConfig.enableSchoolReview)
+    : true;
+
+  const activeWorkbenchTab: WorkbenchTabKey =
+    (adminRole === 'school_admin' &&
+      (workbenchTab === 'promo_audit' ||
+        workbenchTab === 'prelim_final' ||
+        workbenchTab === 'final_roster')) ||
+    (!activeHasSchoolReviewStage && workbenchTab === 'review_promote')
+      ? 'audit'
+      : workbenchTab;
 
   const activeCompetition = useMemo(
     () =>
@@ -334,21 +380,43 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
 
   // 打开配置页（编辑 / 新增）
   const handleOpenEditConfig = (cfg: WorksRegistrationConfig) => {
+    const dirs =
+      cfg.propositionDirections && cfg.propositionDirections.length > 0
+        ? [...cfg.propositionDirections]
+        : [...WORKS_PROPOSITION_DIRECTIONS];
+    const defaults = buildDefaultDirectionExpertKeywords(dirs);
+    const mergedKw: Record<string, WorksDirectionKeywordTuple> = {};
+    ['自由作品赛', ...dirs].forEach((dir) => {
+      const existingTuple = cfg.directionExpertKeywords?.[dir];
+      const fallbackTuple = defaults[dir] || createFallbackDirectionKeywordTuple();
+      mergedKw[dir] = existingTuple
+        ? [
+            { ...existingTuple[0] },
+            { ...existingTuple[1] },
+            { ...existingTuple[2] },
+          ]
+        : [
+            { ...fallbackTuple[0] },
+            { ...fallbackTuple[1] },
+            { ...fallbackTuple[2] },
+          ];
+    });
+
     setCfgEditingId(cfg.id);
     setCfgEventId(cfg.eventId);
     setCfgStartTime(cfg.regStartTime);
+    setCfgSchoolNominationDeadline(cfg.schoolNominationDeadline || cfg.regEndTime);
     setCfgEndTime(cfg.regEndTime);
     setCfgEarlyClosed(cfg.isEarlyClosed);
+    setCfgHasSchoolReviewStage(cfg.hasSchoolReviewStage ?? cfg.enableSchoolReview);
     setCfgTeamMin(cfg.teamMinSize);
     setCfgTeamMax(cfg.teamMaxSize);
     setCfgIncludeAdvisor(cfg.advisorMaxCount > 0);
     setCfgAdvMin(cfg.advisorMinCount);
     setCfgAdvMax(cfg.advisorMaxCount);
-    setCfgCrossSchool(cfg.allowCrossSchool);
-    setCfgSchoolPromoMode(cfg.schoolPromoMode);
-    setCfgSchoolPromoVal(cfg.schoolPromoValue);
-    setCfgPrelimPromoMode(cfg.prelimPromoMode);
-    setCfgPrelimPromoVal(cfg.prelimPromoValue);
+    setCfgDirections(dirs);
+    setCfgNewDirectionInput('');
+    setCfgDirectionKeywords(mergedKw);
     setCfgScoreDiffThreshold(cfg.scoreDiffThreshold);
     setCfgDimensions(cfg.scoringDimensions.map((d) => ({ ...d })));
     setCfgError(null);
@@ -361,18 +429,18 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
     setCfgEditingId(null);
     setCfgEventId(available?.id || '');
     setCfgStartTime('2026-10-25 09:00:00');
+    setCfgSchoolNominationDeadline('2026-12-10 23:59:59');
     setCfgEndTime('2026-12-15 23:59:59');
     setCfgEarlyClosed(false);
+    setCfgHasSchoolReviewStage(false);
     setCfgTeamMin(1);
     setCfgTeamMax(5);
     setCfgIncludeAdvisor(true);
     setCfgAdvMin(0);
     setCfgAdvMax(2);
-    setCfgCrossSchool(false);
-    setCfgSchoolPromoMode('ratio');
-    setCfgSchoolPromoVal(20);
-    setCfgPrelimPromoMode('ratio');
-    setCfgPrelimPromoVal(30);
+    setCfgDirections([...WORKS_PROPOSITION_DIRECTIONS]);
+    setCfgNewDirectionInput('');
+    setCfgDirectionKeywords(buildDefaultDirectionExpertKeywords(WORKS_PROPOSITION_DIRECTIONS));
     setCfgScoreDiffThreshold(3);
     setCfgDimensions(DEFAULT_WORKS_SCORING_DIMENSIONS.map((d) => ({ ...d })));
     setCfgError(null);
@@ -385,8 +453,16 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
       setCfgError('请选择需要关联的作品赛赛事');
       return;
     }
-    if (!cfgStartTime || !cfgEndTime) {
-      setCfgError('请完整设置报名开始时间与报名截止时间');
+    if (!cfgStartTime || !cfgEndTime || !cfgSchoolNominationDeadline) {
+      setCfgError('请完整设置报名开始时间、高校晋级提报截止时间与报名截止时间');
+      return;
+    }
+    if (cfgEndTime < cfgStartTime) {
+      setCfgError('报名截止时间不能早于报名开始时间');
+      return;
+    }
+    if (cfgSchoolNominationDeadline < cfgStartTime || cfgSchoolNominationDeadline > cfgEndTime) {
+      setCfgError('高校晋级提报截止时间必须介于报名开始时间与报名截止时间之间');
       return;
     }
     if (cfgTeamMin < 1 || cfgTeamMax > 20 || cfgTeamMin > cfgTeamMax) {
@@ -399,10 +475,29 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
       setCfgError('指导教师人数须在 0~5 人范围内且最少人数不能超过最多人数');
       return;
     }
+    if (cfgDirections.length === 0) {
+      setCfgError('请至少配置 1 个命题方向');
+      return;
+    }
+    const allDirKeys = ['自由作品赛', ...cfgDirections];
+    const incompleteDir = allDirKeys.find((dir) => {
+      const tuple = cfgDirectionKeywords[dir];
+      return !tuple || tuple.some((item) => !item.primary.trim() || !item.secondary.trim());
+    });
+    if (incompleteDir) {
+      setCfgError(`请为方向【${incompleteDir}】完整配置 3 组专家匹配关键词（一级 + 二级）`);
+      return;
+    }
     if (cfgDimensions.length === 0) {
       setCfgError('请至少配置 1 个评分维度');
       return;
     }
+    const sanitizedKeywords: Record<string, WorksDirectionKeywordTuple> = {};
+    allDirKeys.forEach((dir) => {
+      const t = cfgDirectionKeywords[dir];
+      sanitizedKeywords[dir] = [{ ...t[0] }, { ...t[1] }, { ...t[2] }];
+    });
+
     const nowTs = '2026-10-28 16:50:00';
     if (cfgEditingId) {
       onUpdateWorksConfigs(
@@ -412,19 +507,23 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                 ...c,
                 eventId: cfgEventId,
                 regStartTime: cfgStartTime,
+                schoolNominationDeadline: cfgSchoolNominationDeadline,
                 regEndTime: cfgEndTime,
                 isEarlyClosed: cfgEarlyClosed,
                 teamMinSize: cfgTeamMin,
                 teamMaxSize: cfgTeamMax,
                 advisorMinCount: finalAdvMin,
                 advisorMaxCount: finalAdvMax,
-                allowCrossSchool: cfgCrossSchool,
-                enableSchoolReview: c.enableSchoolReview,
+                allowCrossSchool: false,
+                hasSchoolReviewStage: cfgHasSchoolReviewStage,
+                enableSchoolReview: cfgHasSchoolReviewStage
+                  ? (c.hasSchoolReviewStage ?? c.enableSchoolReview)
+                    ? c.enableSchoolReview
+                    : true
+                  : false,
                 enablePrelimReview: c.enablePrelimReview ?? true,
-                schoolPromoMode: cfgSchoolPromoMode,
-                schoolPromoValue: cfgSchoolPromoVal,
-                prelimPromoMode: cfgPrelimPromoMode,
-                prelimPromoValue: cfgPrelimPromoVal,
+                propositionDirections: [...cfgDirections],
+                directionExpertKeywords: sanitizedKeywords,
                 scoreDiffThreshold: cfgScoreDiffThreshold,
                 scoringDimensions: cfgDimensions,
                 updatedAt: nowTs,
@@ -432,27 +531,32 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
             : c
         )
       );
-      notify('已保存作品赛报名配置（含晋级规则与评分维度模板）！');
+      notify('已保存作品赛报名配置（含提报截止时间、校内评审设置、命题方向及评分维度）！');
     } else {
       const newCfg: WorksRegistrationConfig = {
         id: `wreg-cfg-${Date.now()}`,
         eventId: cfgEventId,
         regStartTime: cfgStartTime,
+        schoolNominationDeadline: cfgSchoolNominationDeadline,
         regEndTime: cfgEndTime,
         isEarlyClosed: cfgEarlyClosed,
         teamMinSize: cfgTeamMin,
         teamMaxSize: cfgTeamMax,
         advisorMinCount: finalAdvMin,
         advisorMaxCount: finalAdvMax,
-        allowCrossSchool: cfgCrossSchool,
-        enableSchoolReview: true,
+        allowCrossSchool: false,
+        hasSchoolReviewStage: cfgHasSchoolReviewStage,
+        enableSchoolReview: cfgHasSchoolReviewStage,
         enablePrelimReview: true,
-        schoolPromoMode: cfgSchoolPromoMode,
-        schoolPromoValue: cfgSchoolPromoVal,
-        prelimPromoMode: cfgPrelimPromoMode,
-        prelimPromoValue: cfgPrelimPromoVal,
+        schoolPromoMode: 'ratio',
+        schoolPromoValue: 30,
+        prelimPromoMode: 'ratio',
+        prelimPromoValue: 40,
+        propositionDirections: [...cfgDirections],
+        directionExpertKeywords: sanitizedKeywords,
         scoreDiffThreshold: cfgScoreDiffThreshold,
         scoringDimensions: cfgDimensions,
+        finalistModifyDeadline: '2026-12-31 23:59:59',
         updatedAt: nowTs,
       };
       onUpdateWorksConfigs([newCfg, ...worksConfigs]);
@@ -481,7 +585,7 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
     return Array.from(set);
   }, [eventTeams]);
 
-  // 名单冻结状态：若本赛事已有队伍变更为已晋级决赛/未晋级决赛，说明决赛名单已正式发布并锁定评审记录
+  // 名单冻结状态：若本赛事已有队伍变更为已晋级决赛/止步初赛，说明决赛名单已正式发布并锁定评审记录
   const isFinalistListPublished = useMemo(
     () => eventTeams.some((t) => t.status === 'finalist' || t.status === 'eliminated'),
     [eventTeams]
@@ -1290,12 +1394,57 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
       return;
     }
 
-    const nowTs = '2026-10-28 17:40:00';
+    const nowTs = getWorksCurrentDateTimeString();
     const computedDivisionSummary = buildWorksDivisionSummaryText(
       editingWorkTeam.captainName.trim(),
       editingWorkTeam.captainDivisionDesc,
       editingWorkTeam.members
     );
+    const origTeam = worksTeams.find((t) => t.id === editingWorkTeam.id);
+    const prevWorkTitle = origTeam?.workTitle || '';
+    const prevWorkSummary = origTeam?.workSummary || '';
+    const prevWorkInnovation = origTeam?.workInnovation || '';
+    const prevFilesSig = (origTeam?.attachments || [])
+      .map((a) => `${a.slot}:${a.name}:${a.sizeBytes}`)
+      .sort()
+      .join('|');
+    const nextFilesSig = editingWorkTeam.attachments
+      .map((a) => `${a.slot}:${a.name}:${a.sizeBytes}`)
+      .sort()
+      .join('|');
+    const workChanged =
+      !origTeam ||
+      prevWorkTitle.trim() !== editingWorkTeam.workTitle.trim() ||
+      prevWorkSummary.trim() !== editingWorkTeam.workSummary.trim() ||
+      prevWorkInnovation.trim() !== editingWorkTeam.workInnovation.trim() ||
+      prevFilesSig !== nextFilesSig;
+
+    const nextVersions =
+      workChanged && (editingWorkTeam.versions?.length || 0) > 0
+        ? [
+            ...(editingWorkTeam.versions || []),
+            createWorksSubmissionVersionRecord({
+              teamId: editingWorkTeam.id,
+              prevVersions: editingWorkTeam.versions || [],
+              submittedAt: nowTs,
+              actionType: 'admin_edit',
+              operatorName: adminName,
+              workTitle: editingWorkTeam.workTitle.trim(),
+              workSummary: editingWorkTeam.workSummary.trim(),
+              workInnovation: editingWorkTeam.workInnovation.trim(),
+              attachments: editingWorkTeam.attachments,
+              previousSnapshot: origTeam
+                ? {
+                    workTitle: origTeam.workTitle,
+                    workSummary: origTeam.workSummary,
+                    workInnovation: origTeam.workInnovation,
+                    attachments: origTeam.attachments,
+                  }
+                : undefined,
+            }),
+          ]
+        : editingWorkTeam.versions;
+
     const updatedTeam: WorksTeamRecord = {
       ...editingWorkTeam,
       teamName: editingWorkTeam.teamName.trim(),
@@ -1309,6 +1458,11 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
         editingWorkTeam.trackType === '自由作品赛'
           ? undefined
           : editingWorkTeam.propositionDirection,
+      freeTrackKeyword:
+        editingWorkTeam.trackType === '自由作品赛'
+          ? editingWorkTeam.freeTrackKeyword
+          : undefined,
+      versions: nextVersions,
       updatedAt: nowTs,
     };
 
@@ -1329,8 +1483,73 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
     setWorkEditError(null);
   };
 
-  // 高校审核通过（阶段3 -> 阶段4 校内评审中，后续高校可选择分配专家评审或不选直接申报晋级）
+  // 高校审核通过（若开启校内评审阶段 -> 校内评审中；若未设置校内评审阶段 -> 直接待秘书处初审并写入晋级初审批次）
   const handleSchoolApproveWork = (team: WorksTeamRecord) => {
+    const nowTs = '2026-10-28 16:55:00';
+    const hasSchoolStage = activeConfig
+      ? (activeConfig.hasSchoolReviewStage ?? activeConfig.enableSchoolReview)
+      : true;
+
+    if (!hasSchoolStage && activeConfig) {
+      onUpdateWorksTeams(
+        worksTeams.map((t) =>
+          t.id === team.id
+            ? {
+                ...t,
+                status: 'pending_promotion',
+                rejectReason: undefined,
+                schoolAuditedAt: nowTs,
+                advancementSubmittedAt: nowTs,
+                secretariatAuditStatus: 'pending',
+                secretariatRejectReason: undefined,
+                updatedAt: nowTs,
+              }
+            : t
+        )
+      );
+
+      const existingBatch = promotionBatches.find(
+        (b) =>
+          b.eventId === activeConfig.eventId &&
+          b.university === team.university &&
+          b.status === 'pending'
+      );
+      if (existingBatch) {
+        if (!existingBatch.teamIds.includes(team.id)) {
+          onUpdatePromotionBatches(
+            promotionBatches.map((b) =>
+              b.id === existingBatch.id
+                ? {
+                    ...b,
+                    teamIds: [...b.teamIds, team.id],
+                    submittedAt: nowTs,
+                    submittedBy: adminName,
+                  }
+                : b
+            )
+          );
+        }
+      } else {
+        const newBatch: WorksSchoolPromotionBatch = {
+          id: `wbatch-${Date.now()}`,
+          eventId: activeConfig.eventId,
+          university: team.university,
+          submittedBy: adminName,
+          submittedAt: nowTs,
+          teamIds: [team.id],
+          proofFileName: `${team.university}_资格审核直通初审推荐清单.pdf`,
+          proofFileSize: '1.2 MB',
+          status: 'pending',
+        };
+        onUpdatePromotionBatches([newBatch, ...promotionBatches]);
+      }
+
+      notify(
+        `队伍【${team.teamName}】高校审核已通过！本赛事未设置校内评审阶段，已直接流转至「待秘书处初审」并同步至晋级名单初审。`
+      );
+      return;
+    }
+
     const nextStatus = 'school_reviewing';
     onUpdateWorksTeams(
       worksTeams.map((t) =>
@@ -1339,9 +1558,9 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
               ...t,
               status: nextStatus,
               rejectReason: undefined,
-              schoolAuditedAt: '2026-10-28 16:55:00',
+              schoolAuditedAt: nowTs,
               secretariatAuditStatus: 'none',
-              updatedAt: '2026-10-28 16:55:00',
+              updatedAt: nowTs,
             }
           : t
       )
@@ -1549,6 +1768,9 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
       setPromoCheckedIds(existingPending.map((t) => t.id));
     }
     setPromoLeftCheckedIds([]);
+    setPromoLeftSearch('');
+    setPromoLeftDirFilter('all');
+    setPromoLeftPage(1);
     setPromoProofFile(null);
     setShowPromoDeclareModal(true);
   };
@@ -1754,6 +1976,9 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
 
     setFinalistCheckedIds(ranked.slice(0, targetCount).map((r) => r.team.id));
     setFinalistLeftCheckedIds([]);
+    setFinalistLeftSearch('');
+    setFinalistLeftDirFilter('all');
+    setFinalistLeftPage(1);
     setShowFinalistGenModal(true);
   };
 
@@ -1797,7 +2022,7 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
       })
     );
     notify(
-      `决赛名单已正式发布！共 ${finalistCheckedIds.length} 支队伍变更为「已晋级决赛」（已按赛道及方向保存独立排名），其余未入围队伍变更为「未晋级决赛」。`
+      `决赛名单已正式发布！共 ${finalistCheckedIds.length} 支队伍变更为「已晋级决赛」（已按赛道及方向保存独立排名），其余未入围队伍变更为「止步初赛」。`
     );
     setShowFinalistGenModal(false);
   };
@@ -1829,7 +2054,7 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                   : '新增作品赛报名配置（规则级设计）'}
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                配置基础报名规则（起止时间、队伍/指导教师人数、跨校组队）、校赛/初赛晋级规则及评分维度与分差预警阈值
+                配置基础报名规则（起止时间、队伍/指导教师人数、提前关闭通道）、命题方向及各方向专家匹配关键词、评分维度与分差预警阈值
               </p>
             </div>
             <button
@@ -1877,8 +2102,8 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
             )}
           </div>
 
-          {/* 2. 报名起止时间（精确到时分秒） */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 p-4 rounded-xl bg-slate-50 border border-slate-200/80">
+          {/* 2. 报名起止时间与高校晋级提报截止时间（精确到时分秒） */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-5 p-4 rounded-xl bg-slate-50 border border-slate-200/80">
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1.5">
                 报名开始时间（精确到时分秒） <span className="text-red-500">*</span>
@@ -1890,6 +2115,24 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                 onChange={(e) => setCfgStartTime(fromDateTimeLocal(e.target.value))}
                 className="w-full px-3.5 py-2 text-sm font-mono-num bg-white border border-slate-300 rounded-lg focus:border-[#0284C7] focus:outline-none"
               />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                高校晋级提报截止时间（精确到时分秒） <span className="text-red-500">*</span>
+              </label>
+              <input
+                type="datetime-local"
+                step="1"
+                value={toDateTimeLocal(cfgSchoolNominationDeadline)}
+                onChange={(e) =>
+                  setCfgSchoolNominationDeadline(fromDateTimeLocal(e.target.value))
+                }
+                className="w-full px-3.5 py-2 text-sm font-mono-num bg-white border border-slate-300 rounded-lg focus:border-[#0284C7] focus:outline-none"
+              />
+              <p className="text-[11px] text-slate-500 mt-1">
+                须介于报名开始时间与报名截止时间之间
+              </p>
             </div>
 
             <div>
@@ -1906,37 +2149,13 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
             </div>
           </div>
 
-          {/* 3. 提前关闭报名 & 跨校组队开关（双栏桌面开关卡片，同防护赛） */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-            <div className="p-4 rounded-xl bg-white border border-slate-200 flex items-center justify-between gap-4">
-              <div>
-                <div className="text-xs font-bold text-slate-800">是否允许跨校组队</div>
-                <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">
-                  关闭后，队长仅可邀请与本人同院校认证通过的队员与指导教师组队参赛。
-                </p>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={cfgCrossSchool}
-                onClick={() => setCfgCrossSchool((v) => !v)}
-                className={`relative inline-flex h-7 w-13 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
-                  cfgCrossSchool ? 'bg-[#0284C7]' : 'bg-slate-300'
-                }`}
-              >
-                <span
-                  className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
-                    cfgCrossSchool ? 'translate-x-7' : 'translate-x-1'
-                  }`}
-                />
-              </button>
-            </div>
-
+          {/* 3. 提前关闭报名通道与是否设置校内评审阶段（作品赛默认仅限本校组队，不支持跨校） */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="p-4 rounded-xl bg-white border border-slate-200 flex items-center justify-between gap-4">
               <div>
                 <div className="text-xs font-bold text-slate-800">提前关闭报名通道</div>
                 <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">
-                  开启后将强制终止本赛事前台报名与提交入口（状态立即变更为“已截止”）。
+                  开启后将强制终止本赛事前台报名与提交入口（状态立即变更为“已截止”）。作品赛默认仅限本校同校师生组队参赛。
                 </p>
               </div>
               <button
@@ -1951,6 +2170,41 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                 <span
                   className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
                     cfgEarlyClosed ? 'translate-x-7' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            </div>
+
+            <div className="p-4 rounded-xl bg-white border border-slate-200 flex items-center justify-between gap-4">
+              <div>
+                <div className="text-xs font-bold text-slate-800 flex items-center gap-2">
+                  <span>是否设置校内评审阶段</span>
+                  <span
+                    className={`px-2 py-0.5 rounded text-[10px] font-extrabold border ${
+                      cfgHasSchoolReviewStage
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                        : 'bg-slate-100 text-slate-600 border-slate-200'
+                    }`}
+                  >
+                    {cfgHasSchoolReviewStage ? '已开启' : '已关闭（默认）'}
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">
+                  关闭时：高校审核通过后直接进入「待秘书处初审」，隐藏「校赛评审与晋级申报」Tab 且校内评审管理不展示本赛事。
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={cfgHasSchoolReviewStage}
+                onClick={() => setCfgHasSchoolReviewStage((v) => !v)}
+                className={`relative inline-flex h-7 w-13 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                  cfgHasSchoolReviewStage ? 'bg-[#0284C7]' : 'bg-slate-300'
+                }`}
+              >
+                <span
+                  className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+                    cfgHasSchoolReviewStage ? 'translate-x-7' : 'translate-x-1'
                   }`}
                 />
               </button>
@@ -2063,106 +2317,239 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
             </div>
           </div>
 
-          {/* 5. 晋级规则配置 */}
+          {/* 5. 命题方向配置与各方向专家匹配关键词（每个方向3组两级联动） */}
           <div className="p-5 rounded-xl bg-sky-50/40 border border-sky-200/80 space-y-5">
-            <div className="flex items-center justify-between gap-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="text-sm font-extrabold text-slate-900 flex items-center gap-1.5">
                   <Sliders className="w-4 h-4 text-[#0284C7]" />
-                  <span>晋级规则配置</span>
+                  <span>命题方向与专家匹配关键词配置</span>
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  设定校赛晋级与全国初赛晋级决赛的名额测算方式（校内评审与初赛评审开关可在【查看报名】顶部随时启闭）
+                  维护命题挑战赛可选命题方向，并为每个方向（含自由作品赛）配置 3 组专家匹配关键词（按第 1→2→3 组顺序匹配，每组内先匹配二级再回退一级）
                 </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const defaults = [...WORKS_PROPOSITION_DIRECTIONS];
+                  setCfgDirections(defaults);
+                  setCfgDirectionKeywords((prev) => {
+                    const next = buildDefaultDirectionExpertKeywords(defaults);
+                    if (prev['自由作品赛']) next['自由作品赛'] = prev['自由作品赛'];
+                    defaults.forEach((d) => {
+                      if (prev[d]) next[d] = prev[d];
+                    });
+                    return next;
+                  });
+                }}
+                className="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-xs font-bold text-slate-700 cursor-pointer"
+              >
+                恢复默认 9 大方向
+              </button>
+            </div>
+
+            {/* 5.1 命题挑战赛方向列表管理 */}
+            <div className="p-4 rounded-xl bg-white border border-slate-200 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-bold text-slate-800">
+                  1. 命题挑战赛可选命题方向（当前 {cfgDirections.length} 个） <span className="text-red-500">*</span>
+                </span>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={cfgNewDirectionInput}
+                    onChange={(e) => setCfgNewDirectionInput(e.target.value)}
+                    placeholder="输入新增命题方向名称..."
+                    className="w-56 px-3 py-1.5 text-xs bg-slate-50 border border-slate-300 rounded-lg focus:bg-white focus:border-[#0284C7] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const val = cfgNewDirectionInput.trim();
+                      if (!val) return;
+                      if (val === '自由作品赛' || cfgDirections.includes(val)) {
+                        setCfgError(`方向「${val}」已存在或与固定赛道重名`);
+                        return;
+                      }
+                      setCfgError(null);
+                      setCfgDirections((prev) => [...prev, val]);
+                      setCfgDirectionKeywords((prev) => ({
+                        ...prev,
+                        [val]:
+                          DEFAULT_DIRECTION_KEYWORD_MAP[val]
+                            ? [
+                                { ...DEFAULT_DIRECTION_KEYWORD_MAP[val][0] },
+                                { ...DEFAULT_DIRECTION_KEYWORD_MAP[val][1] },
+                                { ...DEFAULT_DIRECTION_KEYWORD_MAP[val][2] },
+                              ]
+                            : createFallbackDirectionKeywordTuple(),
+                      }));
+                      setCfgNewDirectionInput('');
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>添加方向</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                {cfgDirections.map((dir, dIdx) => (
+                  <div
+                    key={dir}
+                    className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-sky-50/70 border border-sky-200 text-xs font-bold text-[#0369A1]"
+                  >
+                    <span className="font-mono-num text-[11px] text-[#0284C7]">{dIdx + 1}.</span>
+                    <span>{dir}</span>
+                    {cfgDirections.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCfgDirections((prev) => prev.filter((item) => item !== dir));
+                        }}
+                        className="text-slate-400 hover:text-red-600 cursor-pointer"
+                        title="移除该命题方向"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                ))}
               </div>
             </div>
 
-            {/* 校赛晋级 + 初赛晋级决赛 双栏白卡片 */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-              <div className="p-4 rounded-xl bg-white border border-slate-200 space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-slate-800">
-                    1. 校赛晋级规则（晋级全国初赛）
-                  </span>
-                  <div className="flex items-center gap-3 text-xs">
-                    <label className="inline-flex items-center gap-1.5 cursor-pointer font-semibold text-slate-700">
-                      <input
-                        type="radio"
-                        checked={cfgSchoolPromoMode === 'ratio'}
-                        onChange={() => setCfgSchoolPromoMode('ratio')}
-                        className="accent-[#0284C7]"
-                      />
-                      <span>按比例（%）</span>
-                    </label>
-                    <label className="inline-flex items-center gap-1.5 cursor-pointer font-semibold text-slate-700">
-                      <input
-                        type="radio"
-                        checked={cfgSchoolPromoMode === 'count'}
-                        onChange={() => setCfgSchoolPromoMode('count')}
-                        className="accent-[#0284C7]"
-                      />
-                      <span>按数量（支）</span>
-                    </label>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2.5">
-                  <span className="text-xs text-slate-500 shrink-0">
-                    {cfgSchoolPromoMode === 'ratio' ? '每校推荐晋级比例（前）' : '每校推荐晋级上限（最多）'}
-                  </span>
-                  <input
-                    type="number"
-                    min={1}
-                    max={cfgSchoolPromoMode === 'ratio' ? 100 : 200}
-                    value={cfgSchoolPromoVal}
-                    onChange={(e) => setCfgSchoolPromoVal(Number(e.target.value))}
-                    className="w-28 px-3 py-2 text-sm font-mono-num font-bold bg-slate-50 border border-slate-300 rounded-lg focus:bg-white focus:border-[#0284C7] focus:outline-none"
-                  />
-                  <span className="text-xs font-bold text-slate-700">
-                    {cfgSchoolPromoMode === 'ratio' ? '%' : '支 / 校'}
-                  </span>
-                </div>
+            {/* 5.2 各方向 3 组专家匹配关键词配置（含自由作品赛 + 所有命题方向） */}
+            <div className="p-4 rounded-xl bg-white border border-slate-200 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-bold text-slate-800">
+                  2. 各赛道/方向对应的专家匹配关键词（每方向必填 3 组，一级/二级联动选择）
+                </span>
+                <span className="text-[11px] text-slate-500">
+                  优先级：第 1 组 &gt; 第 2 组 &gt; 第 3 组；组内先匹配二级，未命中再匹配一级
+                </span>
               </div>
 
-              <div className="p-4 rounded-xl bg-white border border-slate-200 space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-slate-800">2. 初赛晋级决赛规则</span>
-                  <div className="flex items-center gap-3 text-xs">
-                    <label className="inline-flex items-center gap-1.5 cursor-pointer font-semibold text-slate-700">
-                      <input
-                        type="radio"
-                        checked={cfgPrelimPromoMode === 'ratio'}
-                        onChange={() => setCfgPrelimPromoMode('ratio')}
-                        className="accent-[#0284C7]"
-                      />
-                      <span>按比例（%）</span>
-                    </label>
-                    <label className="inline-flex items-center gap-1.5 cursor-pointer font-semibold text-slate-700">
-                      <input
-                        type="radio"
-                        checked={cfgPrelimPromoMode === 'count'}
-                        onChange={() => setCfgPrelimPromoMode('count')}
-                        className="accent-[#0284C7]"
-                      />
-                      <span>按数量（支）</span>
-                    </label>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2.5">
-                  <span className="text-xs text-slate-500 shrink-0">
-                    {cfgPrelimPromoMode === 'ratio' ? '全国初赛晋级比例（前）' : '全国总决赛晋级名额（共）'}
-                  </span>
-                  <input
-                    type="number"
-                    min={1}
-                    max={cfgPrelimPromoMode === 'ratio' ? 100 : 500}
-                    value={cfgPrelimPromoVal}
-                    onChange={(e) => setCfgPrelimPromoVal(Number(e.target.value))}
-                    className="w-28 px-3 py-2 text-sm font-mono-num font-bold bg-slate-50 border border-slate-300 rounded-lg focus:bg-white focus:border-[#0284C7] focus:outline-none"
-                  />
-                  <span className="text-xs font-bold text-slate-700">
-                    {cfgPrelimPromoMode === 'ratio' ? '%' : '支'}
-                  </span>
-                </div>
+              <div className="space-y-3">
+                {['自由作品赛', ...cfgDirections].map((dirKey) => {
+                  const tuple =
+                    cfgDirectionKeywords[dirKey] || createFallbackDirectionKeywordTuple();
+                  const isFree = dirKey === '自由作品赛';
+                  return (
+                    <div
+                      key={dirKey}
+                      className={`p-3.5 rounded-xl border space-y-2.5 ${
+                        isFree
+                          ? 'bg-emerald-50/40 border-emerald-200/80'
+                          : 'bg-slate-50/70 border-slate-200'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-xs font-extrabold text-slate-900">
+                          <span
+                            className={`px-2 py-0.5 rounded text-[11px] font-bold border ${
+                              isFree
+                                ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                                : 'bg-sky-100 text-[#0369A1] border-sky-200'
+                            }`}
+                          >
+                            {isFree ? '自由作品赛赛道' : '命题方向'}
+                          </span>
+                          <span>{dirKey}</span>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 lg:grid-cols-3 gap-2.5">
+                        {[0, 1, 2].map((gIdx) => {
+                          const row: ExpertKeywordRow = tuple[gIdx] || {
+                            primary: '',
+                            secondary: '',
+                          };
+                          const cat = EXPERT_KEYWORD_TAXONOMY.find(
+                            (c) => c.primary === row.primary
+                          );
+                          return (
+                            <div
+                              key={gIdx}
+                              className="p-2.5 rounded-lg bg-white border border-slate-200 space-y-1.5"
+                            >
+                              <div className="text-[11px] font-bold text-slate-600">
+                                第 {gIdx + 1} 组关键词
+                                {gIdx === 0 && (
+                                  <span className="ml-1 text-[#0284C7]">（最高优先）</span>
+                                )}
+                              </div>
+                              <div className="grid grid-cols-2 gap-1.5">
+                                <select
+                                  value={row.primary}
+                                  onChange={(e) => {
+                                    const nextPrimary = e.target.value;
+                                    const firstSec =
+                                      EXPERT_KEYWORD_TAXONOMY.find(
+                                        (c) => c.primary === nextPrimary
+                                      )?.secondaries[0] || '';
+                                    setCfgDirectionKeywords((prev) => {
+                                      const curr =
+                                        prev[dirKey] || createFallbackDirectionKeywordTuple();
+                                      const nextTuple: WorksDirectionKeywordTuple = [
+                                        { ...curr[0] },
+                                        { ...curr[1] },
+                                        { ...curr[2] },
+                                      ];
+                                      nextTuple[gIdx] = {
+                                        primary: nextPrimary,
+                                        secondary: firstSec,
+                                      };
+                                      return { ...prev, [dirKey]: nextTuple };
+                                    });
+                                  }}
+                                  className="w-full px-2 py-1.5 text-[11px] bg-slate-50 border border-slate-300 rounded-lg focus:bg-white focus:border-[#0284C7] focus:outline-none cursor-pointer"
+                                >
+                                  <option value="">一级关键词</option>
+                                  {EXPERT_KEYWORD_TAXONOMY.map((c) => (
+                                    <option key={c.primary} value={c.primary}>
+                                      {c.primary}
+                                    </option>
+                                  ))}
+                                </select>
+                                <select
+                                  value={row.secondary}
+                                  disabled={!row.primary}
+                                  onChange={(e) => {
+                                    const nextSec = e.target.value;
+                                    setCfgDirectionKeywords((prev) => {
+                                      const curr =
+                                        prev[dirKey] || createFallbackDirectionKeywordTuple();
+                                      const nextTuple: WorksDirectionKeywordTuple = [
+                                        { ...curr[0] },
+                                        { ...curr[1] },
+                                        { ...curr[2] },
+                                      ];
+                                      nextTuple[gIdx] = {
+                                        ...nextTuple[gIdx],
+                                        secondary: nextSec,
+                                      };
+                                      return { ...prev, [dirKey]: nextTuple };
+                                    });
+                                  }}
+                                  className="w-full px-2 py-1.5 text-[11px] bg-slate-50 border border-slate-300 rounded-lg focus:bg-white focus:border-[#0284C7] focus:outline-none cursor-pointer disabled:opacity-50"
+                                >
+                                  <option value="">二级关键词</option>
+                                  {(cat?.secondaries || []).map((sec) => (
+                                    <option key={sec} value={sec}>
+                                      {sec}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           </div>
@@ -2490,6 +2877,131 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
       );
     };
 
+    const renderVersionHistoryModal = () => {
+      if (!versionHistoryModalTeam) return null;
+      const liveTeam =
+        worksTeams.find((t) => t.id === versionHistoryModalTeam.id) || versionHistoryModalTeam;
+      const orderedVersions = [...(liveTeam.versions || [])].reverse();
+      return (
+        <div className="fixed inset-0 z-[70] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white rounded-2xl border border-slate-200 max-w-2xl w-full max-h-[88vh] flex flex-col shadow-2xl overflow-hidden my-auto">
+            <div className="px-6 py-4 bg-gradient-to-r from-[#072A47] via-[#0369A1] to-[#0284C7] text-white flex items-center justify-between shrink-0">
+              <div className="min-w-0">
+                <div className="text-[11px] text-sky-100">
+                  {liveTeam.university} · {liveTeam.teamName}
+                </div>
+                <h3 className="text-base font-extrabold mt-0.5 flex items-center gap-2">
+                  <History className="w-4 h-4 shrink-0" />
+                  <span>作品版本与修改记录（共 {orderedVersions.length} 条）</span>
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setVersionHistoryModalTeam(null)}
+                className="p-1 text-white/80 hover:text-white cursor-pointer shrink-0"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-4 overflow-y-auto flex-1 text-xs">
+              {orderedVersions.length === 0 ? (
+                <div className="py-10 text-center rounded-xl bg-slate-50 border border-dashed border-slate-200 text-slate-400">
+                  该队伍尚未正式提交作品审核，暂未生成提交编号与版本记录。
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {orderedVersions.map((ver, idx) => {
+                    const isLatest = idx === 0;
+                    return (
+                      <div
+                        key={`${ver.version}-${ver.submittedAt}`}
+                        className={`p-4 rounded-xl border space-y-2.5 ${
+                          isLatest
+                            ? 'bg-sky-50/60 border-sky-200'
+                            : 'bg-slate-50/70 border-slate-200'
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="px-2 py-0.5 rounded bg-[#0284C7] text-white font-mono-num font-extrabold text-[11px]">
+                              {ver.version}
+                            </span>
+                            {isLatest && (
+                              <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold text-[10px]">
+                                最新版本
+                              </span>
+                            )}
+                            <span className="px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-700 font-bold text-[11px]">
+                              {ver.actionLabel || '作品提交'}
+                            </span>
+                            {ver.operatorName && (
+                              <span className="text-slate-500">
+                                操作人：<strong className="text-slate-800">{ver.operatorName}</strong>
+                              </span>
+                            )}
+                          </div>
+                          <span className="font-mono-num text-slate-500">{ver.submittedAt}</span>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 p-2.5 rounded-lg bg-white border border-slate-200/80">
+                          <div>
+                            <span className="text-slate-400">作品提交编号：</span>
+                            <strong className="font-mono-num text-slate-900">
+                              {ver.submissionCode || '—'}
+                            </strong>
+                          </div>
+                          <div>
+                            <span className="text-slate-400">电子回执编号：</span>
+                            <strong className="font-mono-num text-[#0369A1]">
+                              {ver.receiptNo || '—'}
+                            </strong>
+                          </div>
+                        </div>
+
+                        {ver.workTitle && (
+                          <div className="text-slate-700">
+                            <span className="text-slate-500 font-semibold">作品名称：</span>
+                            <strong className="text-slate-900">{ver.workTitle}</strong>
+                          </div>
+                        )}
+
+                        <div className="text-slate-700 leading-relaxed">
+                          <span className="text-slate-500 font-semibold">变更记录：</span>
+                          <span>
+                            {ver.changeDetails && ver.changeDetails.length > 0
+                              ? ver.changeDetails.join('；')
+                              : ver.summary}
+                          </span>
+                        </div>
+
+                        <div className="text-[11px] text-slate-500">
+                          附件（{ver.fileCount} 份）
+                          {ver.attachmentNames && ver.attachmentNames.length > 0 && (
+                            <span>：{ver.attachmentNames.join('、')}</span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div className="px-6 py-3.5 bg-slate-50 border-t border-slate-200 flex justify-end shrink-0">
+              <button
+                type="button"
+                onClick={() => setVersionHistoryModalTeam(null)}
+                className="px-5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer"
+              >
+                关闭
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    };
+
     // 申报晋级弹窗内的可选列表与自动勾选预览（含未晋级初赛以便重报）
     const eligiblePromoTeams = schoolReviewCandidates.filter(
       (t) =>
@@ -2566,6 +3078,29 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                     <span>
                       队长：<strong className="text-slate-800">{activeViewingWorkTeam.captainName}</strong>
                     </span>
+                    {(() => {
+                      const latestVer = getLatestWorksVersion(activeViewingWorkTeam);
+                      return (
+                        <>
+                          <span>
+                            当前版本：
+                            <strong className="font-mono-num text-[#0284C7]">
+                              {latestVer?.version || '未提交发版'}
+                            </strong>
+                          </span>
+                          {latestVer?.submissionCode && (
+                            <span className="font-mono-num">
+                              提交编号：<strong className="text-slate-800">{latestVer.submissionCode}</strong>
+                            </span>
+                          )}
+                          {latestVer?.receiptNo && (
+                            <span className="font-mono-num">
+                              电子回执：<strong className="text-[#0369A1]">{latestVer.receiptNo}</strong>
+                            </span>
+                          )}
+                        </>
+                      );
+                    })()}
                     <span className="font-mono-num">
                       提交时间：{activeViewingWorkTeam.submittedAt || activeViewingWorkTeam.updatedAt}
                     </span>
@@ -2981,28 +3516,92 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                 </div>
               )}
 
-              {activeViewingWorkTeam.versions.length > 0 && (
-                <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-2">
-                  <div className="font-bold text-slate-700 inline-flex items-center gap-1.5">
-                    <History className="w-3.5 h-3.5 text-[#0284C7]" />
-                    <span>历史提交版本（{activeViewingWorkTeam.versions.length}）</span>
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    {activeViewingWorkTeam.versions.map((ver) => (
-                      <div
-                        key={ver.version}
-                        className="px-3 py-2 rounded-lg bg-white border border-slate-200 flex items-center gap-2"
-                      >
-                        <span className="px-1.5 py-0.5 rounded bg-sky-50 text-[#0284C7] font-mono-num font-extrabold">
-                          {ver.version}
+              {(() => {
+                const latestVer = getLatestWorksVersion(activeViewingWorkTeam);
+                return (
+                  <div className="p-4 rounded-xl bg-sky-50/70 border border-sky-200/90 text-xs space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="font-extrabold text-slate-900 inline-flex items-center gap-1.5">
+                        <FileCheck2 className="w-4 h-4 text-[#0284C7]" />
+                        <span>
+                          作品版本凭证与修改记录（共 {activeViewingWorkTeam.versions.length} 条）
                         </span>
-                        <span className="text-slate-700 font-semibold">{ver.summary}</span>
-                        <span className="text-slate-400 font-mono-num">({ver.submittedAt})</span>
                       </div>
-                    ))}
+                      <button
+                        type="button"
+                        onClick={() => setVersionHistoryModalTeam(activeViewingWorkTeam)}
+                        className="px-3 py-1 rounded-lg bg-white hover:bg-sky-50 border border-sky-200 text-[#0284C7] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <History className="w-3.5 h-3.5" />
+                        <span>查看完整修改记录</span>
+                      </button>
+                    </div>
+                    {latestVer ? (
+                      <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 p-3 rounded-lg bg-white border border-sky-100">
+                        <div>
+                          <span className="text-[11px] text-slate-400 block">当前最新版本</span>
+                          <strong className="font-mono-num text-[#0284C7]">{latestVer.version}</strong>
+                        </div>
+                        <div>
+                          <span className="text-[11px] text-slate-400 block">作品提交编号</span>
+                          <strong className="font-mono-num text-slate-900">
+                            {latestVer.submissionCode || '—'}
+                          </strong>
+                        </div>
+                        <div>
+                          <span className="text-[11px] text-slate-400 block">最新提交时间戳</span>
+                          <strong className="font-mono-num text-slate-800">{latestVer.submittedAt}</strong>
+                        </div>
+                        <div>
+                          <span className="text-[11px] text-slate-400 block">电子回执编号</span>
+                          <strong className="font-mono-num text-[#0369A1]">
+                            {latestVer.receiptNo || '—'}
+                          </strong>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="text-slate-500">尚未正式提交审核，暂无版本记录。</div>
+                    )}
+                    {activeViewingWorkTeam.versions.length > 0 && (
+                      <div className="space-y-1.5">
+                        {[...activeViewingWorkTeam.versions].reverse().map((ver, idx) => (
+                          <div
+                            key={`${ver.version}-${ver.submittedAt}`}
+                            className="px-3 py-2 rounded-lg bg-white border border-slate-200 flex flex-wrap items-center justify-between gap-2"
+                          >
+                            <div className="flex flex-wrap items-center gap-2 min-w-0">
+                              <span className="px-1.5 py-0.5 rounded bg-sky-50 text-[#0284C7] font-mono-num font-extrabold">
+                                {ver.version}
+                              </span>
+                              {idx === 0 && (
+                                <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">
+                                  最新
+                                </span>
+                              )}
+                              <span className="font-bold text-slate-700">
+                                {ver.actionLabel || '作品提交'}
+                              </span>
+                              {ver.submissionCode && (
+                                <span className="font-mono-num text-slate-500">
+                                  [{ver.submissionCode}]
+                                </span>
+                              )}
+                              <span className="text-slate-700 truncate">
+                                {ver.changeDetails && ver.changeDetails.length > 0
+                                  ? ver.changeDetails.join('；')
+                                  : ver.summary}
+                              </span>
+                            </div>
+                            <span className="text-slate-400 font-mono-num shrink-0">
+                              {ver.submittedAt} · 回执 {ver.receiptNo || '—'}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
-                </div>
-              )}
+                );
+              })()}
             </div>
 
             {/* 四、评审得分概览（如有校赛或初赛专家记录） */}
@@ -3084,6 +3683,7 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
             </div>
           )}
           {renderAttachmentPreviewModal()}
+          {renderVersionHistoryModal()}
         </div>
       );
     }
@@ -3118,90 +3718,239 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
           )}
         </div>
 
-        {/* 全局评审开关控制栏（仅组委会超级管理员和秘书处管理员可见并开启关闭） */}
-        {(adminRole === 'super_admin' || adminRole === 'secretariat_admin') && (
-          <div className="bg-gradient-to-r from-sky-50/90 via-white to-indigo-50/50 rounded-2xl border border-sky-200/90 p-4 sm:p-5 text-slate-900 flex flex-col lg:flex-row lg:items-center justify-between gap-4 shadow-2xs">
-            <div className="flex flex-wrap items-center gap-3 shrink-0">
-              {/* 开关1：校内评审开关 */}
-              <div className="flex items-center gap-2.5 px-3.5 py-2 rounded-xl bg-white border border-slate-200/90 shadow-2xs">
-                <span className="text-xs font-bold text-slate-700">校内评审开关</span>
-                <button
-                  type="button"
-                  onClick={() => handleToggleWorksReviewSwitch('school')}
-                  className={`px-3 py-1 rounded-lg text-xs font-extrabold inline-flex items-center gap-1.5 border transition-all cursor-pointer ${
-                    activeConfig.enableSchoolReview
-                      ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-200'
-                      : 'bg-slate-100 hover:bg-slate-200 text-slate-600 border-slate-200'
-                  }`}
-                >
-                  {activeConfig.enableSchoolReview ? (
-                    <>
-                      <Unlock className="w-3.5 h-3.5 text-emerald-600" />
-                      <span>已开启</span>
-                    </>
+        {/* 全局评审开关与晋级规则配置栏（移至查看报名页面顶部） */}
+        {(adminRole === 'super_admin' || adminRole === 'secretariat_admin') ? (
+          <div className="bg-gradient-to-r from-sky-50/90 via-white to-indigo-50/50 rounded-2xl border border-sky-200/90 p-4 sm:p-5 text-slate-900 space-y-4 shadow-2xs">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+              <div className="flex flex-wrap items-center gap-3 shrink-0">
+                {/* 开关1：校内评审开关 */}
+                <div className="flex items-center gap-2.5 px-3.5 py-2 rounded-xl bg-white border border-slate-200/90 shadow-2xs">
+                  <span className="text-xs font-bold text-slate-700">校内评审开关</span>
+                  {activeHasSchoolReviewStage ? (
+                    <button
+                      type="button"
+                      onClick={() => handleToggleWorksReviewSwitch('school')}
+                      className={`px-3 py-1 rounded-lg text-xs font-extrabold inline-flex items-center gap-1.5 border transition-all cursor-pointer ${
+                        activeConfig.enableSchoolReview
+                          ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-200'
+                          : 'bg-slate-100 hover:bg-slate-200 text-slate-600 border-slate-200'
+                      }`}
+                    >
+                      {activeConfig.enableSchoolReview ? (
+                        <>
+                          <Unlock className="w-3.5 h-3.5 text-emerald-600" />
+                          <span>已开启</span>
+                        </>
+                      ) : (
+                        <>
+                          <Lock className="w-3.5 h-3.5 text-slate-500" />
+                          <span>未开启</span>
+                        </>
+                      )}
+                    </button>
                   ) : (
-                    <>
-                      <Lock className="w-3.5 h-3.5 text-slate-500" />
-                      <span>未开启</span>
-                    </>
+                    <span className="px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-100 text-slate-500 border border-slate-200">
+                      未设校内评审（直通待初审）
+                    </span>
                   )}
-                </button>
+                </div>
+
+                {/* 开关2：初赛评审开关 */}
+                <div className="flex items-center gap-2.5 px-3.5 py-2 rounded-xl bg-white border border-slate-200/90 shadow-2xs">
+                  <span className="text-xs font-bold text-slate-700">初赛评审开关</span>
+                  <button
+                    type="button"
+                    onClick={() => handleToggleWorksReviewSwitch('prelim')}
+                    className={`px-3 py-1 rounded-lg text-xs font-extrabold inline-flex items-center gap-1.5 border transition-all cursor-pointer ${
+                      activeConfig.enablePrelimReview ?? true
+                        ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-200'
+                        : 'bg-slate-100 hover:bg-slate-200 text-slate-600 border-slate-200'
+                    }`}
+                  >
+                    {activeConfig.enablePrelimReview ?? true ? (
+                      <>
+                        <Unlock className="w-3.5 h-3.5 text-emerald-600" />
+                        <span>已开启</span>
+                      </>
+                    ) : (
+                      <>
+                        <Lock className="w-3.5 h-3.5 text-slate-500" />
+                        <span>未开启</span>
+                      </>
+                    )}
+                  </button>
+                </div>
               </div>
 
-              {/* 开关2：初赛评审开关 */}
-              <div className="flex items-center gap-2.5 px-3.5 py-2 rounded-xl bg-white border border-slate-200/90 shadow-2xs">
-                <span className="text-xs font-bold text-slate-700">初赛评审开关</span>
-                <button
-                  type="button"
-                  onClick={() => handleToggleWorksReviewSwitch('prelim')}
-                  className={`px-3 py-1 rounded-lg text-xs font-extrabold inline-flex items-center gap-1.5 border transition-all cursor-pointer ${
-                    activeConfig.enablePrelimReview ?? true
-                      ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-200'
-                      : 'bg-slate-100 hover:bg-slate-200 text-slate-600 border-slate-200'
-                  }`}
-                >
-                  {activeConfig.enablePrelimReview ?? true ? (
-                    <>
-                      <Unlock className="w-3.5 h-3.5 text-emerald-600" />
-                      <span>已开启</span>
-                    </>
-                  ) : (
-                    <>
-                      <Lock className="w-3.5 h-3.5 text-slate-500" />
-                      <span>未开启</span>
-                    </>
-                  )}
-                </button>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-slate-600">
-              <span>
-                校赛晋级：
-                <strong className="text-slate-900">
-                  {activeConfig.schoolPromoMode === 'ratio'
-                    ? `前 ${activeConfig.schoolPromoValue}%`
-                    : `最多 ${activeConfig.schoolPromoValue} 支/校`}
-                </strong>
-              </span>
-              <span>
-                初赛晋级决赛：
-                <strong className="text-slate-900">
-                  {activeConfig.prelimPromoMode === 'ratio'
-                    ? `前 ${activeConfig.prelimPromoValue}%`
-                    : `全国 ${activeConfig.prelimPromoValue} 支`}
-                </strong>
-              </span>
-              <span>
-                分差预警阈值：
-                <strong className="text-red-600 font-mono-num">&gt; {threshold} 分标红</strong>
-              </span>
-              {isFinalistListPublished && (
-                <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-300 font-bold">
-                  决赛名单已发布（专家分配与评分已锁定）
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-slate-600">
+                <span>
+                  分差预警阈值：
+                  <strong className="text-red-600 font-mono-num">&gt; {threshold} 分标红</strong>
                 </span>
-              )}
+                {isFinalistListPublished && (
+                  <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-300 font-bold">
+                    决赛名单已发布（专家分配与评分已锁定）
+                  </span>
+                )}
+              </div>
             </div>
+
+            {/* 顶部晋级规则配置（校赛晋级初赛 + 初赛晋级决赛） */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-3 border-t border-sky-200/70">
+              <div className="p-3 rounded-xl bg-white border border-slate-200/90 flex flex-wrap items-center justify-between gap-2.5 text-xs">
+                <div className="flex items-center gap-2 font-bold text-slate-800">
+                  <Sliders className="w-3.5 h-3.5 text-[#0284C7]" />
+                  <span>校赛晋级初赛规则</span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <label className="inline-flex items-center gap-1 cursor-pointer font-semibold text-slate-700">
+                    <input
+                      type="radio"
+                      name={`school-promo-mode-${activeConfig.id}`}
+                      checked={activeConfig.schoolPromoMode === 'ratio'}
+                      onChange={() =>
+                        onUpdateWorksConfigs(
+                          worksConfigs.map((c) =>
+                            c.id === activeConfig.id ? { ...c, schoolPromoMode: 'ratio' } : c
+                          )
+                        )
+                      }
+                      className="accent-[#0284C7]"
+                    />
+                    <span>按比例(%)</span>
+                  </label>
+                  <label className="inline-flex items-center gap-1 cursor-pointer font-semibold text-slate-700">
+                    <input
+                      type="radio"
+                      name={`school-promo-mode-${activeConfig.id}`}
+                      checked={activeConfig.schoolPromoMode === 'count'}
+                      onChange={() =>
+                        onUpdateWorksConfigs(
+                          worksConfigs.map((c) =>
+                            c.id === activeConfig.id ? { ...c, schoolPromoMode: 'count' } : c
+                          )
+                        )
+                      }
+                      className="accent-[#0284C7]"
+                    />
+                    <span>按数量(支)</span>
+                  </label>
+                  <div className="inline-flex items-center gap-1.5">
+                    <input
+                      type="number"
+                      min={1}
+                      max={activeConfig.schoolPromoMode === 'ratio' ? 100 : 200}
+                      value={activeConfig.schoolPromoValue}
+                      onChange={(e) => {
+                        const val = Math.max(
+                          1,
+                          Math.min(
+                            activeConfig.schoolPromoMode === 'ratio' ? 100 : 200,
+                            Number(e.target.value) || 1
+                          )
+                        );
+                        onUpdateWorksConfigs(
+                          worksConfigs.map((c) =>
+                            c.id === activeConfig.id ? { ...c, schoolPromoValue: val } : c
+                          )
+                        );
+                      }}
+                      className="w-20 px-2.5 py-1 text-xs font-mono-num font-bold bg-slate-50 border border-slate-300 rounded-lg focus:bg-white focus:border-[#0284C7] focus:outline-none"
+                    />
+                    <span className="font-bold text-slate-700">
+                      {activeConfig.schoolPromoMode === 'ratio' ? '%' : '支 / 校'}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="p-3 rounded-xl bg-white border border-slate-200/90 flex flex-wrap items-center justify-between gap-2.5 text-xs">
+                <div className="flex items-center gap-2 font-bold text-slate-800">
+                  <Sliders className="w-3.5 h-3.5 text-[#0284C7]" />
+                  <span>初赛晋级决赛规则</span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <label className="inline-flex items-center gap-1 cursor-pointer font-semibold text-slate-700">
+                    <input
+                      type="radio"
+                      name={`prelim-promo-mode-${activeConfig.id}`}
+                      checked={activeConfig.prelimPromoMode === 'ratio'}
+                      onChange={() =>
+                        onUpdateWorksConfigs(
+                          worksConfigs.map((c) =>
+                            c.id === activeConfig.id ? { ...c, prelimPromoMode: 'ratio' } : c
+                          )
+                        )
+                      }
+                      className="accent-[#0284C7]"
+                    />
+                    <span>按比例(%)</span>
+                  </label>
+                  <label className="inline-flex items-center gap-1 cursor-pointer font-semibold text-slate-700">
+                    <input
+                      type="radio"
+                      name={`prelim-promo-mode-${activeConfig.id}`}
+                      checked={activeConfig.prelimPromoMode === 'count'}
+                      onChange={() =>
+                        onUpdateWorksConfigs(
+                          worksConfigs.map((c) =>
+                            c.id === activeConfig.id ? { ...c, prelimPromoMode: 'count' } : c
+                          )
+                        )
+                      }
+                      className="accent-[#0284C7]"
+                    />
+                    <span>按数量(支)</span>
+                  </label>
+                  <div className="inline-flex items-center gap-1.5">
+                    <input
+                      type="number"
+                      min={1}
+                      max={activeConfig.prelimPromoMode === 'ratio' ? 100 : 500}
+                      value={activeConfig.prelimPromoValue}
+                      onChange={(e) => {
+                        const val = Math.max(
+                          1,
+                          Math.min(
+                            activeConfig.prelimPromoMode === 'ratio' ? 100 : 500,
+                            Number(e.target.value) || 1
+                          )
+                        );
+                        onUpdateWorksConfigs(
+                          worksConfigs.map((c) =>
+                            c.id === activeConfig.id ? { ...c, prelimPromoValue: val } : c
+                          )
+                        );
+                      }}
+                      className="w-20 px-2.5 py-1 text-xs font-mono-num font-bold bg-slate-50 border border-slate-300 rounded-lg focus:bg-white focus:border-[#0284C7] focus:outline-none"
+                    />
+                    <span className="font-bold text-slate-700">
+                      {activeConfig.prelimPromoMode === 'ratio' ? '%' : '支'}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div className="bg-sky-50/70 rounded-2xl border border-sky-200/80 px-4 py-3 text-xs text-slate-700 flex flex-wrap items-center gap-x-5 gap-y-1.5">
+            <span className="font-bold text-[#0369A1]">当前赛事晋级规则：</span>
+            <span>
+              校赛晋级初赛：
+              <strong className="text-slate-900">
+                {activeConfig.schoolPromoMode === 'ratio'
+                  ? `前 ${activeConfig.schoolPromoValue}%`
+                  : `每校最多 ${activeConfig.schoolPromoValue} 支`}
+              </strong>
+            </span>
+            <span>
+              初赛晋级决赛：
+              <strong className="text-slate-900">
+                {activeConfig.prelimPromoMode === 'ratio'
+                  ? `前 ${activeConfig.prelimPromoValue}%`
+                  : `全国 ${activeConfig.prelimPromoValue} 支`}
+              </strong>
+            </span>
           </div>
         )}
 
@@ -3221,17 +3970,19 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                 资格与作品审核
               </button>
 
-              <button
-                type="button"
-                onClick={() => setWorkbenchTab('review_promote')}
-                className={`px-4 sm:px-5 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold transition-colors cursor-pointer ${
-                  activeWorkbenchTab === 'review_promote'
-                    ? 'bg-[#0284C7] text-white shadow-xs'
-                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                }`}
-              >
-                校赛评审与晋级申报
-              </button>
+              {activeHasSchoolReviewStage && (
+                <button
+                  type="button"
+                  onClick={() => setWorkbenchTab('review_promote')}
+                  className={`px-4 sm:px-5 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold transition-colors cursor-pointer ${
+                    activeWorkbenchTab === 'review_promote'
+                      ? 'bg-[#0284C7] text-white shadow-xs'
+                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                  }`}
+                >
+                  校赛评审与晋级申报
+                </button>
+              )}
 
               {adminRole !== 'school_admin' && (
                 <>
@@ -3290,6 +4041,149 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
              ================================================================== */}
           {activeWorkbenchTab === 'audit' && (
             <div className="space-y-4">
+              {/* 顶部：高校晋级提报截止时间提醒 & 本校报名截止时间配置 */}
+              {(() => {
+                const nominationDeadline =
+                  activeConfig.schoolNominationDeadline || activeConfig.regEndTime;
+                const deadlineUnivOptions = Array.from(
+                  new Set([
+                    ...(adminRole === 'school_admin'
+                      ? [adminInstitutionName]
+                      : [
+                          ...availableSchoolsInEvent,
+                          adminInstitutionName,
+                          ...institutions.map((i) => i.name),
+                        ]),
+                  ])
+                ).filter(Boolean);
+                const effectiveTargetUniv =
+                  adminRole === 'school_admin'
+                    ? adminInstitutionName
+                    : tab1SchoolFilter !== 'all'
+                    ? tab1SchoolFilter
+                    : tab1DeadlineUniv && deadlineUnivOptions.includes(tab1DeadlineUniv)
+                    ? tab1DeadlineUniv
+                    : deadlineUnivOptions[0] || adminInstitutionName;
+                const savedUnivDeadline =
+                  activeConfig.schoolRegDeadlinesByUni?.[effectiveTargetUniv] ||
+                  nominationDeadline;
+                const draftKey = `${activeConfig.id}::${effectiveTargetUniv}`;
+                const currentDeadlineVal =
+                  tab1DeadlineDraft?.key === draftKey
+                    ? tab1DeadlineDraft.value
+                    : savedUnivDeadline;
+
+                const handleSaveUnivDeadline = () => {
+                  if (!currentDeadlineVal) {
+                    setTab1DeadlineError('请选择有效的本校报名截止时间');
+                    return;
+                  }
+                  if (
+                    currentDeadlineVal < activeConfig.regStartTime ||
+                    currentDeadlineVal > nominationDeadline
+                  ) {
+                    setTab1DeadlineError(
+                      `本校报名截止时间须在 ${activeConfig.regStartTime} 与高校晋级提报截止时间（${nominationDeadline}）之间`
+                    );
+                    return;
+                  }
+                  setTab1DeadlineError(null);
+                  onUpdateWorksConfigs(
+                    worksConfigs.map((c) =>
+                      c.id === activeConfig.id
+                        ? {
+                            ...c,
+                            schoolRegDeadlinesByUni: {
+                              ...(c.schoolRegDeadlinesByUni || {}),
+                              [effectiveTargetUniv]: currentDeadlineVal,
+                            },
+                            updatedAt: '2026-10-28 17:35:00',
+                          }
+                        : c
+                    )
+                  );
+                  setTab1DeadlineDraft(null);
+                  notify(
+                    `已保存【${effectiveTargetUniv}】本校报名截止时间：${currentDeadlineVal}`
+                  );
+                };
+
+                return (
+                  <div className="bg-white rounded-2xl border border-sky-200/90 shadow-2xs p-4 sm:p-5 space-y-3 text-xs">
+                    <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
+                      <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+                        <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900">
+                          <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                          <span className="font-bold">高校晋级提报截止时间：</span>
+                          <span className="font-mono-num font-extrabold text-amber-700">
+                            {nominationDeadline}
+                          </span>
+                        </div>
+                        <div className="text-slate-500 font-mono-num">
+                          赛事统一报名窗口：{activeConfig.regStartTime} ~ {activeConfig.regEndTime}
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2.5 pt-2 xl:pt-0 border-t xl:border-t-0 border-slate-100">
+                        <span className="font-extrabold text-slate-800 shrink-0">
+                          本校报名截止时间配置：
+                        </span>
+                        {adminRole === 'school_admin' ? (
+                          <span className="px-2.5 py-1.5 rounded-lg bg-slate-100 border border-slate-200 font-bold text-[#0369A1]">
+                            {effectiveTargetUniv}
+                          </span>
+                        ) : (
+                          <select
+                            value={effectiveTargetUniv}
+                            disabled={tab1SchoolFilter !== 'all'}
+                            onChange={(e) => {
+                              setTab1DeadlineUniv(e.target.value);
+                              setTab1DeadlineError(null);
+                            }}
+                            className="px-2.5 py-1.5 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-lg text-slate-800 focus:bg-white focus:border-[#0284C7] focus:outline-none cursor-pointer disabled:opacity-70"
+                          >
+                            {deadlineUnivOptions.map((u) => (
+                              <option key={u} value={u}>
+                                {u}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                        <input
+                          type="datetime-local"
+                          step="1"
+                          value={toDateTimeLocal(currentDeadlineVal)}
+                          onChange={(e) => {
+                            setTab1DeadlineDraft({
+                              key: draftKey,
+                              value: fromDateTimeLocal(e.target.value),
+                            });
+                            setTab1DeadlineError(null);
+                          }}
+                          className="px-3 py-1.5 text-xs font-mono-num bg-slate-50 border border-slate-300 rounded-lg focus:bg-white focus:border-[#0284C7] focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={handleSaveUnivDeadline}
+                          className="px-3.5 py-1.5 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] text-white font-bold cursor-pointer shrink-0"
+                        >
+                          保存截止时间
+                        </button>
+                      </div>
+                    </div>
+                    {tab1DeadlineError && (
+                      <div className="px-3 py-2 rounded-lg bg-red-50 border border-red-200 text-red-700 font-semibold flex items-center gap-1.5">
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                        <span>{tab1DeadlineError}</span>
+                      </div>
+                    )}
+                    <div className="text-[11px] text-slate-500">
+                      各高校可在报名开始时间（{activeConfig.regStartTime}）至高校晋级提报截止时间（{nominationDeadline}）之间自主设定本校学生报名截止时间，默认与高校晋级提报截止时间一致。
+                    </div>
+                  </div>
+                );
+              })()}
+
               {/* 顶部筛选栏（对齐防护赛报名管理） */}
               <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-5 space-y-4">
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -3360,7 +4254,10 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                     >
                       <option value="all">全部方向</option>
                       <option value="自由作品赛">自由作品赛</option>
-                      {WORKS_PROPOSITION_DIRECTIONS.map((d) => (
+                      {(activeConfig.propositionDirections && activeConfig.propositionDirections.length > 0
+                        ? activeConfig.propositionDirections
+                        : WORKS_PROPOSITION_DIRECTIONS
+                      ).map((d) => (
                         <option key={d} value={d}>
                           {d}
                         </option>
@@ -3522,6 +4419,22 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
              ================================================================== */}
           {activeWorkbenchTab === 'review_promote' && (
             <div className="space-y-4">
+              {/* 高校晋级提报截止时间提示栏 */}
+              <div className="px-4 py-3 rounded-2xl bg-amber-50/90 border border-amber-200 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div className="flex items-center gap-2 font-bold text-amber-900">
+                  <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                  <span>
+                    高校晋级提报截止时间：
+                    <strong className="font-mono-num text-amber-700 ml-1">
+                      {activeConfig.schoolNominationDeadline || activeConfig.regEndTime}
+                    </strong>
+                  </span>
+                </div>
+                <span className="text-amber-800">
+                  请各高校务必在提报截止时间前完成校内评审并提交晋级推荐名单至秘书处初审
+                </span>
+              </div>
+
               {(() => {
                 const targetUniv =
                   adminRole === 'school_admin'
@@ -3631,7 +4544,10 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                     >
                       <option value="all">全部方向</option>
                       <option value="自由作品赛">自由作品赛</option>
-                      {WORKS_PROPOSITION_DIRECTIONS.map((d) => (
+                      {(activeConfig.propositionDirections && activeConfig.propositionDirections.length > 0
+                        ? activeConfig.propositionDirections
+                        : WORKS_PROPOSITION_DIRECTIONS
+                      ).map((d) => (
                         <option key={d} value={d}>
                           {d}
                         </option>
@@ -4161,7 +5077,7 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                     <option value="all">全部状态</option>
                     <option value="prelim_reviewing">评审中</option>
                     <option value="finalist">已晋级决赛</option>
-                    <option value="eliminated">未晋级决赛</option>
+                    <option value="eliminated">止步初赛</option>
                   </select>
                 </div>
                 <div>
@@ -4173,7 +5089,10 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                   >
                     <option value="all">全部方向</option>
                     <option value="自由作品赛">自由作品赛</option>
-                    {WORKS_PROPOSITION_DIRECTIONS.map((dir) => (
+                    {(activeConfig.propositionDirections && activeConfig.propositionDirections.length > 0
+                      ? activeConfig.propositionDirections
+                      : WORKS_PROPOSITION_DIRECTIONS
+                    ).map((dir) => (
                       <option key={dir} value={dir}>
                         {dir}
                       </option>
@@ -4413,6 +5332,119 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
              ================================================================== */}
           {adminRole !== 'school_admin' && activeWorkbenchTab === 'final_roster' && (
             <div className="space-y-4">
+              {/* 顶部：晋级决赛作品修改截止时间配置（仅超级管理员与秘书处管理员可操作） */}
+              {(() => {
+                const canConfigureFinalDeadline =
+                  adminRole === 'super_admin' || adminRole === 'secretariat_admin';
+                const savedModifyDeadline = resolveFinalistModifyDeadline(activeConfig);
+                const currentDraftVal =
+                  tab5ModifyDeadlineDraft?.configId === activeConfig.id
+                    ? tab5ModifyDeadlineDraft.value
+                    : savedModifyDeadline;
+                const isWindowOpen = isBeforeFinalistModifyDeadline({
+                  ...activeConfig,
+                  finalistModifyDeadline: savedModifyDeadline,
+                });
+
+                const handleSaveFinalModifyDeadline = () => {
+                  if (!canConfigureFinalDeadline) return;
+                  if (!currentDraftVal) {
+                    setTab5DeadlineError('请选择有效的作品修改截止时间');
+                    return;
+                  }
+                  setTab5DeadlineError(null);
+                  const nowTs = getWorksCurrentDateTimeString();
+                  onUpdateWorksConfigs(
+                    worksConfigs.map((c) =>
+                      c.id === activeConfig.id
+                        ? {
+                            ...c,
+                            finalistModifyDeadline: currentDraftVal,
+                            updatedAt: nowTs,
+                          }
+                        : c
+                    )
+                  );
+                  setTab5ModifyDeadlineDraft(null);
+                  onAddAuditLog?.({
+                    operator: adminName,
+                    ip: '10.28.104.22',
+                    location: '作品赛报名管理',
+                    device: 'Web 管理端',
+                    action: `配置晋级决赛作品修改截止时间（${activeCompetition?.title || activeConfig.eventId}）`,
+                    result: '成功',
+                    detail: `作品修改截止时间调整为：${currentDraftVal}`,
+                  });
+                  notify(`已保存晋级决赛作品修改截止时间：${currentDraftVal}`);
+                };
+
+                return (
+                  <div className="bg-white rounded-2xl border border-emerald-200/90 shadow-2xs p-4 sm:p-5 space-y-3 text-xs">
+                    <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
+                      <div className="flex flex-wrap items-center gap-3">
+                        <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900">
+                          <CalendarClock className="w-4 h-4 text-emerald-600 shrink-0" />
+                          <span className="font-bold">晋级决赛作品修改截止时间：</span>
+                          <span className="font-mono-num font-extrabold text-emerald-700">
+                            {savedModifyDeadline}
+                          </span>
+                        </div>
+                        <span
+                          className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold ${
+                            isWindowOpen
+                              ? 'bg-sky-50 text-[#0284C7] border-sky-200'
+                              : 'bg-slate-100 text-slate-600 border-slate-200'
+                          }`}
+                        >
+                          {isWindowOpen ? '修改通道开放中' : '已过截止时间（作品已锁定）'}
+                        </span>
+                      </div>
+
+                      {canConfigureFinalDeadline ? (
+                        <div className="flex flex-wrap items-center gap-2.5 pt-2 xl:pt-0 border-t xl:border-t-0 border-slate-100">
+                          <span className="font-extrabold text-slate-800 shrink-0">
+                            修改截止时间设置：
+                          </span>
+                          <input
+                            type="datetime-local"
+                            step="1"
+                            value={toDateTimeLocal(currentDraftVal)}
+                            onChange={(e) => {
+                              setTab5ModifyDeadlineDraft({
+                                configId: activeConfig.id,
+                                value: fromDateTimeLocal(e.target.value),
+                              });
+                              setTab5DeadlineError(null);
+                            }}
+                            className="px-3 py-1.5 text-xs font-mono-num bg-slate-50 border border-slate-300 rounded-lg focus:bg-white focus:border-[#0284C7] focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={handleSaveFinalModifyDeadline}
+                            className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer shrink-0"
+                          >
+                            保存截止时间
+                          </button>
+                        </div>
+                      ) : (
+                        <span className="text-[11px] text-slate-500">
+                          仅超级管理员或秘书处管理员可调整作品修改截止时间
+                        </span>
+                      )}
+                    </div>
+                    {tab5DeadlineError && (
+                      <div className="px-3 py-2 rounded-lg bg-red-50 border border-red-200 text-red-700 font-semibold flex items-center gap-1.5">
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                        <span>{tab5DeadlineError}</span>
+                      </div>
+                    )}
+                    <div className="text-[11px] text-slate-500">
+                      前台晋级决赛队伍的队长可在该截止时间前通过【我的报名 → 补充修改】更新作品名称、简介、核心创新点及 4 类作品附件；截止后将自动锁定不可修改。
+                    </div>
+                  </div>
+                );
+              })()}
+
               {/* 筛选与导出操作区（排版对齐防护赛最终参赛队伍清单） */}
               <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-5 space-y-4">
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -4516,8 +5548,15 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                     </div>
                     <div className="w-full h-1.5 bg-sky-100 rounded-full overflow-hidden">
                       <div
-                        className="h-full bg-[#0284C7] transition-all duration-300"
-                        style={{ width: `${finalistExportJob.progress}%` }}
+                        className={`h-full bg-[#0284C7] transition-all duration-300 ${
+                          finalistExportJob.progress >= 100
+                            ? 'w-full'
+                            : finalistExportJob.progress >= 70
+                            ? 'w-3/4'
+                            : finalistExportJob.progress >= 40
+                            ? 'w-1/2'
+                            : 'w-1/4'
+                        }`}
                       />
                     </div>
                   </div>
@@ -4649,6 +5688,15 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                                 <div className="text-[11px] text-indigo-700 font-semibold mt-0.5">
                                   {formatWorksTrackLabel(team)}
                                 </div>
+                                {(() => {
+                                  const latestVer = getLatestWorksVersion(team);
+                                  if (!latestVer) return null;
+                                  return (
+                                    <div className="text-[11px] text-slate-500 font-mono-num mt-0.5">
+                                      {latestVer.version} · {latestVer.submissionCode || '—'}
+                                    </div>
+                                  );
+                                })()}
                               </td>
 
                               <td className="py-4 px-4 align-middle whitespace-nowrap">
@@ -4760,7 +5808,7 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
           </div>
         )}
 
-        {/* ================== 业务台弹窗 4：高校【申报晋级队伍】（双栏穿梭 + 分赛道/命题方向独立排名） ================== */}
+        {/* ================== 业务台弹窗 4：高校【申报晋级队伍】（宽屏双栏穿梭 + 左侧分页表格 + 分赛道/命题方向独立排名） ================== */}
         {showPromoDeclareModal && (() => {
           const targetUniv =
             adminRole === 'school_admin'
@@ -4781,9 +5829,38 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                 (computeExpertReviewSummary(b.schoolAssignedExperts).averageScore ?? -1) -
                 (computeExpertReviewSummary(a.schoolAssignedExperts).averageScore ?? -1)
             );
-          const leftPoolTeams = promoEligiblePool.filter(
+          const leftPoolTeamsAll = promoEligiblePool.filter(
             (t) => !promoCheckedIds.includes(t.id)
           );
+          const leftSearchKw = promoLeftSearch.trim().toLowerCase();
+          const leftPoolTeamsFiltered = leftPoolTeamsAll.filter((t) => {
+            if (promoLeftDirFilter !== 'all') {
+              const gKey = getWorksTrackGroupKey(t);
+              if (gKey !== promoLeftDirFilter) return false;
+            }
+            if (leftSearchKw) {
+              const hit =
+                t.teamName.toLowerCase().includes(leftSearchKw) ||
+                t.workTitle.toLowerCase().includes(leftSearchKw) ||
+                t.captainName.toLowerCase().includes(leftSearchKw) ||
+                t.university.toLowerCase().includes(leftSearchKw);
+              if (!hit) return false;
+            }
+            return true;
+          });
+          const promoTotalPages = Math.max(
+            1,
+            Math.ceil(leftPoolTeamsFiltered.length / promoLeftPageSize)
+          );
+          const safePromoPage = Math.min(promoLeftPage, promoTotalPages);
+          const pagedLeftPoolTeams = leftPoolTeamsFiltered.slice(
+            (safePromoPage - 1) * promoLeftPageSize,
+            safePromoPage * promoLeftPageSize
+          );
+          const isAllCurrentPromoPageChecked =
+            pagedLeftPoolTeams.length > 0 &&
+            pagedLeftPoolTeams.every((t) => promoLeftCheckedIds.includes(t.id));
+
           const rightSelectedTeams = promoCheckedIds
             .map(
               (id) =>
@@ -4792,7 +5869,12 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
             )
             .filter((t): t is WorksTeamRecord => Boolean(t));
 
-          const groupKeysOrder = ['自由作品赛', ...WORKS_PROPOSITION_DIRECTIONS];
+          const groupKeysOrder = [
+            '自由作品赛',
+            ...(activeConfig.propositionDirections && activeConfig.propositionDirections.length > 0
+              ? activeConfig.propositionDirections
+              : WORKS_PROPOSITION_DIRECTIONS),
+          ];
           const groupMap = new Map<string, WorksTeamRecord[]>();
           rightSelectedTeams.forEach((t) => {
             const k = getWorksTrackGroupKey(t);
@@ -4810,8 +5892,8 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
           ];
 
           return (
-            <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-              <div className="bg-white rounded-2xl border border-slate-200 max-w-5xl w-full max-h-[92vh] flex flex-col overflow-hidden shadow-2xl my-auto">
+            <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+              <div className="bg-white rounded-2xl border border-slate-200 max-w-[96vw] xl:max-w-[1400px] w-full max-h-[92vh] flex flex-col overflow-hidden shadow-2xl my-auto">
                 <div className="px-6 py-4 bg-gradient-to-r from-[#0369A1] to-[#0284C7] text-white flex items-center justify-between shrink-0">
                   <div>
                     <div className="text-[11px] text-sky-100">
@@ -4830,7 +5912,7 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                   </button>
                 </div>
 
-                <div className="p-6 space-y-4 overflow-y-auto flex-1 text-xs">
+                <div className="p-5 sm:p-6 space-y-4 overflow-y-auto flex-1 text-xs">
                   {hasSchoolScores ? (
                     <div className="p-3 rounded-xl bg-sky-50 border border-sky-200 flex flex-wrap items-center justify-between gap-3">
                       <span className="font-bold text-[#0369A1]">
@@ -4865,6 +5947,7 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                                   );
                             setPromoCheckedIds(scored.slice(0, n).map((x) => x.t.id));
                             setPromoLeftCheckedIds([]);
+                            setPromoLeftPage(1);
                           }}
                           className={`px-3 py-1 rounded-md font-bold cursor-pointer ${
                             promoSelectMode === 'auto'
@@ -4898,21 +5981,18 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                   )}
 
                   {/* 左右双栏穿梭区 */}
-                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-                    {/* 左侧待选池 */}
-                    <div className="lg:col-span-5 rounded-2xl border border-slate-200 bg-slate-50/70 p-4 flex flex-col h-[360px]">
-                      <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-200">
+                  <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
+                    {/* 左侧待选池：横向多列表格 + 筛选 + 分页 */}
+                    <div className="xl:col-span-7 rounded-2xl border border-slate-200 bg-slate-50/70 p-4 flex flex-col h-[520px]">
+                      <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-200">
                         <div>
                           <div className="text-xs sm:text-sm font-extrabold text-slate-900">
                             左侧：待选池（校内审核已通过）
                           </div>
                           <div className="text-[11px] text-slate-500 mt-0.5">
-                            待选 {leftPoolTeams.length} 支 · 未选入右侧将标记为“未晋级初赛”
+                            待选 {leftPoolTeamsAll.length} 支 · 未选入右侧将标记为“未晋级初赛”
                           </div>
                         </div>
-                      </div>
-
-                      <div className="py-2 flex items-center justify-between gap-2 border-b border-slate-200/70">
                         <button
                           type="button"
                           disabled={promoLeftCheckedIds.length === 0}
@@ -4924,86 +6004,217 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                             ]);
                             setPromoLeftCheckedIds([]);
                           }}
-                          className="px-3 py-1.5 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold cursor-pointer"
+                          className="px-3 py-1.5 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold cursor-pointer shrink-0"
                         >
                           加入右侧晋级名单 ({promoLeftCheckedIds.length}) &rarr;
                         </button>
                       </div>
 
-                      <div className="flex-1 overflow-y-auto space-y-2 pt-2.5 pr-1">
-                        {leftPoolTeams.length === 0 ? (
-                          <div className="h-full flex items-center justify-center text-slate-400 text-center px-4">
-                            暂无更多待选队伍
-                          </div>
-                        ) : (
-                          leftPoolTeams.map((t) => {
-                            const avg = computeExpertReviewSummary(
-                              t.schoolAssignedExperts
-                            ).averageScore;
-                            const isChecked = promoLeftCheckedIds.includes(t.id);
-                            return (
-                              <div
-                                key={t.id}
-                                className={`p-2.5 rounded-xl border bg-white flex items-center justify-between gap-2 ${
-                                  isChecked
-                                    ? 'border-[#0284C7] bg-sky-50/40'
-                                    : 'border-slate-200'
-                                }`}
-                              >
-                                <div className="flex items-center gap-2 min-w-0">
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setPromoLeftCheckedIds((prev) =>
-                                        prev.includes(t.id)
-                                          ? prev.filter((id) => id !== t.id)
-                                          : [...prev, t.id]
-                                      )
-                                    }
-                                    className="text-slate-400 hover:text-[#0284C7] cursor-pointer shrink-0"
-                                  >
-                                    {isChecked ? (
-                                      <CheckSquare className="w-4 h-4 text-[#0284C7]" />
-                                    ) : (
-                                      <Square className="w-4 h-4" />
-                                    )}
-                                  </button>
-                                  <div className="min-w-0">
-                                    <div className="font-extrabold text-slate-900 truncate">
-                                      {t.teamName}
-                                    </div>
-                                    <div className="text-[11px] text-slate-500 truncate">
-                                      {t.workTitle} · {getWorksTrackGroupKey(t)}
-                                    </div>
-                                    <div className="text-[11px] text-[#0284C7] font-mono-num font-bold">
-                                      {avg !== null ? `校赛 ${avg} 分` : '无评分'}
-                                    </div>
-                                  </div>
-                                </div>
+                      {/* 搜索与方向筛选条 */}
+                      <div className="py-2.5 flex flex-wrap items-center gap-2 border-b border-slate-200/70">
+                        <div className="relative flex-1 min-w-[180px]">
+                          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                          <input
+                            type="text"
+                            value={promoLeftSearch}
+                            onChange={(e) => {
+                              setPromoLeftSearch(e.target.value);
+                              setPromoLeftPage(1);
+                            }}
+                            placeholder="搜索队伍名称、作品名称或队长..."
+                            className="w-full pl-8 pr-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg focus:border-[#0284C7] focus:outline-none"
+                          />
+                        </div>
+                        <select
+                          value={promoLeftDirFilter}
+                          onChange={(e) => {
+                            setPromoLeftDirFilter(e.target.value);
+                            setPromoLeftPage(1);
+                          }}
+                          className="px-2.5 py-1.5 text-xs font-semibold bg-white border border-slate-200 rounded-lg text-slate-700 focus:border-[#0284C7] focus:outline-none cursor-pointer"
+                        >
+                          <option value="all">全部赛道/方向</option>
+                          <option value="自由作品赛">自由作品赛</option>
+                          {(activeConfig.propositionDirections &&
+                          activeConfig.propositionDirections.length > 0
+                            ? activeConfig.propositionDirections
+                            : WORKS_PROPOSITION_DIRECTIONS
+                          ).map((d) => (
+                            <option key={d} value={d}>
+                              {d}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      {/* 表格主体 */}
+                      <div className="flex-1 overflow-auto bg-white rounded-xl border border-slate-200 mt-2.5">
+                        <table className="w-full text-left border-collapse text-xs">
+                          <thead className="sticky top-0 z-10 bg-slate-50 border-b border-slate-200 text-slate-600 font-bold">
+                            <tr>
+                              <th className="py-2.5 pl-3 pr-2 w-9">
                                 <button
                                   type="button"
                                   onClick={() => {
-                                    setPromoSelectMode('manual');
-                                    setPromoCheckedIds((prev) =>
-                                      prev.includes(t.id) ? prev : [...prev, t.id]
-                                    );
-                                    setPromoLeftCheckedIds((prev) =>
-                                      prev.filter((id) => id !== t.id)
-                                    );
+                                    const pageIds = pagedLeftPoolTeams.map((t) => t.id);
+                                    if (isAllCurrentPromoPageChecked) {
+                                      setPromoLeftCheckedIds((prev) =>
+                                        prev.filter((id) => !pageIds.includes(id))
+                                      );
+                                    } else {
+                                      setPromoLeftCheckedIds((prev) =>
+                                        Array.from(new Set([...prev, ...pageIds]))
+                                      );
+                                    }
                                   }}
-                                  className="px-2.5 py-1 rounded-lg bg-sky-50 hover:bg-[#0284C7] text-[#0284C7] hover:text-white border border-sky-200 font-bold shrink-0 cursor-pointer transition-colors"
+                                  className="text-slate-400 hover:text-[#0284C7] cursor-pointer flex items-center"
+                                  title="全选/取消本页"
                                 >
-                                  选入晋级 &rarr;
+                                  {isAllCurrentPromoPageChecked ? (
+                                    <CheckSquare className="w-4 h-4 text-[#0284C7]" />
+                                  ) : (
+                                    <Square className="w-4 h-4" />
+                                  )}
                                 </button>
-                              </div>
-                            );
-                          })
-                        )}
+                              </th>
+                              <th className="py-2.5 px-2.5 whitespace-nowrap">队伍名称</th>
+                              <th className="py-2.5 px-2.5 min-w-[160px]">作品名称</th>
+                              <th className="py-2.5 px-2.5 whitespace-nowrap">赛道 / 方向</th>
+                              <th className="py-2.5 px-2.5 whitespace-nowrap">校赛得分</th>
+                              <th className="py-2.5 px-2.5 text-right whitespace-nowrap">操作</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {pagedLeftPoolTeams.length === 0 ? (
+                              <tr>
+                                <td colSpan={6} className="py-12 text-center text-slate-400">
+                                  {leftPoolTeamsAll.length === 0
+                                    ? '暂无更多待选队伍'
+                                    : '暂无符合搜索或方向筛选条件的待选队伍'}
+                                </td>
+                              </tr>
+                            ) : (
+                              pagedLeftPoolTeams.map((t) => {
+                                const avg = computeExpertReviewSummary(
+                                  t.schoolAssignedExperts
+                                ).averageScore;
+                                const isChecked = promoLeftCheckedIds.includes(t.id);
+                                return (
+                                  <tr
+                                    key={t.id}
+                                    className={
+                                      isChecked ? 'bg-sky-50/50' : 'hover:bg-slate-50/80'
+                                    }
+                                  >
+                                    <td className="py-2.5 pl-3 pr-2">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setPromoLeftCheckedIds((prev) =>
+                                            prev.includes(t.id)
+                                              ? prev.filter((id) => id !== t.id)
+                                              : [...prev, t.id]
+                                          )
+                                        }
+                                        className="text-slate-400 hover:text-[#0284C7] cursor-pointer flex items-center"
+                                      >
+                                        {isChecked ? (
+                                          <CheckSquare className="w-4 h-4 text-[#0284C7]" />
+                                        ) : (
+                                          <Square className="w-4 h-4" />
+                                        )}
+                                      </button>
+                                    </td>
+                                    <td className="py-2.5 px-2.5 whitespace-nowrap">
+                                      <div className="font-extrabold text-slate-900">
+                                        {t.teamName}
+                                      </div>
+                                      <div className="text-[11px] text-slate-400">
+                                        队长：{t.captainName}
+                                      </div>
+                                    </td>
+                                    <td className="py-2.5 px-2.5 font-semibold text-slate-700 max-w-[220px]">
+                                      <div className="line-clamp-2">{t.workTitle}</div>
+                                    </td>
+                                    <td className="py-2.5 px-2.5 whitespace-nowrap">
+                                      <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 text-[11px] font-semibold">
+                                        {getWorksTrackGroupKey(t)}
+                                      </span>
+                                    </td>
+                                    <td className="py-2.5 px-2.5 font-mono-num font-bold text-[#0284C7] whitespace-nowrap">
+                                      {avg !== null ? `${avg} 分` : '无评分'}
+                                    </td>
+                                    <td className="py-2.5 px-2.5 text-right whitespace-nowrap">
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setPromoSelectMode('manual');
+                                          setPromoCheckedIds((prev) =>
+                                            prev.includes(t.id) ? prev : [...prev, t.id]
+                                          );
+                                          setPromoLeftCheckedIds((prev) =>
+                                            prev.filter((id) => id !== t.id)
+                                          );
+                                        }}
+                                        className="px-2.5 py-1 rounded-lg bg-sky-50 hover:bg-[#0284C7] text-[#0284C7] hover:text-white border border-sky-200 font-bold cursor-pointer transition-colors"
+                                      >
+                                        选入 &rarr;
+                                      </button>
+                                    </td>
+                                  </tr>
+                                );
+                              })
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+
+                      {/* 左侧分页面脚 */}
+                      <div className="pt-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
+                        <div>
+                          共 <strong>{leftPoolTeamsFiltered.length}</strong> 支待选（第{' '}
+                          <span className="font-mono-num font-bold">{safePromoPage}</span> /{' '}
+                          <span className="font-mono-num">{promoTotalPages}</span> 页）
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <select
+                            value={promoLeftPageSize}
+                            onChange={(e) => {
+                              setPromoLeftPageSize(Number(e.target.value) as 10 | 20 | 50);
+                              setPromoLeftPage(1);
+                            }}
+                            className="px-2 py-1 bg-white border border-slate-200 rounded-md font-semibold text-slate-700 cursor-pointer"
+                          >
+                            <option value={10}>10 条/页</option>
+                            <option value={20}>20 条/页</option>
+                            <option value={50}>50 条/页</option>
+                          </select>
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              disabled={safePromoPage <= 1}
+                              onClick={() => setPromoLeftPage((p) => Math.max(1, p - 1))}
+                              className="px-2.5 py-1 rounded-md bg-white border border-slate-200 hover:bg-slate-100 disabled:opacity-40 font-semibold cursor-pointer disabled:cursor-not-allowed"
+                            >
+                              上一页
+                            </button>
+                            <button
+                              type="button"
+                              disabled={safePromoPage >= promoTotalPages}
+                              onClick={() =>
+                                setPromoLeftPage((p) => Math.min(promoTotalPages, p + 1))
+                              }
+                              className="px-2.5 py-1 rounded-md bg-white border border-slate-200 hover:bg-slate-100 disabled:opacity-40 font-semibold cursor-pointer disabled:cursor-not-allowed"
+                            >
+                              下一页
+                            </button>
+                          </div>
+                        </div>
                       </div>
                     </div>
 
                     {/* 右侧：按赛道/命题方向分组独立排序 */}
-                    <div className="lg:col-span-7 rounded-2xl border border-sky-200 bg-sky-50/30 p-4 flex flex-col h-[360px]">
+                    <div className="xl:col-span-5 rounded-2xl border border-sky-200 bg-sky-50/30 p-4 flex flex-col h-[520px]">
                       <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-200">
                         <div>
                           <div className="text-xs sm:text-sm font-extrabold text-slate-900 flex items-center gap-2">
@@ -5646,7 +6857,7 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
           />
         )}
 
-        {/* ================== 业务台弹窗 8：秘书处【申报决赛名单】双栏穿梭与独立排名弹窗 ================== */}
+        {/* ================== 业务台弹窗 8：秘书处【申报决赛名单】宽屏双栏穿梭 + 左侧分页表格 + 独立排名弹窗 ================== */}
         {showFinalistGenModal && (() => {
           const sortedPrelimPool = prelimTeams
             .slice()
@@ -5655,14 +6866,48 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                 (computeExpertReviewSummary(b.prelimAssignedExperts).averageScore ?? -1) -
                 (computeExpertReviewSummary(a.prelimAssignedExperts).averageScore ?? -1)
             );
-          const leftPoolTeams = sortedPrelimPool.filter(
+          const leftPoolTeamsAll = sortedPrelimPool.filter(
             (t) => !finalistCheckedIds.includes(t.id)
           );
+          const leftSearchKw = finalistLeftSearch.trim().toLowerCase();
+          const leftPoolTeamsFiltered = leftPoolTeamsAll.filter((t) => {
+            if (finalistLeftDirFilter !== 'all') {
+              const gKey = getWorksTrackGroupKey(t);
+              if (gKey !== finalistLeftDirFilter) return false;
+            }
+            if (leftSearchKw) {
+              const hit =
+                t.teamName.toLowerCase().includes(leftSearchKw) ||
+                t.workTitle.toLowerCase().includes(leftSearchKw) ||
+                t.university.toLowerCase().includes(leftSearchKw) ||
+                t.captainName.toLowerCase().includes(leftSearchKw);
+              if (!hit) return false;
+            }
+            return true;
+          });
+          const finalistTotalPages = Math.max(
+            1,
+            Math.ceil(leftPoolTeamsFiltered.length / finalistLeftPageSize)
+          );
+          const safeFinalistPage = Math.min(finalistLeftPage, finalistTotalPages);
+          const pagedFinalistLeftTeams = leftPoolTeamsFiltered.slice(
+            (safeFinalistPage - 1) * finalistLeftPageSize,
+            safeFinalistPage * finalistLeftPageSize
+          );
+          const isAllCurrentFinalistPageChecked =
+            pagedFinalistLeftTeams.length > 0 &&
+            pagedFinalistLeftTeams.every((t) => finalistLeftCheckedIds.includes(t.id));
+
           const rightSelectedTeams = finalistCheckedIds
             .map((id) => sortedPrelimPool.find((t) => t.id === id))
             .filter((t): t is WorksTeamRecord => Boolean(t));
 
-          const groupKeysOrder = ['自由作品赛', ...WORKS_PROPOSITION_DIRECTIONS];
+          const groupKeysOrder = [
+            '自由作品赛',
+            ...(activeConfig.propositionDirections && activeConfig.propositionDirections.length > 0
+              ? activeConfig.propositionDirections
+              : WORKS_PROPOSITION_DIRECTIONS),
+          ];
           const groupMap = new Map<string, WorksTeamRecord[]>();
           rightSelectedTeams.forEach((t) => {
             const k = getWorksTrackGroupKey(t);
@@ -5680,8 +6925,8 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
           ];
 
           return (
-            <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-              <div className="bg-white rounded-2xl border border-slate-200 max-w-5xl w-full max-h-[92vh] flex flex-col overflow-hidden shadow-2xl my-auto">
+            <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+              <div className="bg-white rounded-2xl border border-slate-200 max-w-[96vw] xl:max-w-[1400px] w-full max-h-[92vh] flex flex-col overflow-hidden shadow-2xl my-auto">
                 <div className="px-6 py-4 bg-gradient-to-r from-[#0369A1] to-[#0284C7] text-white flex items-center justify-between shrink-0">
                   <div>
                     <div className="text-[11px] text-sky-100">
@@ -5704,10 +6949,10 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                   </button>
                 </div>
 
-                <div className="p-6 space-y-4 overflow-y-auto flex-1 text-xs">
+                <div className="p-5 sm:p-6 space-y-4 overflow-y-auto flex-1 text-xs">
                   <div className="p-3 rounded-xl bg-sky-50 border border-sky-200 flex flex-wrap items-center justify-between gap-3">
                     <span className="text-slate-700 font-semibold">
-                      点击【发布决赛名单】后，右侧入围队伍将变更为「已晋级决赛」，其余变更为「未晋级决赛」。
+                      点击【发布决赛名单】后，右侧入围队伍将变更为「已晋级决赛」，其余变更为「止步初赛」。
                     </span>
                     <button
                       type="button"
@@ -5719,19 +6964,18 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                   </div>
 
                   {/* 左右双栏穿梭 */}
-                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-                    {/* 左侧待选池 */}
-                    <div className="lg:col-span-5 rounded-2xl border border-slate-200 bg-slate-50/70 p-4 flex flex-col h-[380px]">
-                      <div className="pb-2.5 border-b border-slate-200">
-                        <div className="text-xs sm:text-sm font-extrabold text-slate-900">
-                          左侧：初赛待选池
+                  <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
+                    {/* 左侧待选池：横向多列表格 + 筛选 + 分页 */}
+                    <div className="xl:col-span-7 rounded-2xl border border-slate-200 bg-slate-50/70 p-4 flex flex-col h-[520px]">
+                      <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-200">
+                        <div>
+                          <div className="text-xs sm:text-sm font-extrabold text-slate-900">
+                            左侧：初赛待选池
+                          </div>
+                          <div className="text-[11px] text-slate-500 mt-0.5">
+                            待选 {leftPoolTeamsAll.length} 支 · 未选入右侧将标记为“止步初赛”
+                          </div>
                         </div>
-                        <div className="text-[11px] text-slate-500 mt-0.5">
-                          待选 {leftPoolTeams.length} 支 · 未选入右侧将标记为“未晋级决赛”
-                        </div>
-                      </div>
-
-                      <div className="py-2 flex items-center justify-between gap-2 border-b border-slate-200/70">
                         <button
                           type="button"
                           disabled={finalistLeftCheckedIds.length === 0}
@@ -5742,83 +6986,222 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                             ]);
                             setFinalistLeftCheckedIds([]);
                           }}
-                          className="px-3 py-1.5 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold cursor-pointer"
+                          className="px-3 py-1.5 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold cursor-pointer shrink-0"
                         >
                           加入右侧决赛名单 ({finalistLeftCheckedIds.length}) &rarr;
                         </button>
                       </div>
 
-                      <div className="flex-1 overflow-y-auto space-y-2 pt-2.5 pr-1">
-                        {leftPoolTeams.length === 0 ? (
-                          <div className="h-full flex items-center justify-center text-slate-400 text-center px-4">
-                            初赛候选队伍已全部选入右侧决赛名单
-                          </div>
-                        ) : (
-                          leftPoolTeams.map((t) => {
-                            const rev = computeExpertReviewSummary(t.prelimAssignedExperts);
-                            const isChecked = finalistLeftCheckedIds.includes(t.id);
-                            return (
-                              <div
-                                key={t.id}
-                                className={`p-2.5 rounded-xl border bg-white flex items-center justify-between gap-2 ${
-                                  isChecked
-                                    ? 'border-[#0284C7] bg-sky-50/40'
-                                    : 'border-slate-200'
-                                }`}
-                              >
-                                <div className="flex items-center gap-2 min-w-0">
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setFinalistLeftCheckedIds((prev) =>
-                                        prev.includes(t.id)
-                                          ? prev.filter((id) => id !== t.id)
-                                          : [...prev, t.id]
-                                      )
-                                    }
-                                    className="text-slate-400 hover:text-[#0284C7] cursor-pointer shrink-0"
-                                  >
-                                    {isChecked ? (
-                                      <CheckSquare className="w-4 h-4 text-[#0284C7]" />
-                                    ) : (
-                                      <Square className="w-4 h-4" />
-                                    )}
-                                  </button>
-                                  <div className="min-w-0">
-                                    <div className="font-extrabold text-slate-900 truncate">
-                                      {t.teamName} · <span className="text-[#0369A1]">{t.university}</span>
-                                    </div>
-                                    <div className="text-[11px] text-slate-500 truncate">
-                                      {t.workTitle} · {getWorksTrackGroupKey(t)}
-                                    </div>
-                                    <div className="text-[11px] text-[#0284C7] font-mono-num font-bold">
-                                      {rev.averageScore !== null ? `初赛 ${rev.averageScore} 分` : '未评完'}
-                                    </div>
-                                  </div>
-                                </div>
+                      {/* 搜索与方向筛选条 */}
+                      <div className="py-2.5 flex flex-wrap items-center gap-2 border-b border-slate-200/70">
+                        <div className="relative flex-1 min-w-[180px]">
+                          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                          <input
+                            type="text"
+                            value={finalistLeftSearch}
+                            onChange={(e) => {
+                              setFinalistLeftSearch(e.target.value);
+                              setFinalistLeftPage(1);
+                            }}
+                            placeholder="搜索队伍名称、院校、作品名称或队长..."
+                            className="w-full pl-8 pr-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg focus:border-[#0284C7] focus:outline-none"
+                          />
+                        </div>
+                        <select
+                          value={finalistLeftDirFilter}
+                          onChange={(e) => {
+                            setFinalistLeftDirFilter(e.target.value);
+                            setFinalistLeftPage(1);
+                          }}
+                          className="px-2.5 py-1.5 text-xs font-semibold bg-white border border-slate-200 rounded-lg text-slate-700 focus:border-[#0284C7] focus:outline-none cursor-pointer"
+                        >
+                          <option value="all">全部赛道/方向</option>
+                          <option value="自由作品赛">自由作品赛</option>
+                          {(activeConfig.propositionDirections &&
+                          activeConfig.propositionDirections.length > 0
+                            ? activeConfig.propositionDirections
+                            : WORKS_PROPOSITION_DIRECTIONS
+                          ).map((d) => (
+                            <option key={d} value={d}>
+                              {d}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      {/* 表格主体 */}
+                      <div className="flex-1 overflow-auto bg-white rounded-xl border border-slate-200 mt-2.5">
+                        <table className="w-full text-left border-collapse text-xs">
+                          <thead className="sticky top-0 z-10 bg-slate-50 border-b border-slate-200 text-slate-600 font-bold">
+                            <tr>
+                              <th className="py-2.5 pl-3 pr-2 w-9">
                                 <button
                                   type="button"
                                   onClick={() => {
-                                    setFinalistCheckedIds((prev) =>
-                                      prev.includes(t.id) ? prev : [...prev, t.id]
-                                    );
-                                    setFinalistLeftCheckedIds((prev) =>
-                                      prev.filter((id) => id !== t.id)
-                                    );
+                                    const pageIds = pagedFinalistLeftTeams.map((t) => t.id);
+                                    if (isAllCurrentFinalistPageChecked) {
+                                      setFinalistLeftCheckedIds((prev) =>
+                                        prev.filter((id) => !pageIds.includes(id))
+                                      );
+                                    } else {
+                                      setFinalistLeftCheckedIds((prev) =>
+                                        Array.from(new Set([...prev, ...pageIds]))
+                                      );
+                                    }
                                   }}
-                                  className="px-2.5 py-1 rounded-lg bg-sky-50 hover:bg-[#0284C7] text-[#0284C7] hover:text-white border border-sky-200 font-bold shrink-0 cursor-pointer transition-colors"
+                                  className="text-slate-400 hover:text-[#0284C7] cursor-pointer flex items-center"
+                                  title="全选/取消本页"
                                 >
-                                  选入决赛 &rarr;
+                                  {isAllCurrentFinalistPageChecked ? (
+                                    <CheckSquare className="w-4 h-4 text-[#0284C7]" />
+                                  ) : (
+                                    <Square className="w-4 h-4" />
+                                  )}
                                 </button>
-                              </div>
-                            );
-                          })
-                        )}
+                              </th>
+                              <th className="py-2.5 px-2.5 whitespace-nowrap">队伍名称</th>
+                              <th className="py-2.5 px-2.5 whitespace-nowrap">所属院校</th>
+                              <th className="py-2.5 px-2.5 min-w-[150px]">作品名称</th>
+                              <th className="py-2.5 px-2.5 whitespace-nowrap">赛道 / 方向</th>
+                              <th className="py-2.5 px-2.5 whitespace-nowrap">初赛得分</th>
+                              <th className="py-2.5 px-2.5 text-right whitespace-nowrap">操作</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {pagedFinalistLeftTeams.length === 0 ? (
+                              <tr>
+                                <td colSpan={7} className="py-12 text-center text-slate-400">
+                                  {leftPoolTeamsAll.length === 0
+                                    ? '初赛候选队伍已全部选入右侧决赛名单'
+                                    : '暂无符合搜索或方向筛选条件的待选队伍'}
+                                </td>
+                              </tr>
+                            ) : (
+                              pagedFinalistLeftTeams.map((t) => {
+                                const rev = computeExpertReviewSummary(t.prelimAssignedExperts);
+                                const isChecked = finalistLeftCheckedIds.includes(t.id);
+                                return (
+                                  <tr
+                                    key={t.id}
+                                    className={
+                                      isChecked ? 'bg-sky-50/50' : 'hover:bg-slate-50/80'
+                                    }
+                                  >
+                                    <td className="py-2.5 pl-3 pr-2">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setFinalistLeftCheckedIds((prev) =>
+                                            prev.includes(t.id)
+                                              ? prev.filter((id) => id !== t.id)
+                                              : [...prev, t.id]
+                                          )
+                                        }
+                                        className="text-slate-400 hover:text-[#0284C7] cursor-pointer flex items-center"
+                                      >
+                                        {isChecked ? (
+                                          <CheckSquare className="w-4 h-4 text-[#0284C7]" />
+                                        ) : (
+                                          <Square className="w-4 h-4" />
+                                        )}
+                                      </button>
+                                    </td>
+                                    <td className="py-2.5 px-2.5 whitespace-nowrap">
+                                      <div className="font-extrabold text-slate-900">
+                                        {t.teamName}
+                                      </div>
+                                      <div className="text-[11px] text-slate-400">
+                                        队长：{t.captainName}
+                                      </div>
+                                    </td>
+                                    <td className="py-2.5 px-2.5 font-bold text-[#0369A1] whitespace-nowrap">
+                                      {t.university}
+                                    </td>
+                                    <td className="py-2.5 px-2.5 font-semibold text-slate-700 max-w-[200px]">
+                                      <div className="line-clamp-2">{t.workTitle}</div>
+                                    </td>
+                                    <td className="py-2.5 px-2.5 whitespace-nowrap">
+                                      <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 text-[11px] font-semibold">
+                                        {getWorksTrackGroupKey(t)}
+                                      </span>
+                                    </td>
+                                    <td className="py-2.5 px-2.5 font-mono-num font-bold text-[#0284C7] whitespace-nowrap">
+                                      {rev.averageScore !== null
+                                        ? `${rev.averageScore} 分`
+                                        : '未评完'}
+                                    </td>
+                                    <td className="py-2.5 px-2.5 text-right whitespace-nowrap">
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setFinalistCheckedIds((prev) =>
+                                            prev.includes(t.id) ? prev : [...prev, t.id]
+                                          );
+                                          setFinalistLeftCheckedIds((prev) =>
+                                            prev.filter((id) => id !== t.id)
+                                          );
+                                        }}
+                                        className="px-2.5 py-1 rounded-lg bg-sky-50 hover:bg-[#0284C7] text-[#0284C7] hover:text-white border border-sky-200 font-bold cursor-pointer transition-colors"
+                                      >
+                                        选入 &rarr;
+                                      </button>
+                                    </td>
+                                  </tr>
+                                );
+                              })
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+
+                      {/* 左侧分页面脚 */}
+                      <div className="pt-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
+                        <div>
+                          共 <strong>{leftPoolTeamsFiltered.length}</strong> 支待选（第{' '}
+                          <span className="font-mono-num font-bold">{safeFinalistPage}</span> /{' '}
+                          <span className="font-mono-num">{finalistTotalPages}</span> 页）
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <select
+                            value={finalistLeftPageSize}
+                            onChange={(e) => {
+                              setFinalistLeftPageSize(Number(e.target.value) as 10 | 20 | 50);
+                              setFinalistLeftPage(1);
+                            }}
+                            className="px-2 py-1 bg-white border border-slate-200 rounded-md font-semibold text-slate-700 cursor-pointer"
+                          >
+                            <option value={10}>10 条/页</option>
+                            <option value={20}>20 条/页</option>
+                            <option value={50}>50 条/页</option>
+                          </select>
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              disabled={safeFinalistPage <= 1}
+                              onClick={() => setFinalistLeftPage((p) => Math.max(1, p - 1))}
+                              className="px-2.5 py-1 rounded-md bg-white border border-slate-200 hover:bg-slate-100 disabled:opacity-40 font-semibold cursor-pointer disabled:cursor-not-allowed"
+                            >
+                              上一页
+                            </button>
+                            <button
+                              type="button"
+                              disabled={safeFinalistPage >= finalistTotalPages}
+                              onClick={() =>
+                                setFinalistLeftPage((p) =>
+                                  Math.min(finalistTotalPages, p + 1)
+                                )
+                              }
+                              className="px-2.5 py-1 rounded-md bg-white border border-slate-200 hover:bg-slate-100 disabled:opacity-40 font-semibold cursor-pointer disabled:cursor-not-allowed"
+                            >
+                              下一页
+                            </button>
+                          </div>
+                        </div>
                       </div>
                     </div>
 
-                    {/* 右侧：按赛道/命题方向分组独立排名 */}
-                    <div className="lg:col-span-7 rounded-2xl border border-emerald-200 bg-emerald-50/20 p-4 flex flex-col h-[380px]">
+                    {/* 右侧：按赛道/命题方向分组独立排序 */}
+                    <div className="xl:col-span-5 rounded-2xl border border-emerald-200 bg-emerald-50/20 p-4 flex flex-col h-[520px]">
                       <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-200">
                         <div>
                           <div className="text-xs sm:text-sm font-extrabold text-slate-900 flex items-center gap-2">
@@ -6201,16 +7584,26 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                     编辑队伍与作品信息 —— {editingWorkTeam.teamName}
                   </h3>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditingWorkTeam(null);
-                    setWorkEditError(null);
-                  }}
-                  className="text-white/80 hover:text-white cursor-pointer"
-                >
-                  <X className="w-5 h-5" />
-                </button>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setVersionHistoryModalTeam(editingWorkTeam)}
+                    className="px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 border border-white/25 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <History className="w-3.5 h-3.5" />
+                    <span>修改记录（{editingWorkTeam.versions?.length || 0}）</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingWorkTeam(null);
+                      setWorkEditError(null);
+                    }}
+                    className="text-white/80 hover:text-white cursor-pointer"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
               </div>
 
               <div className="p-6 space-y-6 overflow-y-auto flex-1 text-xs">
@@ -6561,9 +7954,25 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
 
                 {/* 二、作品信息修改 */}
                 <section className="space-y-4">
-                  <h4 className="text-sm font-extrabold text-slate-900 pb-2 border-b border-slate-100">
-                    二、作品信息与附件修改
-                  </h4>
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
+                    <h4 className="text-sm font-extrabold text-slate-900">
+                      二、作品信息与附件修改
+                    </h4>
+                    {(() => {
+                      const latestVer = getLatestWorksVersion(editingWorkTeam);
+                      return latestVer ? (
+                        <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500 font-mono-num">
+                          <span className="px-2 py-0.5 rounded bg-sky-50 text-[#0284C7] border border-sky-200 font-bold">
+                            当前版本 {latestVer.version}
+                          </span>
+                          {latestVer.submissionCode && (
+                            <span>提交编号：{latestVer.submissionCode}</span>
+                          )}
+                          {latestVer.receiptNo && <span>回执：{latestVer.receiptNo}</span>}
+                        </div>
+                      ) : null;
+                    })()}
+                  </div>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div>
                       <label className="block font-bold text-slate-700 mb-1">
@@ -6573,13 +7982,24 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                         value={editingWorkTeam.trackType}
                         onChange={(e) => {
                           const nextTrack = e.target.value as WorksTrackType;
+                          const availDirs =
+                            activeConfig?.propositionDirections &&
+                            activeConfig.propositionDirections.length > 0
+                              ? activeConfig.propositionDirections
+                              : WORKS_PROPOSITION_DIRECTIONS;
                           setEditingWorkTeam({
                             ...editingWorkTeam,
                             trackType: nextTrack,
                             propositionDirection:
                               nextTrack === '命题挑战赛'
-                                ? editingWorkTeam.propositionDirection ||
-                                  WORKS_PROPOSITION_DIRECTIONS[0]
+                                ? editingWorkTeam.propositionDirection || availDirs[0]
+                                : undefined,
+                            freeTrackKeyword:
+                              nextTrack === '自由作品赛'
+                                ? editingWorkTeam.freeTrackKeyword || {
+                                    primary: EXPERT_KEYWORD_TAXONOMY[0].primary,
+                                    secondary: EXPERT_KEYWORD_TAXONOMY[0].secondaries[0],
+                                  }
                                 : undefined,
                           });
                         }}
@@ -6592,7 +8012,9 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
 
                     <div>
                       <label className="block font-bold text-slate-700 mb-1">
-                        命题方向{editingWorkTeam.trackType === '命题挑战赛' ? ' *' : ''}
+                        {editingWorkTeam.trackType === '命题挑战赛'
+                          ? '命题方向 *'
+                          : '自由作品赛技术领域关键词'}
                       </label>
                       {editingWorkTeam.trackType === '命题挑战赛' ? (
                         <select
@@ -6605,19 +8027,68 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                           }
                           className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-semibold focus:border-[#0284C7] focus:outline-none"
                         >
-                          {WORKS_PROPOSITION_DIRECTIONS.map((dir) => (
+                          {(activeConfig?.propositionDirections &&
+                          activeConfig.propositionDirections.length > 0
+                            ? activeConfig.propositionDirections
+                            : WORKS_PROPOSITION_DIRECTIONS
+                          ).map((dir) => (
                             <option key={dir} value={dir}>
                               {dir}
                             </option>
                           ))}
                         </select>
                       ) : (
-                        <input
-                          type="text"
-                          disabled
-                          value="自由作品赛（自主选题）"
-                          className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-100 text-slate-500"
-                        />
+                        <div className="grid grid-cols-2 gap-2">
+                          <select
+                            value={editingWorkTeam.freeTrackKeyword?.primary || ''}
+                            onChange={(e) => {
+                              const nextPrimary = e.target.value;
+                              const firstSec =
+                                EXPERT_KEYWORD_TAXONOMY.find((c) => c.primary === nextPrimary)
+                                  ?.secondaries[0] || '';
+                              setEditingWorkTeam({
+                                ...editingWorkTeam,
+                                freeTrackKeyword: {
+                                  primary: nextPrimary,
+                                  secondary: firstSec,
+                                },
+                              });
+                            }}
+                            className="w-full px-2.5 py-2 rounded-xl border border-slate-300 bg-white font-semibold focus:border-[#0284C7] focus:outline-none"
+                          >
+                            <option value="">一级关键词</option>
+                            {EXPERT_KEYWORD_TAXONOMY.map((c) => (
+                              <option key={c.primary} value={c.primary}>
+                                {c.primary}
+                              </option>
+                            ))}
+                          </select>
+                          <select
+                            value={editingWorkTeam.freeTrackKeyword?.secondary || ''}
+                            disabled={!editingWorkTeam.freeTrackKeyword?.primary}
+                            onChange={(e) =>
+                              setEditingWorkTeam({
+                                ...editingWorkTeam,
+                                freeTrackKeyword: {
+                                  primary: editingWorkTeam.freeTrackKeyword?.primary || '',
+                                  secondary: e.target.value,
+                                },
+                              })
+                            }
+                            className="w-full px-2.5 py-2 rounded-xl border border-slate-300 bg-white font-semibold focus:border-[#0284C7] focus:outline-none disabled:opacity-50"
+                          >
+                            <option value="">二级关键词</option>
+                            {(
+                              EXPERT_KEYWORD_TAXONOMY.find(
+                                (c) => c.primary === editingWorkTeam.freeTrackKeyword?.primary
+                              )?.secondaries || []
+                            ).map((sec) => (
+                              <option key={sec} value={sec}>
+                                {sec}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
                       )}
                     </div>
 
@@ -7040,6 +8511,7 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
           </div>
         )}
         {renderAttachmentPreviewModal()}
+        {renderVersionHistoryModal()}
       </div>
     );
   }
@@ -7171,13 +8643,17 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                       <td className="py-4 px-4 align-middle whitespace-nowrap text-[11px] space-y-0.5">
                         <div>
                           校内评审：
-                          <span
-                            className={`font-bold ${
-                              cfg.enableSchoolReview ? 'text-emerald-600' : 'text-amber-600'
-                            }`}
-                          >
-                            {cfg.enableSchoolReview ? '已开启' : '未开启'}
-                          </span>
+                          {!(cfg.hasSchoolReviewStage ?? cfg.enableSchoolReview) ? (
+                            <span className="font-bold text-slate-400">未设校内评审</span>
+                          ) : (
+                            <span
+                              className={`font-bold ${
+                                cfg.enableSchoolReview ? 'text-emerald-600' : 'text-amber-600'
+                              }`}
+                            >
+                              {cfg.enableSchoolReview ? '已开启' : '未开启'}
+                            </span>
+                          )}
                         </div>
                         <div>
                           初赛评审：

@@ -1168,7 +1168,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     | 'verify-student'
     | 'verify-teacher'
     | 'verify-univ-admin'
-    | 'verify-expert'
+    | 'verify-school-expert'
+    | 'verify-competition-expert'
     | 'institutions'
     | 'users'
     | 'divisions'
@@ -1327,20 +1328,23 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     );
   };
 
-  // 删除赛事（增加报名战队关联保护与报名配置级联清理）
+  // 删除赛事（增加防护赛/作品赛报名队伍关联保护与报名配置级联清理）
   const handleConfirmDelete = (id: string) => {
     const target = competitions.find((c) => c.id === id);
-    const hasActiveTeams = captainTeams.some((t) => t.competitionId === id);
+    const hasActiveTeams =
+      captainTeams.some((t) => t.competitionId === id) ||
+      worksTeams.some((t) => t.competitionId === id && t.status !== 'disbanded');
     if (hasActiveTeams) {
       setDeleteConfirmId(null);
       showToast(
-        `拦截提示：《${target?.title || id}》下已有参赛战队报名记录，为保护历史报名与审计数据无法直接删除！建议将其切换为「隐藏（前台不可见）」。`
+        `拦截提示：《${target?.title || id}》下已有参赛队伍报名记录，为保护历史报名与审计数据无法直接删除！建议将其切换为「隐藏（前台不可见）」。`
       );
       return;
     }
     const updated = competitions.filter((c) => c.id !== id);
     onUpdateCompetitions(updated);
     onUpdateRegistrationConfigs(registrationConfigs.filter((rc) => rc.eventId !== id));
+    onUpdateWorksConfigs(worksConfigs.filter((wc) => wc.eventId !== id));
     setSelectedIds((prev) => prev.filter((selId) => selId !== id));
     setDeleteConfirmId(null);
     if (target) {
@@ -1810,7 +1814,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                   activeMenu === 'verify-student' ||
                   activeMenu === 'verify-teacher' ||
                   activeMenu === 'verify-univ-admin' ||
-                  activeMenu === 'verify-expert'
+                  activeMenu === 'verify-school-expert' ||
+                  activeMenu === 'verify-competition-expert'
                     ? 'bg-sky-50 text-[#0284C7] border border-sky-200/80'
                     : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
                 }`}
@@ -1922,28 +1927,66 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                     </button>
                   )}
 
+                  <button
+                    type="button"
+                    onClick={() => setActiveMenu('verify-school-expert')}
+                    className={`w-full px-3 py-2 rounded-lg text-xs font-bold flex items-center justify-between transition-colors cursor-pointer ${
+                      activeMenu === 'verify-school-expert'
+                        ? 'bg-[#0284C7] text-white shadow-xs'
+                        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2">
+                      <Award className="w-3.5 h-3.5" />
+                      <span>高校专家认证</span>
+                    </span>
+                    <span
+                      className={`text-[11px] font-mono-num px-1.5 py-0.5 rounded ${
+                        activeMenu === 'verify-school-expert'
+                          ? 'bg-white/20 text-white'
+                          : 'bg-slate-100 text-slate-600 border border-slate-200/80'
+                      }`}
+                    >
+                      {
+                        expertCertRecords.filter(
+                          (r) =>
+                            (r.expertType || 'competition') === 'school' &&
+                            (adminRole !== 'school_admin' ||
+                              r.schoolOption ===
+                                (currentSchoolInstitution?.name || '北京航空航天大学') ||
+                              r.pendingChangeData?.schoolOption ===
+                                (currentSchoolInstitution?.name || '北京航空航天大学'))
+                        ).length
+                      }
+                    </span>
+                  </button>
+
                   {adminRole !== 'school_admin' && (
                     <button
                       type="button"
-                      onClick={() => setActiveMenu('verify-expert')}
+                      onClick={() => setActiveMenu('verify-competition-expert')}
                       className={`w-full px-3 py-2 rounded-lg text-xs font-bold flex items-center justify-between transition-colors cursor-pointer ${
-                        activeMenu === 'verify-expert'
+                        activeMenu === 'verify-competition-expert'
                           ? 'bg-[#0284C7] text-white shadow-xs'
                           : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                       }`}
                     >
                       <span className="flex items-center gap-2">
                         <Award className="w-3.5 h-3.5" />
-                        <span>专家认证</span>
+                        <span>大赛专家认证</span>
                       </span>
                       <span
                         className={`text-[11px] font-mono-num px-1.5 py-0.5 rounded ${
-                          activeMenu === 'verify-expert'
+                          activeMenu === 'verify-competition-expert'
                             ? 'bg-white/20 text-white'
                             : 'bg-slate-100 text-slate-600 border border-slate-200/80'
                         }`}
                       >
-                        {expertCertRecords.length}
+                        {
+                          expertCertRecords.filter(
+                            (r) => (r.expertType || 'competition') === 'competition'
+                          ).length
+                        }
                       </span>
                     </button>
                   )}
@@ -2293,8 +2336,10 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               <span className="font-bold text-slate-900">认证管理 &rsaquo; 教师认证</span>
             ) : activeMenu === 'verify-univ-admin' ? (
               <span className="font-bold text-slate-900">认证管理 &rsaquo; 高校管理员认证</span>
-            ) : activeMenu === 'verify-expert' ? (
-              <span className="font-bold text-slate-900">认证管理 &rsaquo; 专家认证</span>
+            ) : activeMenu === 'verify-school-expert' ? (
+              <span className="font-bold text-slate-900">认证管理 &rsaquo; 高校专家认证</span>
+            ) : activeMenu === 'verify-competition-expert' ? (
+              <span className="font-bold text-slate-900">认证管理 &rsaquo; 大赛专家认证</span>
             ) : activeMenu === 'institutions' ? (
               <span className="font-bold text-slate-900">系统管理 &rsaquo; 院校管理</span>
             ) : activeMenu === 'users' ? (
@@ -2342,7 +2387,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                     activeMenu !== 'registrations-works' &&
                     activeMenu !== 'works-review-school' &&
                     activeMenu !== 'verify-student' &&
-                    activeMenu !== 'verify-teacher'
+                    activeMenu !== 'verify-teacher' &&
+                    activeMenu !== 'verify-school-expert'
                   ) {
                     setActiveMenu('registrations-defense');
                   }
@@ -2363,7 +2409,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                     activeMenu !== 'registrations-defense' &&
                     activeMenu !== 'registrations-works' &&
                     activeMenu !== 'works-review-prelim' &&
-                    activeMenu !== 'verify-expert' &&
+                    activeMenu !== 'verify-school-expert' &&
+                    activeMenu !== 'verify-competition-expert' &&
                     activeMenu !== 'verify-univ-admin'
                   ) {
                     setActiveMenu('registrations-defense');
@@ -2480,6 +2527,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               worksConfigs={worksConfigs}
               worksTeams={worksTeams}
               onUpdateWorksTeams={onUpdateWorksTeams}
+              adminRole={adminRole}
               adminName={effectiveAdminDisplayName}
               adminInstitutionName={
                 currentSchoolInstitution?.name || '北京航空航天大学'
@@ -2493,6 +2541,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               worksConfigs={worksConfigs}
               worksTeams={worksTeams}
               onUpdateWorksTeams={onUpdateWorksTeams}
+              adminRole={adminRole}
               adminName={effectiveAdminDisplayName}
               adminInstitutionName={
                 currentSchoolInstitution?.name || '北京航空航天大学'
@@ -2548,11 +2597,33 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               onApproveSyncUser={onApproveVerificationSync}
               onRejectSyncUser={onRejectVerificationSync}
             />
-          ) : activeMenu === 'verify-expert' ? (
+          ) : activeMenu === 'verify-school-expert' ? (
             <AdminExpertCertificationManagement
+              expertCategory="school"
+              lockedUniversity={
+                adminRole === 'school_admin'
+                  ? currentSchoolInstitution?.name || '北京航空航天大学'
+                  : undefined
+              }
               records={expertCertRecords}
               onChangeRecords={onUpdateExpertCertRecords}
               worksTeams={worksTeams}
+              worksConfigs={worksConfigs}
+              platformUsers={platformUsers}
+              institutions={institutions}
+              reviewerName={effectiveAdminDisplayName}
+              onApproveSyncExpert={onApproveExpertCertSync}
+              onRejectSyncExpert={onRejectExpertCertSync}
+              onEditSyncExpert={onEditExpertCertSync}
+              onToast={showToast}
+            />
+          ) : activeMenu === 'verify-competition-expert' ? (
+            <AdminExpertCertificationManagement
+              expertCategory="competition"
+              records={expertCertRecords}
+              onChangeRecords={onUpdateExpertCertRecords}
+              worksTeams={worksTeams}
+              worksConfigs={worksConfigs}
               platformUsers={platformUsers}
               institutions={institutions}
               reviewerName={effectiveAdminDisplayName}

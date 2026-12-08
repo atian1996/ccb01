@@ -70,7 +70,9 @@ import type {
   WorksRegistrationConfig,
 } from '../data/worksCompetitionData';
 import {
-  DEFAULT_USER_EXPERT_STATE,
+  DEFAULT_USER_SCHOOL_EXPERT_STATE,
+  DEFAULT_USER_COMPETITION_EXPERT_STATE,
+  type ExpertCertCategory,
   type UserExpertCertState,
   type ExpertProfilePayload,
   type ExpertKeywordRow,
@@ -3843,13 +3845,20 @@ export const StandaloneUserCenterPage: React.FC<{
   onSubmitVerificationApplication?: (
     record: Omit<VerificationApplicationRecord, 'id' | 'reviewStatus'>
   ) => void;
-  expertCertState?: UserExpertCertState;
-  onUpdateExpertCertState?: (next: UserExpertCertState) => void;
+  schoolExpertCertState?: UserExpertCertState;
+  competitionExpertCertState?: UserExpertCertState;
+  onUpdateSchoolExpertCertState?: (next: UserExpertCertState) => void;
+  onUpdateCompetitionExpertCertState?: (next: UserExpertCertState) => void;
   onSubmitExpertCertApplication?: (
+    expertType: ExpertCertCategory,
     payload: ExpertProfilePayload,
     isChangeModification: boolean
   ) => void;
-  onSaveExpertKeywords?: (rows: ExpertKeywordRow[], customKeywords: string[]) => void;
+  onSaveExpertKeywords?: (
+    expertType: ExpertCertCategory,
+    rows: ExpertKeywordRow[],
+    customKeywords: string[]
+  ) => void;
   messages?: PlatformMessageItem[];
   onMarkAllMessagesRead?: () => void;
   onMarkMessageRead?: (msgId: string) => void;
@@ -3881,8 +3890,10 @@ export const StandaloneUserCenterPage: React.FC<{
   registrationConfigs,
   onViewCompetitionDetail,
   onSubmitVerificationApplication,
-  expertCertState = DEFAULT_USER_EXPERT_STATE,
-  onUpdateExpertCertState = () => {},
+  schoolExpertCertState = DEFAULT_USER_SCHOOL_EXPERT_STATE,
+  competitionExpertCertState = DEFAULT_USER_COMPETITION_EXPERT_STATE,
+  onUpdateSchoolExpertCertState = () => {},
+  onUpdateCompetitionExpertCertState = () => {},
   onSubmitExpertCertApplication = () => {},
   onSaveExpertKeywords = () => {},
   messages = INITIAL_PLATFORM_MESSAGES,
@@ -6055,14 +6066,16 @@ export const StandaloneUserCenterPage: React.FC<{
             </div>
           )}
 
-          {/* Tab 2.5：专家认证（位于“用户认证”下方，含专家认证状态区 + 赛事关键词配置区） */}
+          {/* Tab 2.5：专家认证（位于“用户认证”下方，含高校专家认证 & 大赛专家认证两套独立 Tab） */}
           {activeTab === 'expert-cert' && (
             <FrontendExpertCertificationTab
               user={user}
-              expertState={expertCertState}
+              schoolExpertState={schoolExpertCertState}
+              competitionExpertState={competitionExpertCertState}
               enabledSchools={enabledSchools}
               onUpdateUser={onUpdateUser}
-              onUpdateExpertState={onUpdateExpertCertState}
+              onUpdateSchoolExpertState={onUpdateSchoolExpertCertState}
+              onUpdateCompetitionExpertState={onUpdateCompetitionExpertCertState}
               onSubmitExpertApplication={onSubmitExpertCertApplication}
               onSaveExpertKeywords={onSaveExpertKeywords}
               onJumpToTab={(tab) => setActiveTab(tab)}

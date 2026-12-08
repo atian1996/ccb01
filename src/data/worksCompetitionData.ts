@@ -1,7 +1,9 @@
 // ============================================================================
 // 作品赛（Works Competition）全链路数据模型与初始演示数据
-// 涵盖：作品赛报名配置、9大命题方向、专家库、10态作品赛队伍、高校晋级申报批次
+// 涵盖：作品赛报名配置、9大默认命题方向、专家库、11态作品赛队伍、高校晋级申报批次
 // ============================================================================
+
+import type { ExpertKeywordRow } from './expertAndReviewData';
 
 export const WORKS_PROPOSITION_DIRECTIONS: string[] = [
   'Web安全与漏洞挖掘',
@@ -15,11 +17,144 @@ export const WORKS_PROPOSITION_DIRECTIONS: string[] = [
   '电信反诈与威胁情报溯源',
 ];
 
+export type WorksDirectionKeywordTuple = [
+  ExpertKeywordRow,
+  ExpertKeywordRow,
+  ExpertKeywordRow,
+];
+
+export const DEFAULT_DIRECTION_KEYWORD_MAP: Record<string, WorksDirectionKeywordTuple> = {
+  'Web安全与漏洞挖掘': [
+    { primary: '应用安全', secondary: 'Web漏洞挖掘' },
+    { primary: '应用安全', secondary: '代码审计' },
+    { primary: '应用安全', secondary: 'Web框架与中间件安全' },
+  ],
+  '人工智能与大模型安全': [
+    { primary: '新技术安全', secondary: '大模型安全' },
+    { primary: '新技术安全', secondary: '人工智能安全' },
+    { primary: '数据安全', secondary: '防爬虫与反欺诈' },
+  ],
+  '数据安全与隐私计算': [
+    { primary: '数据安全', secondary: '隐私计算' },
+    { primary: '数据安全', secondary: '数据脱敏与水印溯源' },
+    { primary: '数据安全', secondary: '数据跨境与合规' },
+  ],
+  '密码应用与抗量子安全': [
+    { primary: '网络与密码安全', secondary: '后量子密码与格密码' },
+    { primary: '网络与密码安全', secondary: '国密算法应用' },
+    { primary: '网络与密码安全', secondary: '传统密码学' },
+  ],
+  '云原生与零信任架构安全': [
+    { primary: '系统安全', secondary: '容器与虚拟化安全' },
+    { primary: '系统安全', secondary: '操作系统内核安全' },
+    { primary: '应用安全', secondary: 'API安全' },
+  ],
+  '开源软件供应链与SBOM安全': [
+    { primary: '应用安全', secondary: '代码审计' },
+    { primary: '系统安全', secondary: '二进制漏洞挖掘与利用' },
+    { primary: '系统安全', secondary: '软件逆向工程' },
+  ],
+  '车联网与工业互联网安全': [
+    { primary: '新技术安全', secondary: '车联网安全' },
+    { primary: '新技术安全', secondary: '工控系统安全' },
+    { primary: '网络与密码安全', secondary: '网络协议安全' },
+  ],
+  '物联网终端与固件安全': [
+    { primary: '新技术安全', secondary: '物联网安全' },
+    { primary: '系统安全', secondary: '固件安全与硬件安全' },
+    { primary: '网络与密码安全', secondary: '无线与无线电安全' },
+  ],
+  '电信反诈与威胁情报溯源': [
+    { primary: '数据安全', secondary: '防爬虫与反欺诈' },
+    { primary: '网络与密码安全', secondary: '网络流量分析' },
+    { primary: '应用安全', secondary: '移动端安全' },
+  ],
+  '自由作品赛': [
+    { primary: '新技术安全', secondary: '人工智能安全' },
+    { primary: '应用安全', secondary: 'Web漏洞挖掘' },
+    { primary: '系统安全', secondary: '容器与虚拟化安全' },
+  ],
+};
+
+export function createFallbackDirectionKeywordTuple(): WorksDirectionKeywordTuple {
+  return [
+    { primary: '应用安全', secondary: 'Web漏洞挖掘' },
+    { primary: '系统安全', secondary: '容器与虚拟化安全' },
+    { primary: '新技术安全', secondary: '人工智能安全' },
+  ];
+}
+
+export function buildDefaultDirectionExpertKeywords(
+  directions: string[] = WORKS_PROPOSITION_DIRECTIONS
+): Record<string, WorksDirectionKeywordTuple> {
+  const result: Record<string, WorksDirectionKeywordTuple> = {};
+  const keys = ['自由作品赛', ...directions.filter((d) => d && d !== '自由作品赛')];
+  keys.forEach((dir) => {
+    const preset = DEFAULT_DIRECTION_KEYWORD_MAP[dir] || createFallbackDirectionKeywordTuple();
+    result[dir] = [
+      { ...preset[0] },
+      { ...preset[1] },
+      { ...preset[2] },
+    ];
+  });
+  return result;
+}
+
+export function inferFreeTrackKeywordFromTitle(workTitle: string, workSummary = ''): ExpertKeywordRow {
+  const text = `${workTitle} ${workSummary}`.toLowerCase();
+  if (text.includes('大模型') || text.includes('llm') || text.includes('agent') || text.includes('越狱')) {
+    return { primary: '新技术安全', secondary: '大模型安全' };
+  }
+  if (text.includes('ai') || text.includes('智能') || text.includes('aigc') || text.includes('伪造')) {
+    return { primary: '新技术安全', secondary: '人工智能安全' };
+  }
+  if (text.includes('国密') || text.includes('tlcp') || text.includes('sm2') || text.includes('sm4')) {
+    return { primary: '网络与密码安全', secondary: '国密算法应用' };
+  }
+  if (text.includes('量子') || text.includes('格密码')) {
+    return { primary: '网络与密码安全', secondary: '后量子密码与格密码' };
+  }
+  if (text.includes('车联网') || text.includes('can') || text.includes('车载')) {
+    return { primary: '新技术安全', secondary: '车联网安全' };
+  }
+  if (text.includes('工控') || text.includes('plc')) {
+    return { primary: '新技术安全', secondary: '工控系统安全' };
+  }
+  if (text.includes('物联网') || text.includes('iot') || text.includes('zigbee')) {
+    return { primary: '新技术安全', secondary: '物联网安全' };
+  }
+  if (text.includes('内核') || text.includes('rust') || text.includes('tee') || text.includes('ebpf')) {
+    return { primary: '系统安全', secondary: '操作系统内核安全' };
+  }
+  if (text.includes('固件') || text.includes('fpga') || text.includes('硬件')) {
+    return { primary: '系统安全', secondary: '固件安全与硬件安全' };
+  }
+  if (text.includes('容器') || text.includes('k8s') || text.includes('云原生')) {
+    return { primary: '系统安全', secondary: '容器与虚拟化安全' };
+  }
+  if (text.includes('水印') || text.includes('脱敏')) {
+    return { primary: '数据安全', secondary: '数据脱敏与水印溯源' };
+  }
+  if (text.includes('隐私') || text.includes('联邦')) {
+    return { primary: '数据安全', secondary: '隐私计算' };
+  }
+  if (text.includes('反诈') || text.includes('黑产') || text.includes('欺诈')) {
+    return { primary: '数据安全', secondary: '防爬虫与反欺诈' };
+  }
+  if (text.includes('api')) {
+    return { primary: '应用安全', secondary: 'API安全' };
+  }
+  if (text.includes('审计') || text.includes('sbom') || text.includes('供应链')) {
+    return { primary: '应用安全', secondary: '代码审计' };
+  }
+  return { primary: '应用安全', secondary: 'Web漏洞挖掘' };
+}
+
 export type WorksTrackType = '命题挑战赛' | '自由作品赛';
 
 /**
  * 作品赛全链路 11 阶段状态机：
- * 组建中 / 邀请中 / 已提交 / 校内评审中 / 已驳回 / 待秘书处初审 / 未晋级初赛 / 初赛评审中 / 已晋级决赛 / 未晋级决赛 / 已解散
+ * 组建中 / 邀请中 / 已提交 / 校内评审中 / 已驳回 / 待秘书处初审 / 未晋级初赛 / 初赛评审中 / 已晋级决赛 / 止步初赛 / 已解散
  */
 export type WorksTeamStatus =
   | 'draft'
@@ -88,7 +223,7 @@ export const WORKS_STATUS_META: Record<
     dotClass: 'bg-emerald-500',
   },
   eliminated: {
-    label: '未晋级决赛',
+    label: '止步初赛',
     badgeClass: 'bg-slate-100 text-slate-600 border-slate-200',
     dotClass: 'bg-slate-400',
   },
@@ -116,8 +251,11 @@ export interface WorksRegistrationConfig {
   teamMaxSize: number; // 1~20（含队长）
   advisorMinCount: number;
   advisorMaxCount: number;
-  allowCrossSchool: boolean;
+  allowCrossSchool: boolean; // 默认 false，不支持跨校组队
   // 作品赛专属配置
+  hasSchoolReviewStage?: boolean; // 是否设置校内评审阶段（默认关闭，若关闭则高校审核通过后直接进入待秘书处初审）
+  schoolNominationDeadline?: string; // 高校晋级提报截止时间（需在报名开始与报名截止时间之间）
+  schoolRegDeadlinesByUni?: Record<string, string>; // 各高校自定义的本校报名截止时间（需在报名开始与高校晋级提报截止时间之间）
   enableSchoolReview: boolean; // 【校内评审开关】：开启 / 关闭
   enablePrelimReview?: boolean; // 【初赛评审开关】：开启 / 关闭
   schoolPromoMode: 'ratio' | 'count'; // 校赛晋级：按比例(%) 或 按数量(支)
@@ -129,6 +267,9 @@ export interface WorksRegistrationConfig {
   schoolReviewDeadline?: string; // 校内评审截止时间
   prelimReviewDeadline?: string; // 初赛评审截止时间
   enableBlindReview?: boolean; // 是否开启盲评（隐藏队伍名称显示队伍编号）
+  propositionDirections?: string[]; // 命题挑战赛可选命题方向列表
+  directionExpertKeywords?: Record<string, WorksDirectionKeywordTuple>; // 各方向（含自由作品赛）配置的3组专家匹配关键词
+  finalistModifyDeadline?: string; // 晋级决赛后作品补充修改截止时间（超管/秘书处配置）
   updatedAt: string;
 }
 
@@ -150,9 +291,25 @@ export interface WorksAttachmentItem {
   fileUrl?: string;
 }
 
+export type WorksSubmissionActionType =
+  | 'initial_submit'
+  | 'resubmit_after_reject'
+  | 'finalist_modify'
+  | 'admin_edit';
+
 export interface WorksVersionRecord {
   version: string; // V1.0, V2.0...
+  submissionCode?: string; // 作品提交编号
+  receiptNo?: string; // 电子回执编号
   submittedAt: string;
+  actionType?: WorksSubmissionActionType;
+  actionLabel?: string;
+  operatorName?: string;
+  workTitle?: string;
+  workSummary?: string;
+  workInnovation?: string;
+  attachmentNames?: string[];
+  changeDetails?: string[];
   summary: string;
   fileCount: number;
 }
@@ -176,6 +333,7 @@ export interface WorksExpertProfile {
   university: string;
   title: string;
   directions: string[];
+  keywordRows?: ExpertKeywordRow[];
   phone: string;
 }
 
@@ -212,7 +370,8 @@ export interface WorksTeamRecord {
   members: WorksMemberItem[];
   memberDivisionText: string; // 成员分工汇总文本（由各成员分工自动汇总同步）
   trackType: WorksTrackType;
-  propositionDirection?: string; // 命题挑战赛必选（9类方向）
+  propositionDirection?: string; // 命题挑战赛必选
+  freeTrackKeyword?: ExpertKeywordRow; // 自由作品赛必选1组（一级+二级关键词）
   workTitle: string;
   workSummary: string;
   workInnovation: string;
@@ -440,6 +599,180 @@ export function formatBytesReadable(bytes: number): string {
   return `${bytes} B`;
 }
 
+export function getWorksCurrentDateTimeString(): string {
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(
+    now.getHours()
+  )}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+}
+
+export function resolveFinalistModifyDeadline(
+  config?: WorksRegistrationConfig | null
+): string {
+  if (config?.finalistModifyDeadline) {
+    return config.finalistModifyDeadline.replace('T', ' ');
+  }
+  return '2026-12-31 23:59:59';
+}
+
+export function isBeforeFinalistModifyDeadline(
+  config?: WorksRegistrationConfig | null,
+  nowStr = getWorksCurrentDateTimeString()
+): boolean {
+  const deadline = resolveFinalistModifyDeadline(config);
+  if (!deadline) return true;
+  return nowStr <= deadline;
+}
+
+function hashString4Digits(input: string): string {
+  let hash = 2166136261;
+  for (let i = 0; i < input.length; i += 1) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return String((Math.abs(hash) % 9000) + 1000);
+}
+
+export function generateWorksSubmissionCode(
+  teamId: string,
+  versionNumber: number,
+  submittedAt: string
+): string {
+  const dateCompact = submittedAt.slice(0, 10).replace(/-/g, '') || '20261028';
+  const code4 = hashString4Digits(`${teamId}-sub`);
+  return `WK-${dateCompact}-${code4}-V${versionNumber}`;
+}
+
+export function generateWorksReceiptNo(
+  teamId: string,
+  versionNumber: number,
+  submittedAt: string
+): string {
+  const dateCompact = submittedAt.slice(0, 10).replace(/-/g, '') || '20261028';
+  const code4 = hashString4Digits(`${teamId}-rcpt-${submittedAt}`);
+  return `HZ-${dateCompact}-${code4}-${String(versionNumber).padStart(2, '0')}`;
+}
+
+const WORKS_SLOT_LABEL_MAP: Record<WorksAttachmentSlot, string> = {
+  techDoc: '技术方案文档',
+  demoVideo: '演示视频',
+  codePackage: '代码包',
+  supplement: '其他补充材料',
+  finalSupplement: '决赛补充材料',
+};
+
+export function formatWorksAttachmentEntry(att: WorksAttachmentItem): string {
+  const slotLabel = WORKS_SLOT_LABEL_MAP[att.slot] || '作品附件';
+  return `[${slotLabel}] ${att.name}`;
+}
+
+export function createWorksSubmissionVersionRecord(params: {
+  teamId: string;
+  prevVersions: WorksVersionRecord[];
+  submittedAt: string;
+  actionType: WorksSubmissionActionType;
+  operatorName: string;
+  workTitle: string;
+  workSummary: string;
+  workInnovation: string;
+  attachments: WorksAttachmentItem[];
+  previousSnapshot?: {
+    workTitle?: string;
+    workSummary?: string;
+    workInnovation?: string;
+    attachments?: WorksAttachmentItem[];
+  };
+  customSummary?: string;
+}): WorksVersionRecord {
+  const nextVersionNumber = (params.prevVersions?.length || 0) + 1;
+  const version = `V${nextVersionNumber}.0`;
+  const submissionCode = generateWorksSubmissionCode(
+    params.teamId,
+    nextVersionNumber,
+    params.submittedAt
+  );
+  const receiptNo = generateWorksReceiptNo(
+    params.teamId,
+    nextVersionNumber,
+    params.submittedAt
+  );
+
+  const actionLabelMap: Record<WorksSubmissionActionType, string> = {
+    initial_submit: '首次正式提交',
+    resubmit_after_reject: '驳回修改后重新提交',
+    finalist_modify: '晋级决赛补充修改提交',
+    admin_edit: '管理员特批调整',
+  };
+
+  const attachmentNames = params.attachments.map(formatWorksAttachmentEntry);
+  const changeDetails: string[] = [];
+
+  if (params.previousSnapshot) {
+    const prev = params.previousSnapshot;
+    if ((prev.workTitle || '').trim() !== params.workTitle.trim()) {
+      changeDetails.push(`修改作品名称为《${params.workTitle.trim()}》`);
+    }
+    if ((prev.workSummary || '').trim() !== params.workSummary.trim()) {
+      changeDetails.push('更新作品简介内容');
+    }
+    if ((prev.workInnovation || '').trim() !== params.workInnovation.trim()) {
+      changeDetails.push('更新核心创新点说明');
+    }
+    const prevFilesSig = (prev.attachments || [])
+      .map((a) => `${a.slot}:${a.name}:${a.sizeBytes}`)
+      .sort()
+      .join('|');
+    const nextFilesSig = params.attachments
+      .map((a) => `${a.slot}:${a.name}:${a.sizeBytes}`)
+      .sort()
+      .join('|');
+    if (prevFilesSig !== nextFilesSig) {
+      changeDetails.push(`更新作品附件清单（最新共 ${params.attachments.length} 份文件）`);
+    }
+    if (changeDetails.length === 0) {
+      changeDetails.push('核对作品与附件信息后确认重新提交');
+    }
+  } else {
+    changeDetails.push(
+      `正式提交作品《${params.workTitle.trim()}》及 ${params.attachments.length} 份附件材料`
+    );
+  }
+
+  const defaultSummary =
+    params.actionType === 'initial_submit'
+      ? '队长首次正式提交作品并生成电子回执，作品锁定待高校审核'
+      : params.actionType === 'resubmit_after_reject'
+      ? `高校审核驳回后队长修改重提（${changeDetails.join('；')}）`
+      : params.actionType === 'finalist_modify'
+      ? `晋级决赛后在截止时间前补充修改作品（${changeDetails.join('；')}）`
+      : `管理员特批调整作品档案（${changeDetails.join('；')}）`;
+
+  return {
+    version,
+    submissionCode,
+    receiptNo,
+    submittedAt: params.submittedAt,
+    actionType: params.actionType,
+    actionLabel: actionLabelMap[params.actionType],
+    operatorName: params.operatorName,
+    workTitle: params.workTitle.trim(),
+    workSummary: params.workSummary.trim(),
+    workInnovation: params.workInnovation.trim(),
+    attachmentNames,
+    changeDetails,
+    summary: params.customSummary || defaultSummary,
+    fileCount: params.attachments.length,
+  };
+}
+
+export function getLatestWorksVersion(
+  team?: Pick<WorksTeamRecord, 'versions'> | null
+): WorksVersionRecord | null {
+  if (!team?.versions || team.versions.length === 0) return null;
+  return team.versions[team.versions.length - 1];
+}
+
 export type WorksAuditBadgeTone =
   | 'none'
   | 'pending'
@@ -640,14 +973,14 @@ export function resolveWorksAuditStages(team: WorksTeamRecord): WorksResolvedAud
     case 'eliminated':
       return {
         stageNumber: 11,
-        regStatusLabel: '未晋级决赛',
+        regStatusLabel: '止步初赛',
         regColorClass: 'text-slate-500 font-bold',
         regDotClass: 'bg-slate-400',
         regBadgeClass: WORKS_STATUS_META.eliminated.badgeClass,
         schoolStatus: 'approved',
         schoolBadgeLabel: '已通过',
         secretariatStatus: 'neutral',
-        secretariatBadgeLabel: '未晋级决赛',
+        secretariatBadgeLabel: '止步初赛',
         isRejectedBySchool: false,
         isRejectedBySecretariat: false,
         isProcessTerminated: true,
@@ -934,7 +1267,29 @@ export const INITIAL_WORKS_EXPERTS: WorksExpertProfile[] = [
     directions: ['电信反诈与威胁情报溯源', '人工智能与大模型安全', '数据安全与隐私计算'],
     phone: '13922419901',
   },
-];
+].map((exp) => {
+  const rows: ExpertKeywordRow[] = [];
+  exp.directions.forEach((dir, idx) => {
+    const mapped = DEFAULT_DIRECTION_KEYWORD_MAP[dir];
+    if (mapped) {
+      const pick = mapped[idx === 0 ? 0 : 0];
+      if (pick && !rows.some((r) => r.primary === pick.primary && r.secondary === pick.secondary)) {
+        rows.push({ ...pick });
+      }
+      if (idx === 0 && mapped[1]) {
+        const pick2 = mapped[1];
+        if (!rows.some((r) => r.primary === pick2.primary && r.secondary === pick2.secondary)) {
+          rows.push({ ...pick2 });
+        }
+      }
+    }
+  });
+  while (rows.length < 5) rows.push({ primary: '', secondary: '' });
+  return {
+    ...exp,
+    keywordRows: rows.slice(0, 5),
+  };
+});
 
 // ============================================================================
 // 初始作品赛报名配置（关联作品赛类型的赛事）
@@ -967,7 +1322,7 @@ export const DEFAULT_WORKS_SCORING_DIMENSIONS: WorksScoringDimension[] = [
   },
 ];
 
-export const INITIAL_WORKS_REGISTRATION_CONFIGS: WorksRegistrationConfig[] = [
+const RAW_INITIAL_WORKS_REGISTRATION_CONFIGS: WorksRegistrationConfig[] = [
   {
     id: 'wreg-cfg-llm',
     eventId: 'comp-2026-llm-redteam',
@@ -1003,6 +1358,7 @@ export const INITIAL_WORKS_REGISTRATION_CONFIGS: WorksRegistrationConfig[] = [
     advisorMinCount: 0,
     advisorMaxCount: 2,
     allowCrossSchool: false,
+    hasSchoolReviewStage: false,
     enableSchoolReview: false,
     enablePrelimReview: true,
     schoolPromoMode: 'count',
@@ -1030,7 +1386,7 @@ export const INITIAL_WORKS_REGISTRATION_CONFIGS: WorksRegistrationConfig[] = [
     teamMaxSize: 6,
     advisorMinCount: 1,
     advisorMaxCount: 2,
-    allowCrossSchool: true,
+    allowCrossSchool: false,
     enableSchoolReview: true,
     enablePrelimReview: true,
     schoolPromoMode: 'ratio',
@@ -1218,6 +1574,28 @@ export const INITIAL_WORKS_REGISTRATION_CONFIGS: WorksRegistrationConfig[] = [
     updatedAt: '2025-11-10 18:00:00',
   },
 ];
+
+export const INITIAL_WORKS_REGISTRATION_CONFIGS: WorksRegistrationConfig[] =
+  RAW_INITIAL_WORKS_REGISTRATION_CONFIGS.map((cfg, idx) => ({
+    ...cfg,
+    hasSchoolReviewStage: cfg.hasSchoolReviewStage ?? cfg.enableSchoolReview,
+    schoolNominationDeadline: cfg.schoolNominationDeadline || cfg.regEndTime,
+    schoolRegDeadlinesByUni:
+      cfg.schoolRegDeadlinesByUni ||
+      (idx === 0
+        ? {
+            北京航空航天大学: '2026-11-26 23:59:59',
+            清华大学: '2026-11-28 23:59:59',
+          }
+        : {}),
+    propositionDirections: [...WORKS_PROPOSITION_DIRECTIONS],
+    directionExpertKeywords: buildDefaultDirectionExpertKeywords(WORKS_PROPOSITION_DIRECTIONS),
+    finalistModifyDeadline:
+      cfg.finalistModifyDeadline ||
+      (cfg.eventId === 'comp-2025-works-archive'
+        ? '2025-11-25 23:59:59'
+        : '2026-12-31 23:59:59'),
+  }));
 
 // ============================================================================
 // 初始作品赛参赛队伍（覆盖 10 大作品赛状态、多高校、我创建的 & 我参与的、分差预警示例）
@@ -1594,6 +1972,7 @@ export const INITIAL_WORKS_TEAMS: WorksTeamRecord[] = [
     ],
     memberDivisionText: '林远航-负责Rust微内核驱动接口；苏沐宸-负责形式化验证脚本。',
     trackType: '自由作品赛',
+    freeTrackKeyword: { primary: '系统安全', secondary: '操作系统内核安全' },
     workTitle: 'RustTEE-Micro：基于 Rust 的轻量级可信执行环境隔离微内核框架',
     workSummary: '暂存草稿：利用 Rust 所有权机制消除传统 C 语言 TEE 驱动的内存越界与 UAF 漏洞。',
     workInnovation: '零拷贝跨安全世界 IPC 通道与静态内存安全验证。',
@@ -2625,6 +3004,7 @@ export const INITIAL_WORKS_TEAMS: WorksTeamRecord[] = [
     ],
     memberDivisionText: '林远航-负责TLCP国密协议抓包解析；苏沐宸-负责密评报告自动化生成引擎。',
     trackType: '自由作品赛',
+    freeTrackKeyword: { primary: '网络与密码安全', secondary: '国密算法应用' },
     workTitle: 'GM-Probe：面向政务云环境的 TLCP 国密合规自动化密评探针',
     workSummary: '旁路镜像解析政务业务流量中的国密套件协商与签名验签流程，自动输出合规整改建议清单。',
     workInnovation: '零入侵旁路密评探测与 SM2/SM4 握手异常定位。',
@@ -2920,7 +3300,7 @@ export const INITIAL_WORKS_TEAMS: WorksTeamRecord[] = [
     prelimAssignedExperts: [],
   },
 
-  // 阶段11：未晋级决赛（初赛评审后秘书处申报晋级决赛队伍，本队未入围；报名状态：未晋级决赛，高校审核：已通过，秘书处审核：未晋级决赛）
+  // 阶段11：止步初赛（初赛评审后秘书处申报晋级决赛队伍，本队未入围；报名状态：止步初赛，高校审核：已通过，秘书处审核：止步初赛）
   {
     id: 'wteam-buaa-stage11-elim',
     competitionId: 'comp-2026-ai-pilot',
@@ -3142,6 +3522,7 @@ interface SeedTeamSpec {
   advisorName?: string;
   trackType: WorksTrackType;
   propositionDirection?: string;
+  freeTrackKeyword?: ExpertKeywordRow;
   workTitle: string;
   workSummary: string;
   workInnovation: string;
@@ -3294,6 +3675,10 @@ function buildSeedWorksTeam(spec: SeedTeamSpec): WorksTeamRecord {
     trackType: spec.trackType,
     propositionDirection:
       spec.trackType === '命题挑战赛' ? spec.propositionDirection : undefined,
+    freeTrackKeyword:
+      spec.trackType === '自由作品赛'
+        ? spec.freeTrackKeyword || inferFreeTrackKeywordFromTitle(spec.workTitle, spec.workSummary)
+        : undefined,
     workTitle: spec.workTitle,
     workSummary: spec.workSummary,
     workInnovation: spec.workInnovation,
@@ -6130,6 +6515,50 @@ const ENRICHED_WORKS_TEAMS: WorksTeamRecord[] = [
 ];
 
 INITIAL_WORKS_TEAMS.push(...ENRICHED_WORKS_TEAMS);
+
+// 统一补齐初始示例队伍的作品提交编号、电子回执号、操作类型与变更记录元数据
+INITIAL_WORKS_TEAMS.forEach((team) => {
+  if (!team.versions || team.versions.length === 0) return;
+  team.versions = team.versions.map((ver, idx) => {
+    const verNum = idx + 1;
+    const actionType: WorksSubmissionActionType =
+      ver.actionType || (idx === 0 ? 'initial_submit' : 'resubmit_after_reject');
+    const actionLabel =
+      ver.actionLabel ||
+      (actionType === 'initial_submit'
+        ? '首次正式提交'
+        : actionType === 'finalist_modify'
+        ? '晋级决赛补充修改提交'
+        : actionType === 'admin_edit'
+        ? '管理员特批调整'
+        : '驳回修改后重新提交');
+    const allAtts = [
+      ...team.attachments,
+      ...(idx === team.versions.length - 1 ? team.finalSupplementAttachments || [] : []),
+    ];
+    return {
+      ...ver,
+      submissionCode:
+        ver.submissionCode || generateWorksSubmissionCode(team.id, verNum, ver.submittedAt),
+      receiptNo: ver.receiptNo || generateWorksReceiptNo(team.id, verNum, ver.submittedAt),
+      actionType,
+      actionLabel,
+      operatorName: ver.operatorName || team.captainName,
+      workTitle: ver.workTitle || team.workTitle,
+      workSummary: ver.workSummary || team.workSummary,
+      workInnovation: ver.workInnovation || team.workInnovation,
+      attachmentNames:
+        ver.attachmentNames && ver.attachmentNames.length > 0
+          ? ver.attachmentNames
+          : allAtts.map(formatWorksAttachmentEntry),
+      changeDetails:
+        ver.changeDetails && ver.changeDetails.length > 0
+          ? ver.changeDetails
+          : [ver.summary],
+      fileCount: ver.fileCount || allAtts.length,
+    };
+  });
+});
 
 // ============================================================================
 // 初始高校晋级申报批次（供秘书处 Tab 3【晋级名单初审】直接审阅，覆盖多赛事与多高校）

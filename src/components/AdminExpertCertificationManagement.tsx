@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Search,
   RotateCcw,
@@ -21,17 +21,24 @@ import {
   Upload,
   UserCheck,
   Building2,
+  ExternalLink,
 } from 'lucide-react';
 import {
   EXPERT_KEYWORD_TAXONOMY,
   EMPTY_KEYWORD_ROWS,
   formatExpertAffiliation,
+  type ExpertCertCategory,
   type ExpertCertApplicationRecord,
   type AdminExpertCertTabStatus,
   type ExpertActiveReviewTask,
   type ExpertKeywordRow,
 } from '../data/expertAndReviewData';
-import type { WorksTeamRecord } from '../data/worksCompetitionData';
+import type { WorksRegistrationConfig, WorksTeamRecord } from '../data/worksCompetitionData';
+import {
+  getAttachmentPreviewCategory,
+  buildMockPreviewImageDataUrl,
+  openDocumentPreviewInNewWindow,
+} from '../utils/attachmentPreview';
 import {
   getEffectiveUserStatus,
   type PlatformDirectoryUser,
@@ -42,10 +49,20 @@ import type {
 } from './InstitutionAndContentManagement';
 import { STANDARD_UNIVERSITIES } from './AuthAndUserCenter';
 
+function formatLocalTimestamp(date: Date = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(
+    date.getHours()
+  )}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
 interface AdminExpertCertificationManagementProps {
+  expertCategory?: ExpertCertCategory;
+  lockedUniversity?: string;
   records: ExpertCertApplicationRecord[];
   onChangeRecords: React.Dispatch<React.SetStateAction<ExpertCertApplicationRecord[]>>;
   worksTeams?: WorksTeamRecord[];
+  worksConfigs?: WorksRegistrationConfig[];
   platformUsers?: PlatformDirectoryUser[];
   institutions?: InstitutionRecord[];
   reviewerName: string;
@@ -68,9 +85,12 @@ const STATUS_TABS: { key: AdminExpertCertTabStatus; label: string }[] = [
 export const AdminExpertCertificationManagement: React.FC<
   AdminExpertCertificationManagementProps
 > = ({
+  expertCategory = 'competition',
+  lockedUniversity,
   records,
   onChangeRecords,
   worksTeams = [],
+  worksConfigs = [],
   platformUsers = [],
   institutions = [],
   reviewerName,
@@ -79,11 +99,23 @@ export const AdminExpertCertificationManagement: React.FC<
   onEditSyncExpert,
   onToast,
 }) => {
+  const isSchoolExpertMode = expertCategory === 'school';
   const [activeTab, setActiveTab] = useState<AdminExpertCertTabStatus>('pending');
   const [searchKeyword, setSearchKeyword] = useState('');
+  const [filterSchool, setFilterSchool] = useState('');
   const [filterOrg, setFilterOrg] = useState('');
   const [dateStart, setDateStart] = useState('');
   const [dateEnd, setDateEnd] = useState('');
+
+  useEffect(() => {
+    setSearchKeyword('');
+    setFilterSchool('');
+    setFilterOrg('');
+    setDateStart('');
+    setDateEnd('');
+    setInspectingRecord(null);
+    setExpertFormModalOpen(false);
+  }, [expertCategory, lockedUniversity]);
 
   // 查看详情 / 审核弹窗状态
   const [inspectingRecord, setInspectingRecord] = useState<ExpertCertApplicationRecord | null>(
@@ -141,26 +173,45 @@ export const AdminExpertCertificationManagement: React.FC<
     return schoolOptionList.filter((s) => s.toLowerCase().includes(kw));
   }, [schoolOptionList, schoolSearchKw]);
 
-  // 判断已注册用户当前在专家认证表中的状态
+  // 按当前菜单类别与高校管理员锁定院校进行数据作用域过滤
+  const scopedRecords = useMemo(() => {
+    return records.filter((r) => {
+      if ((r.expertType || 'competition') !== expertCategory) return false;
+      if (
+        lockedUniversity &&
+        r.schoolOption !== lockedUniversity &&
+        r.pendingChangeData?.schoolOption !== lockedUniversity
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [records, expertCategory, lockedUniversity]);
+
+  // 判断已注册用户当前在对应专家类别中的状态
   const findExistingExpertRecordForUser = (user: PlatformDirectoryUser) => {
     const uname = (user.username || '').toLowerCase();
-    return records.find(
+    return scopedRecords.find(
       (r) =>
         (uname && r.username.toLowerCase() === uname) ||
         (user.phone && r.phone && r.phone === user.phone)
     );
   };
 
-  // 已注册正常状态用户列表（优先展示教师与普通用户，排除已注销账号）
+  // 已注册正常状态用户列表（高校管理员仅可选本校用户，优先展示教师与普通用户）
   const selectableRegisteredUsers = useMemo(() => {
     return platformUsers
-      .filter((u) => !u.isDeleted && getEffectiveUserStatus(u) === '正常')
+      .filter((u) => {
+        if (u.isDeleted || getEffectiveUserStatus(u) !== '正常') return false;
+        if (lockedUniversity && u.university !== lockedUniversity) return false;
+        return true;
+      })
       .sort((a, b) => {
         const scoreRole = (u: PlatformDirectoryUser) =>
           u.baseRole === '教师' ? 0 : u.baseRole === '普通用户' ? 1 : 2;
         return scoreRole(a) - scoreRole(b);
       });
-  }, [platformUsers]);
+  }, [platformUsers, lockedUniversity]);
 
   const filteredRegisteredUsers = useMemo(() => {
     const kw = userSearchKw.trim().toLowerCase();
@@ -184,11 +235,11 @@ export const AdminExpertCertificationManagement: React.FC<
   // 自动统计各 Tab 数量
   const tabCounts = useMemo(() => {
     return {
-      pending: records.filter((r) => r.status === 'pending').length,
-      approved: records.filter((r) => r.status === 'approved').length,
-      rejected: records.filter((r) => r.status === 'rejected').length,
+      pending: scopedRecords.filter((r) => r.status === 'pending').length,
+      approved: scopedRecords.filter((r) => r.status === 'approved').length,
+      rejected: scopedRecords.filter((r) => r.status === 'rejected').length,
     };
-  }, [records]);
+  }, [scopedRecords]);
 
   // 自动关联查询该专家当前未完成的评审任务（联合 record.activeTasks + 作品赛待评任务）
   const resolveActiveTasksForExpert = (
@@ -240,26 +291,28 @@ export const AdminExpertCertificationManagement: React.FC<
     pendingSchoolByComp.forEach((val, compId) => {
       const key = `${compId}-校内评审`;
       if (!taskMap.has(key)) {
+        const matchedCfg = worksConfigs.find((wc) => wc.eventId === compId);
         taskMap.set(key, {
           id: `live-${key}`,
           competitionId: compId,
           competitionName: val.compName,
           reviewRound: '校内评审',
           remainingCount: val.count,
-          deadline: '2026-12-10 23:59:59',
+          deadline: matchedCfg?.schoolReviewDeadline || matchedCfg?.regEndTime || '2026-12-10 23:59:59',
         });
       }
     });
     pendingPrelimByComp.forEach((val, compId) => {
       const key = `${compId}-初赛评审`;
       if (!taskMap.has(key)) {
+        const matchedCfg = worksConfigs.find((wc) => wc.eventId === compId);
         taskMap.set(key, {
           id: `live-${key}`,
           competitionId: compId,
           competitionName: val.compName,
           reviewRound: '初赛评审',
           remainingCount: val.count,
-          deadline: '2026-12-25 23:59:59',
+          deadline: matchedCfg?.prelimReviewDeadline || matchedCfg?.regEndTime || '2026-12-25 23:59:59',
         });
       }
     });
@@ -269,7 +322,7 @@ export const AdminExpertCertificationManagement: React.FC<
 
   // 组合筛选
   const filteredRecords = useMemo(() => {
-    return records.filter((item) => {
+    return scopedRecords.filter((item) => {
       if (item.status !== activeTab) return false;
 
       if (searchKeyword.trim()) {
@@ -280,16 +333,20 @@ export const AdminExpertCertificationManagement: React.FC<
         if (!matchName && !matchPhone && !matchUser) return false;
       }
 
+      if (filterSchool.trim()) {
+        const schoolKw = filterSchool.trim().toLowerCase();
+        const curSchool = (item.schoolOption || '').toLowerCase();
+        const nextSchool = (item.pendingChangeData?.schoolOption || '').toLowerCase();
+        if (!curSchool.includes(schoolKw) && !nextSchool.includes(schoolKw)) return false;
+      }
+
       if (filterOrg.trim()) {
         const orgKw = filterOrg.trim().toLowerCase();
-        const aff = formatExpertAffiliation(item.schoolOption, item.organization).toLowerCase();
-        const pendingAff = item.pendingChangeData
-          ? formatExpertAffiliation(
-              item.pendingChangeData.schoolOption,
-              item.pendingChangeData.organization
-            ).toLowerCase()
-          : '';
-        if (!aff.includes(orgKw) && !pendingAff.includes(orgKw)) return false;
+        const curOrg = (item.organization || '').toLowerCase();
+        const nextOrg = (item.pendingChangeData?.organization || '').toLowerCase();
+        if (!curOrg.includes(orgKw) && !nextOrg.includes(orgKw)) {
+          return false;
+        }
       }
 
       const submitDate = item.submittedAt.slice(0, 10);
@@ -298,10 +355,19 @@ export const AdminExpertCertificationManagement: React.FC<
 
       return true;
     });
-  }, [records, activeTab, searchKeyword, filterOrg, dateStart, dateEnd]);
+  }, [
+    scopedRecords,
+    activeTab,
+    searchKeyword,
+    filterSchool,
+    filterOrg,
+    dateStart,
+    dateEnd,
+  ]);
 
   const handleResetFilters = () => {
     setSearchKeyword('');
+    setFilterSchool('');
     setFilterOrg('');
     setDateStart('');
     setDateEnd('');
@@ -319,7 +385,7 @@ export const AdminExpertCertificationManagement: React.FC<
   // 审核通过并生效
   const handleApprove = () => {
     if (!inspectingRecord) return;
-    const nowTime = '2026-10-28 16:00:00';
+    const nowTime = formatLocalTimestamp();
     const hasPendingChange = Boolean(inspectingRecord.pendingChangeData);
 
     let updatedRecord: ExpertCertApplicationRecord;
@@ -328,13 +394,13 @@ export const AdminExpertCertificationManagement: React.FC<
       const oldSnapshotEntry = {
         id: `snap-auto-${Date.now()}`,
         competitionName: '变更前专家库留档快照（资料复核生效）',
-        reviewRound: '初赛评审' as const,
+        reviewRound: (isSchoolExpertMode ? '校内评审' : '初赛评审') as '校内评审' | '初赛评审',
         snapshotOrg: formatExpertAffiliation(
           inspectingRecord.schoolOption,
           inspectingRecord.organization
         ),
         snapshotSpecialty: inspectingRecord.specialty,
-        usedAt: '2026-10-28',
+        usedAt: nowTime.slice(0, 10),
       };
       updatedRecord = {
         ...inspectingRecord,
@@ -368,10 +434,14 @@ export const AdminExpertCertificationManagement: React.FC<
       prev.map((item) => (item.id === inspectingRecord.id ? updatedRecord : item))
     );
     if (onApproveSyncExpert) {
-      onApproveSyncExpert(updatedRecord, false);
+      onApproveSyncExpert(updatedRecord, hasPendingChange);
     }
     setInspectingRecord(null);
-    notify(`已审核通过【${updatedRecord.realName}】的专家认证申请，正式纳入评审专家库！`);
+    notify(
+      hasPendingChange
+        ? `已审核通过【${updatedRecord.realName}】的专家资料变更申请并同步生效！`
+        : `已审核通过【${updatedRecord.realName}】的专家认证申请，正式纳入评审专家库！`
+    );
   };
 
   // 驳回
@@ -382,25 +452,40 @@ export const AdminExpertCertificationManagement: React.FC<
       return;
     }
 
-    const nowTime = '2026-10-28 16:05:00';
+    const nowTime = formatLocalTimestamp();
     const reason = reviewOpinion.trim();
+    const hasPendingChange = Boolean(inspectingRecord.pendingChangeData);
 
-    const updatedRecord: ExpertCertApplicationRecord = {
-      ...inspectingRecord,
-      status: 'rejected',
-      reviewedAt: nowTime,
-      reviewer: reviewerName,
-      reviewComment: reason,
-    };
+    const updatedRecord: ExpertCertApplicationRecord = hasPendingChange
+      ? {
+          ...inspectingRecord,
+          status: 'approved',
+          pendingChangeData: undefined,
+          reviewedAt: nowTime,
+          reviewer: reviewerName,
+          reviewComment: `资料变更已驳回：${reason}`,
+        }
+      : {
+          ...inspectingRecord,
+          status: 'rejected',
+          pendingChangeData: undefined,
+          reviewedAt: nowTime,
+          reviewer: reviewerName,
+          reviewComment: reason,
+        };
 
     onChangeRecords((prev) =>
       prev.map((item) => (item.id === inspectingRecord.id ? updatedRecord : item))
     );
     if (onRejectSyncExpert) {
-      onRejectSyncExpert(updatedRecord, reason, false);
+      onRejectSyncExpert(updatedRecord, reason, hasPendingChange);
     }
     setInspectingRecord(null);
-    notify(`已驳回【${updatedRecord.realName}】的专家认证申请。`);
+    notify(
+      hasPendingChange
+        ? `已驳回【${updatedRecord.realName}】的资料变更申请，原已认证专家信息继续保持有效。`
+        : `已驳回【${updatedRecord.realName}】的专家认证申请。`
+    );
   };
 
   // 选择已注册用户后自动带入其基础信息到专家基本信息表单
@@ -456,8 +541,8 @@ export const AdminExpertCertificationManagement: React.FC<
     setFormRealName('');
     setFormPhone('');
     setFormEmail('');
-    setFormSchoolOption('');
-    setSchoolSearchKw('');
+    setFormSchoolOption(lockedUniversity || '');
+    setSchoolSearchKw(lockedUniversity || '');
     setSchoolDropdownOpen(false);
     setFormOrganization('');
     setFormPosition('');
@@ -619,7 +704,7 @@ export const AdminExpertCertificationManagement: React.FC<
       return;
     }
 
-    const nowTime = new Date().toISOString().slice(0, 19).replace('T', ' ');
+    const nowTime = formatLocalTimestamp();
     const normalizedRows: ExpertKeywordRow[] = formKeywordRows.map((r) => ({
       primary: r.primary.trim(),
       secondary: r.primary.trim() ? r.secondary.trim() : '',
@@ -679,13 +764,14 @@ export const AdminExpertCertificationManagement: React.FC<
 
       const resolvedUsername = selectedRegisteredUser.username || selectedRegisteredUser.id;
       const newRecord: ExpertCertApplicationRecord = {
-        id: `exp-cert-${Date.now()}`,
+        id: `exp-cert-${expertCategory}-${Date.now()}`,
+        expertType: expertCategory,
         username: resolvedUsername,
         realName: formRealName.trim(),
         phone: formPhone.trim(),
         email: formEmail.trim() || selectedRegisteredUser.email || `${resolvedUsername}@edu.cn`,
         status: 'approved',
-        schoolOption: formSchoolOption.trim(),
+        schoolOption: (lockedUniversity || formSchoolOption).trim(),
         organization: formOrganization.trim(),
         position: formPosition.trim(),
         specialty: formSpecialty.trim(),
@@ -768,9 +854,18 @@ export const AdminExpertCertificationManagement: React.FC<
             <Award className="w-5 h-5" />
           </div>
           <div>
-            <h2 className="text-lg font-extrabold text-slate-900">专家认证管理</h2>
+            <h2 className="text-lg font-extrabold text-slate-900 flex flex-wrap items-center gap-2">
+              <span>{isSchoolExpertMode ? '高校专家认证管理' : '大赛专家认证管理'}</span>
+              {lockedUniversity && (
+                <span className="px-2.5 py-0.5 rounded-lg bg-sky-50 border border-sky-200 text-[#0369A1] text-xs font-bold">
+                  仅限本校：{lockedUniversity}
+                </span>
+              )}
+            </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              审核全国评审专家认证及资料修改申请，支持从已注册用户中直接新增专家并维护基本信息
+              {isSchoolExpertMode
+                ? '审批本校高校专家认证申请（负责作品赛校内评审），支持从已注册用户中新增与维护校内专家'
+                : '审核全国大赛评审专家认证及资料修改申请（负责作品赛初赛评审），支持从已注册用户中新增与维护大赛专家'}
             </p>
           </div>
         </div>
@@ -781,7 +876,7 @@ export const AdminExpertCertificationManagement: React.FC<
           className="px-4 py-2.5 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer shrink-0 self-start lg:self-auto"
         >
           <Plus className="w-4 h-4" />
-          <span>新增专家</span>
+          <span>{isSchoolExpertMode ? '新增高校专家' : '新增大赛专家'}</span>
         </button>
       </div>
 
@@ -838,7 +933,7 @@ export const AdminExpertCertificationManagement: React.FC<
           })}
         </div>
 
-        {/* 2. 筛选区：姓名/手机号搜索、所在学校/单位、提交时间 */}
+        {/* 2. 筛选区：统一包含“所属院校 + 所在单位” */}
         <div className="p-5 bg-slate-50/70 border-b border-slate-200/80">
           <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
             <div className="md:col-span-3">
@@ -857,20 +952,36 @@ export const AdminExpertCertificationManagement: React.FC<
               </div>
             </div>
 
-            <div className="md:col-span-3">
+            <div className="md:col-span-2">
               <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                所在学校 / 单位
+                所属院校
+              </label>
+              <input
+                type="text"
+                value={lockedUniversity || filterSchool}
+                disabled={Boolean(lockedUniversity)}
+                onChange={(e) => setFilterSchool(e.target.value)}
+                placeholder={isSchoolExpertMode ? '输入所属院校名称' : '输入所属院校或“其他”'}
+                className="w-full px-3 py-2 rounded-lg bg-white border border-slate-200 text-xs text-slate-800 focus:border-[#0284C7] focus:outline-none disabled:bg-slate-100 disabled:text-slate-600"
+              />
+            </div>
+
+            <div className="md:col-span-2">
+              <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                所在单位
               </label>
               <input
                 type="text"
                 value={filterOrg}
                 onChange={(e) => setFilterOrg(e.target.value)}
-                placeholder="输入高校、企业或科研院所名称"
+                placeholder={
+                  isSchoolExpertMode ? '输入所属学院或实验室名称' : '输入所在学院、企业或院所名称'
+                }
                 className="w-full px-3 py-2 rounded-lg bg-white border border-slate-200 text-xs text-slate-800 focus:border-[#0284C7] focus:outline-none"
               />
             </div>
 
-            <div className="md:col-span-4">
+            <div className="md:col-span-3">
               <label className="block text-[11px] font-bold text-slate-600 mb-1">提交时间</label>
               <div className="flex items-center gap-2">
                 <input
@@ -904,12 +1015,13 @@ export const AdminExpertCertificationManagement: React.FC<
 
         {/* 3. 数据表格 */}
         <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse min-w-[980px]">
+          <table className="w-full text-left border-collapse min-w-[1040px]">
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
                 <th className="py-3.5 px-4">姓名</th>
                 <th className="py-3.5 px-4">手机号</th>
-                <th className="py-3.5 px-4">所在学校 / 单位</th>
+                <th className="py-3.5 px-4">所属院校</th>
+                <th className="py-3.5 px-4">所在单位</th>
                 <th className="py-3.5 px-4">专业领域</th>
                 <th className="py-3.5 px-4">提交时间</th>
                 <th className="py-3.5 px-4">审核时间</th>
@@ -921,8 +1033,8 @@ export const AdminExpertCertificationManagement: React.FC<
             <tbody className="divide-y divide-slate-100 text-xs">
               {filteredRecords.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="py-14 text-center text-slate-400">
-                    当前状态与筛选条件下暂无专家认证记录
+                  <td colSpan={10} className="py-14 text-center text-slate-400">
+                    当前状态与筛选条件下暂无{isSchoolExpertMode ? '高校' : '大赛'}专家认证记录
                   </td>
                 </tr>
               ) : (
@@ -948,18 +1060,28 @@ export const AdminExpertCertificationManagement: React.FC<
                       </td>
                       <td className="py-3.5 px-4 font-mono text-slate-700">{rec.phone}</td>
                       <td className="py-3.5 px-4">
-                        <div className="font-semibold text-slate-800 max-w-[240px] truncate">
-                          {formatExpertAffiliation(rec.schoolOption, rec.organization)}
+                        <div className="font-bold text-slate-800 whitespace-nowrap">
+                          {rec.schoolOption || '—'}
                         </div>
-                        {rec.status === 'pending' && rec.pendingChangeData && (
-                          <div className="text-[11px] text-orange-700 font-semibold mt-0.5 truncate max-w-[240px]">
-                            申请更新 →{' '}
-                            {formatExpertAffiliation(
-                              rec.pendingChangeData.schoolOption,
-                              rec.pendingChangeData.organization
-                            )}
-                          </div>
-                        )}
+                        {rec.status === 'pending' &&
+                          rec.pendingChangeData &&
+                          rec.pendingChangeData.schoolOption !== rec.schoolOption && (
+                            <div className="text-[11px] text-orange-700 font-semibold mt-0.5 whitespace-nowrap">
+                              申请更新 → {rec.pendingChangeData.schoolOption}
+                            </div>
+                          )}
+                      </td>
+                      <td className="py-3.5 px-4">
+                        <div className="font-medium text-slate-700 max-w-[220px] truncate" title={rec.organization}>
+                          {rec.organization || '—'}
+                        </div>
+                        {rec.status === 'pending' &&
+                          rec.pendingChangeData &&
+                          rec.pendingChangeData.organization !== rec.organization && (
+                            <div className="text-[11px] text-orange-700 font-semibold mt-0.5 truncate max-w-[220px]">
+                              申请更新 → {rec.pendingChangeData.organization || '—'}
+                            </div>
+                          )}
                       </td>
                       <td className="py-3.5 px-4">
                         <span className="inline-block px-2 py-0.5 rounded bg-sky-50 text-[#0369A1] border border-sky-200/80 font-semibold">
@@ -1307,18 +1429,90 @@ export const AdminExpertCertificationManagement: React.FC<
                           </button>
                         ))}
                       </div>
-                      <div className="md:col-span-7 bg-slate-100 rounded-xl border border-slate-200 p-3 flex flex-col items-center justify-center min-h-[220px]">
-                        <img
-                          src={
-                            inspectingAttachments[activeAttachmentIdx]?.url ||
-                            inspectingAttachments[0]?.url
+                      <div className="md:col-span-7 bg-slate-100 rounded-xl border border-slate-200 p-4 flex flex-col items-center justify-center min-h-[220px]">
+                        {(() => {
+                          const activeAtt =
+                            inspectingAttachments[activeAttachmentIdx] || inspectingAttachments[0];
+                          if (!activeAtt) return null;
+                          const previewCategory = getAttachmentPreviewCategory(
+                            activeAtt.name,
+                            activeAtt.fileType
+                          );
+                          const previewMeta = {
+                            name: activeAtt.name,
+                            ext:
+                              activeAtt.fileType && activeAtt.fileType !== 'image'
+                                ? activeAtt.fileType
+                                : undefined,
+                            sizeLabel: activeAtt.size,
+                            uploadedAt: inspectingRecord.submittedAt,
+                            fileUrl:
+                              activeAtt.url &&
+                              (activeAtt.url.startsWith('blob:') || activeAtt.url.startsWith('data:'))
+                                ? activeAtt.url
+                                : undefined,
+                            university: formatExpertAffiliation(
+                              inspectingRecord.schoolOption,
+                              inspectingRecord.organization
+                            ),
+                            teamName: `${inspectingRecord.realName}（${
+                              isSchoolExpertMode ? '高校专家' : '大赛专家'
+                            }证明材料）`,
+                            workTitle: activeAtt.name,
+                            slotLabel: '专家资质证明材料',
+                            kind: 'proof_document' as const,
+                          };
+                          if (previewCategory === 'image') {
+                            const imgSrc =
+                              activeAtt.url || buildMockPreviewImageDataUrl(previewMeta);
+                            return (
+                              <>
+                                <img
+                                  src={imgSrc}
+                                  alt={activeAtt.name}
+                                  className="max-h-[240px] rounded-lg object-contain bg-white shadow-xs"
+                                />
+                                <div className="text-[11px] text-slate-500 mt-2">
+                                  当前图片预览：{activeAtt.name}
+                                </div>
+                              </>
+                            );
                           }
-                          alt="证明材料预览"
-                          className="max-h-[240px] rounded-lg object-contain bg-white shadow-xs"
-                        />
-                        <div className="text-[11px] text-slate-500 mt-2">
-                          当前预览：{inspectingAttachments[activeAttachmentIdx]?.name}
-                        </div>
+                          if (previewCategory === 'document') {
+                            return (
+                              <div className="bg-white rounded-xl border border-slate-200 p-6 text-center space-y-3 w-full max-w-sm shadow-2xs">
+                                <FileText className="w-10 h-10 text-[#0284C7] mx-auto" />
+                                <div className="text-xs font-bold text-slate-900 break-all">
+                                  {activeAtt.name}
+                                </div>
+                                <div className="text-[11px] text-slate-500">
+                                  文件格式：{(activeAtt.fileType || 'DOC').toUpperCase()} · 大小：
+                                  {activeAtt.size}
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => openDocumentPreviewInNewWindow(previewMeta)}
+                                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold cursor-pointer shadow-xs"
+                                >
+                                  <ExternalLink className="w-3.5 h-3.5" />
+                                  <span>新窗口打开文档预览</span>
+                                </button>
+                              </div>
+                            );
+                          }
+                          return (
+                            <div className="bg-white rounded-xl border border-slate-200 p-6 text-center space-y-2 w-full max-w-sm shadow-2xs">
+                              <FileText className="w-10 h-10 text-slate-400 mx-auto" />
+                              <div className="text-xs font-bold text-slate-800 break-all">
+                                {activeAtt.name}
+                              </div>
+                              <div className="text-[11px] text-slate-500">
+                                压缩包/专有格式附件（{(activeAtt.fileType || 'FILE').toUpperCase()} ·{' '}
+                                {activeAtt.size}），请核验文件名与归档信息
+                              </div>
+                            </div>
+                          );
+                        })()}
                       </div>
                     </div>
                   ) : (
@@ -1779,8 +1973,9 @@ export const AdminExpertCertificationManagement: React.FC<
                         <Building2 className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                         <input
                           type="text"
-                          value={schoolSearchKw}
-                          onFocus={() => setSchoolDropdownOpen(true)}
+                          value={lockedUniversity || schoolSearchKw}
+                          disabled={Boolean(lockedUniversity)}
+                          onFocus={() => !lockedUniversity && setSchoolDropdownOpen(true)}
                           onBlur={() => setTimeout(() => setSchoolDropdownOpen(false), 180)}
                           onChange={(e) => {
                             setSchoolSearchKw(e.target.value);
@@ -1788,11 +1983,13 @@ export const AdminExpertCertificationManagement: React.FC<
                             if (!e.target.value.trim()) setFormSchoolOption('');
                           }}
                           placeholder="搜索选择高校，或选“其他（企业/科研院所）”"
-                          className="w-full pl-8 pr-8 py-2 rounded-lg border border-slate-300 text-xs text-slate-900 focus:border-[#0284C7] focus:outline-none"
+                          className="w-full pl-8 pr-8 py-2 rounded-lg border border-slate-300 text-xs text-slate-900 focus:border-[#0284C7] focus:outline-none disabled:bg-slate-100 disabled:text-slate-600"
                         />
-                        <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        {!lockedUniversity && (
+                          <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        )}
                       </div>
-                      {schoolDropdownOpen && (
+                      {!lockedUniversity && schoolDropdownOpen && (
                         <div className="absolute z-30 left-0 right-0 mt-1 bg-white border border-slate-200 rounded-xl shadow-xl max-h-48 overflow-y-auto divide-y divide-slate-100">
                           <button
                             type="button"
@@ -1929,7 +2126,7 @@ export const AdminExpertCertificationManagement: React.FC<
                       </label>
                     </div>
                     <div className="space-y-2">
-                      {formKeywordRows.slice(0, 3).map((row, rIdx) => {
+                      {formKeywordRows.map((row, rIdx) => {
                         const cat = EXPERT_KEYWORD_TAXONOMY.find((c) => c.primary === row.primary);
                         return (
                           <div key={rIdx} className="grid grid-cols-1 sm:grid-cols-2 gap-2">

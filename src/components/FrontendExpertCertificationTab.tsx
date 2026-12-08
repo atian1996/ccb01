@@ -21,44 +21,76 @@ import {
   Sparkles,
   Save,
   ShieldCheck,
+  ExternalLink,
 } from 'lucide-react';
 import {
   EXPERT_KEYWORD_TAXONOMY,
   EMPTY_KEYWORD_ROWS,
   formatExpertAffiliation,
+  type ExpertCertCategory,
   type UserExpertCertState,
   type ExpertProfilePayload,
   type ExpertKeywordRow,
 } from '../data/expertAndReviewData';
+import {
+  getAttachmentPreviewCategory,
+  buildMockPreviewImageDataUrl,
+  openDocumentPreviewInNewWindow,
+} from '../utils/attachmentPreview';
 import type { VerificationAttachmentItem } from './InstitutionAndContentManagement';
 import { STANDARD_UNIVERSITIES, maskPhone, type UserProfileData } from './AuthAndUserCenter';
 
 interface FrontendExpertCertificationTabProps {
   user: UserProfileData;
-  expertState: UserExpertCertState;
+  schoolExpertState: UserExpertCertState;
+  competitionExpertState: UserExpertCertState;
   enabledSchools?: string[];
   onUpdateUser: (updated: UserProfileData) => void;
-  onUpdateExpertState: (next: UserExpertCertState) => void;
-  onSubmitExpertApplication: (payload: ExpertProfilePayload, isChangeModification: boolean) => void;
-  onSaveExpertKeywords: (rows: ExpertKeywordRow[], customKeywords: string[]) => void;
+  onUpdateSchoolExpertState: (next: UserExpertCertState) => void;
+  onUpdateCompetitionExpertState: (next: UserExpertCertState) => void;
+  onSubmitExpertApplication: (
+    expertType: ExpertCertCategory,
+    payload: ExpertProfilePayload,
+    isChangeModification: boolean
+  ) => void;
+  onSaveExpertKeywords: (
+    expertType: ExpertCertCategory,
+    rows: ExpertKeywordRow[],
+    customKeywords: string[]
+  ) => void;
   onJumpToTab: (tab: 'profile' | 'certification') => void;
 }
 
 export const FrontendExpertCertificationTab: React.FC<FrontendExpertCertificationTabProps> = ({
   user,
-  expertState,
+  schoolExpertState,
+  competitionExpertState,
   enabledSchools,
   onUpdateUser,
-  onUpdateExpertState,
+  onUpdateSchoolExpertState,
+  onUpdateCompetitionExpertState,
   onSubmitExpertApplication,
   onSaveExpertKeywords,
   onJumpToTab,
 }) => {
-  // 前置校验：实名认证 + 手机号绑定 + 邮箱绑定（与学生/教师认证一致）
+  const [activeExpertTab, setActiveExpertTab] = useState<ExpertCertCategory>('school');
+  const isSchoolExpertTab = activeExpertTab === 'school';
+  const expertState = isSchoolExpertTab ? schoolExpertState : competitionExpertState;
+  const onUpdateExpertState = isSchoolExpertTab
+    ? onUpdateSchoolExpertState
+    : onUpdateCompetitionExpertState;
+
+  // 前置校验：实名认证 + 手机号绑定 + 邮箱绑定；高校专家还要求已完成教师认证
   const isRealNameDone = user.realNameStatus === 'verified';
   const isPhoneBound = Boolean(user.phone && user.phone.trim() && user.phone !== '未绑定手机');
   const isEmailBound = Boolean(user.email && user.email.trim());
-  const isPrereqMet = isRealNameDone && isPhoneBound && isEmailBound;
+  const isTeacherVerified =
+    user.academicStatus === 'verified' && user.identityType === 'teacher';
+  const isBasicPrereqMet = isRealNameDone && isPhoneBound && isEmailBound;
+  const isPrereqMet = isSchoolExpertTab
+    ? isBasicPrereqMet && isTeacherVerified
+    : isBasicPrereqMet;
+  const boundTeacherUniversity = user.university || '北京航空航天大学';
 
   // 院校搜索列表
   const schoolList = useMemo(() => {
@@ -110,7 +142,44 @@ export const FrontendExpertCertificationTab: React.FC<FrontendExpertCertificatio
     while (padded.length < 5) padded.push({ primary: '', secondary: '' });
     setKeywordRows(padded.slice(0, 5));
     setCustomKeywords(expertState.customKeywords || []);
-  }, [expertState.keywordRows, expertState.customKeywords]);
+  }, [activeExpertTab, expertState.keywordRows, expertState.customKeywords]);
+
+  useEffect(() => {
+    setCustomTagInput('');
+    setCustomTagError(null);
+    setToastMsg(null);
+    setFormModalOpen(false);
+    setPreviewAttachment(null);
+    setFormError(null);
+    setSchoolDropdownOpen(false);
+  }, [activeExpertTab]);
+
+  const handlePreviewAttachment = (att: VerificationAttachmentItem) => {
+    const ext = att.fileType && att.fileType !== 'image' ? att.fileType : undefined;
+    const category = getAttachmentPreviewCategory(att.name, ext);
+    if (category === 'document') {
+      openDocumentPreviewInNewWindow({
+        name: att.name,
+        ext,
+        sizeLabel: att.size,
+        uploadedAt: expertState.submittedAt || '2026-10-28 16:00:00',
+        fileUrl:
+          att.url && (att.url.startsWith('blob:') || att.url.startsWith('data:'))
+            ? att.url
+            : undefined,
+        university: formatExpertAffiliation(
+          expertState.schoolOption || (isSchoolExpertTab ? boundTeacherUniversity : user.university),
+          expertState.organization || ''
+        ),
+        teamName: `${user.name || user.username}（${isSchoolExpertTab ? '高校专家' : '大赛专家'}证明材料）`,
+        workTitle: att.name,
+        slotLabel: '专家资质证明材料',
+        kind: 'proof_document',
+      });
+      return;
+    }
+    setPreviewAttachment(att);
+  };
 
   useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
@@ -132,19 +201,21 @@ export const FrontendExpertCertificationTab: React.FC<FrontendExpertCertificatio
   const handleOpenFormModal = (mode: 'new' | 'retry' | 'modify') => {
     setIsChangeModifyMode(mode === 'modify');
     if (mode === 'new') {
-      setSchoolOption(user.university || '');
-      setSchoolSearchKw(user.university || '');
+      const defaultUni = isSchoolExpertTab ? boundTeacherUniversity : user.university || '';
+      setSchoolOption(defaultUni);
+      setSchoolSearchKw(defaultUni);
       setOrganization('');
       setPosition('');
       setSpecialty('');
       setBio('');
       setAttachments([]);
     } else {
-      // 回显上次填写/当前已认证数据
-      setSchoolOption(expertState.schoolOption || '');
-      setSchoolSearchKw(
-        expertState.schoolOption === '其他' ? '其他（企业/科研院所）' : expertState.schoolOption || ''
-      );
+      // 回显上次填写/当前已认证数据（高校专家固定关联教师认证院校）
+      const nextUni = isSchoolExpertTab
+        ? boundTeacherUniversity
+        : expertState.schoolOption || '';
+      setSchoolOption(nextUni);
+      setSchoolSearchKw(nextUni === '其他' ? '其他（企业/科研院所）' : nextUni);
       setOrganization(expertState.organization || '');
       setPosition(expertState.position || '');
       setSpecialty(expertState.specialty || '');
@@ -235,11 +306,12 @@ export const FrontendExpertCertificationTab: React.FC<FrontendExpertCertificatio
 
   const handleSubmitForm = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!schoolOption.trim()) {
+    const resolvedSchool = isSchoolExpertTab ? boundTeacherUniversity : schoolOption.trim();
+    if (!isSchoolExpertTab && !resolvedSchool) {
       setFormError('请选择所属院校（企业或科研院所专家请选择“其他”）。');
       return;
     }
-    if (schoolOption === '其他' && !organization.trim()) {
+    if (!isSchoolExpertTab && resolvedSchool === '其他' && !organization.trim()) {
       setFormError('所属院校选择“其他”时，必须填写所在单位名称。');
       return;
     }
@@ -263,23 +335,23 @@ export const FrontendExpertCertificationTab: React.FC<FrontendExpertCertificatio
       setFormError('专家简介字数不能超过 500 字。');
       return;
     }
-    if (attachments.length === 0) {
-      setFormError('请至少上传 1 份专家资质证明材料（如职称证书、聘书或单位在职证明）。');
-      return;
-    }
 
     const payload: ExpertProfilePayload = {
-      schoolOption: schoolOption.trim(),
-      organization: organization.trim() || (schoolOption === '其他' ? '' : schoolOption.trim()),
+      schoolOption: resolvedSchool,
+      organization: organization.trim() || (resolvedSchool === '其他' ? '' : resolvedSchool),
       position: position.trim(),
       specialty: specialty.trim(),
       bio: bio.trim(),
       attachments: [...attachments],
     };
 
-    onSubmitExpertApplication(payload, isChangeModifyMode);
+    onSubmitExpertApplication(activeExpertTab, payload, isChangeModifyMode);
     setFormModalOpen(false);
-    showToast('专家认证申请已提交，当前状态为“审核中”，请耐心等待平台管理员审核！');
+    showToast(
+      isSchoolExpertTab
+        ? '高校专家认证申请已提交，当前状态为“审核中”，请耐心等待本校高校管理员审核！'
+        : '大赛专家认证申请已提交，当前状态为“审核中”，请耐心等待平台管理员审核！'
+    );
   };
 
   // 赛事关键词编辑控制
@@ -330,18 +402,86 @@ export const FrontendExpertCertificationTab: React.FC<FrontendExpertCertificatio
       showToast(`第 ${incompleteRow + 1} 行已选择一级关键词，请补充选择对应的二级关键词或清空该行。`);
       return;
     }
-    onSaveExpertKeywords(keywordRows, customKeywords);
+    onSaveExpertKeywords(activeExpertTab, keywordRows, customKeywords);
     showToast('赛事关键词配置已保存并直接生效！');
+  };
+
+  const renderStatusTag = (status: UserExpertCertState['status']) => {
+    if (status === 'verified') {
+      return (
+        <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-700 text-[11px] font-bold">
+          已认证
+        </span>
+      );
+    }
+    if (status === 'pending') {
+      return (
+        <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-700 text-[11px] font-bold">
+          审核中
+        </span>
+      );
+    }
+    if (status === 'rejected') {
+      return (
+        <span className="px-2 py-0.5 rounded bg-red-100 text-red-700 text-[11px] font-bold">
+          已驳回
+        </span>
+      );
+    }
+    return (
+      <span className="px-2 py-0.5 rounded bg-slate-200 text-slate-600 text-[11px] font-bold">
+        未认证
+      </span>
+    );
   };
 
   return (
     <div className="space-y-6">
+      {/* 顶部二级 TAB：高校专家认证 | 大赛专家认证（同一账号可分别申请两类专家认证） */}
+      <div className="bg-white rounded-xl border border-slate-200 shadow-2xs p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2 p-1 bg-slate-100 rounded-xl">
+            <button
+              type="button"
+              onClick={() => setActiveExpertTab('school')}
+              className={`px-4 py-2 rounded-lg text-xs sm:text-sm font-bold flex items-center gap-2 transition-colors cursor-pointer ${
+                isSchoolExpertTab
+                  ? 'bg-[#0284C7] text-white shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Building2 className="w-4 h-4" />
+              <span>高校专家认证</span>
+              {renderStatusTag(schoolExpertState.status)}
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveExpertTab('competition')}
+              className={`px-4 py-2 rounded-lg text-xs sm:text-sm font-bold flex items-center gap-2 transition-colors cursor-pointer ${
+                !isSchoolExpertTab
+                  ? 'bg-[#0284C7] text-white shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Award className="w-4 h-4" />
+              <span>大赛专家认证</span>
+              {renderStatusTag(competitionExpertState.status)}
+            </button>
+          </div>
+          <span className="text-xs text-slate-500">
+            同一用户可同时申请成为【高校专家】与【大赛专家】，两类认证相互独立审批
+          </span>
+        </div>
+      </div>
+
       {/* 顶部全局状态演示切换台 */}
       <div className="bg-slate-900 text-white rounded-xl p-4 text-xs space-y-2.5">
         <div className="flex items-center justify-between flex-wrap gap-2">
           <span className="font-bold text-sky-300 flex items-center gap-1.5">
             <SlidersHorizontal className="w-4 h-4" />
-            <span>【专家认证】全状态分支演示切换台（可一键切换 4 大状态及评审任务锁定态）</span>
+            <span>
+              【{isSchoolExpertTab ? '高校专家认证' : '大赛专家认证'}】全状态分支演示切换台（当前切换仅作用于本 TAB）
+            </span>
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -358,6 +498,25 @@ export const FrontendExpertCertificationTab: React.FC<FrontendExpertCertificatio
           >
             前置未满足(未实名)
           </button>
+          {isSchoolExpertTab && (
+            <button
+              type="button"
+              onClick={() =>
+                onUpdateUser({
+                  ...user,
+                  name: user.name || '林远航',
+                  phone: user.phone || '13810248866',
+                  email: user.email || 'linyuanhang@buaa.edu.cn',
+                  realNameStatus: 'verified',
+                  academicStatus: 'unverified',
+                  identityType: 'student',
+                })
+              }
+              className="px-2.5 py-1 rounded bg-white/10 hover:bg-white/20 text-white cursor-pointer"
+            >
+              前置未满足(未完成教师认证)
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {
@@ -367,6 +526,13 @@ export const FrontendExpertCertificationTab: React.FC<FrontendExpertCertificatio
                 phone: user.phone || '13810248866',
                 email: user.email || 'linyuanhang@buaa.edu.cn',
                 realNameStatus: 'verified',
+                ...(isSchoolExpertTab
+                  ? {
+                      identityType: 'teacher',
+                      academicStatus: 'verified',
+                      university: user.university || '北京航空航天大学',
+                    }
+                  : {}),
               });
               onUpdateExpertState({
                 ...expertState,
@@ -389,9 +555,17 @@ export const FrontendExpertCertificationTab: React.FC<FrontendExpertCertificatio
                 phone: user.phone || '13810248866',
                 email: user.email || 'linyuanhang@buaa.edu.cn',
                 realNameStatus: 'verified',
+                ...(isSchoolExpertTab
+                  ? {
+                      identityType: 'teacher',
+                      academicStatus: 'verified',
+                      university: user.university || '北京航空航天大学',
+                    }
+                  : {}),
               });
               onUpdateExpertState({
                 ...expertState,
+                schoolOption: isSchoolExpertTab ? boundTeacherUniversity : expertState.schoolOption,
                 status: 'pending',
                 submittedAt: '2026-10-28 10:30:00',
                 activeTasks: [],
@@ -411,11 +585,21 @@ export const FrontendExpertCertificationTab: React.FC<FrontendExpertCertificatio
                 phone: user.phone || '13810248866',
                 email: user.email || 'linyuanhang@buaa.edu.cn',
                 realNameStatus: 'verified',
+                ...(isSchoolExpertTab
+                  ? {
+                      identityType: 'teacher',
+                      academicStatus: 'verified',
+                      university: user.university || '北京航空航天大学',
+                    }
+                  : {}),
               });
               onUpdateExpertState({
                 ...expertState,
+                schoolOption: isSchoolExpertTab ? boundTeacherUniversity : expertState.schoolOption,
                 status: 'rejected',
-                rejectReason: '证明材料不清晰，且缺少单位加盖公章的职称证明文件，请重新上传。',
+                rejectReason: isSchoolExpertTab
+                  ? '专业领域描述与校内评审分工不够明确，请补充完善后重新提交。'
+                  : '个人简介与专业领域描述不够完整，请补充完善后重新提交。',
                 activeTasks: [],
               });
             }}
@@ -432,9 +616,17 @@ export const FrontendExpertCertificationTab: React.FC<FrontendExpertCertificatio
                 phone: user.phone || '13810248866',
                 email: user.email || 'linyuanhang@buaa.edu.cn',
                 realNameStatus: 'verified',
+                ...(isSchoolExpertTab
+                  ? {
+                      identityType: 'teacher',
+                      academicStatus: 'verified',
+                      university: user.university || '北京航空航天大学',
+                    }
+                  : {}),
               });
               onUpdateExpertState({
                 ...expertState,
+                schoolOption: isSchoolExpertTab ? boundTeacherUniversity : expertState.schoolOption,
                 status: 'verified',
                 verifiedAt: '2026-10-20 14:20:00',
                 rejectReason: undefined,
@@ -455,9 +647,17 @@ export const FrontendExpertCertificationTab: React.FC<FrontendExpertCertificatio
                 phone: user.phone || '13810248866',
                 email: user.email || 'linyuanhang@buaa.edu.cn',
                 realNameStatus: 'verified',
+                ...(isSchoolExpertTab
+                  ? {
+                      identityType: 'teacher',
+                      academicStatus: 'verified',
+                      university: user.university || '北京航空航天大学',
+                    }
+                  : {}),
               });
               onUpdateExpertState({
                 ...expertState,
+                schoolOption: isSchoolExpertTab ? boundTeacherUniversity : expertState.schoolOption,
                 status: 'verified',
                 verifiedAt: '2026-10-20 14:20:00',
                 rejectReason: undefined,
@@ -467,9 +667,9 @@ export const FrontendExpertCertificationTab: React.FC<FrontendExpertCertificatio
                     id: 'task-demo-lock',
                     competitionId: 'comp-2026-llm-redteam',
                     competitionName: '2026生成式大模型与多智能体安全创新作品赛',
-                    reviewRound: '初赛评审',
+                    reviewRound: isSchoolExpertTab ? '校内评审' : '初赛评审',
                     remainingCount: 3,
-                    deadline: '2026-12-25 23:59:59',
+                    deadline: isSchoolExpertTab ? '2026-12-10 23:59:59' : '2026-12-25 23:59:59',
                   },
                 ],
               });
@@ -519,7 +719,14 @@ export const FrontendExpertCertificationTab: React.FC<FrontendExpertCertificatio
               <Award className="w-4 h-4" />
             </div>
             <div>
-              <h3 className="text-lg font-bold text-slate-900">专家认证</h3>
+              <h3 className="text-lg font-bold text-slate-900">
+                {isSchoolExpertTab ? '高校专家认证' : '大赛专家认证'}
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                {isSchoolExpertTab
+                  ? `负责作品赛本校（${boundTeacherUniversity}）参赛作品的校内评审，由本校高校管理员负责审批`
+                  : '负责作品赛全国初赛阶段的参赛作品评审，由大赛超级管理员或秘书处管理员负责审批'}
+              </p>
             </div>
           </div>
 
@@ -556,13 +763,15 @@ export const FrontendExpertCertificationTab: React.FC<FrontendExpertCertificatio
           {/* 状态 B（审核中）：右侧无按钮 */}
         </div>
 
-        {/* 前置校验提示条（沿用学生/教师认证的 3 项基础认证校验） */}
+        {/* 前置校验提示条 */}
         {!isPrereqMet && (
           <div className="mt-4 p-4 rounded-xl bg-amber-50 border border-amber-200 space-y-2.5 text-xs">
             <div className="font-bold text-amber-900 flex items-center gap-1.5">
               <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
               <span>
-                申请学生认证、教师认证或专家认证前，请先完成以下 3 项基础信息认证与绑定：实名认证、手机号绑定、邮箱绑定
+                {isSchoolExpertTab
+                  ? '申请高校专家认证前，必须先完成实名认证、手机号绑定、邮箱绑定及【教师认证】（认证通过后将自动关联本校）'
+                  : '申请大赛专家认证前，请先完成以下 3 项基础信息认证与绑定：实名认证、手机号绑定、邮箱绑定'}
               </span>
             </div>
             <div className="flex flex-wrap items-center gap-3 pt-1">
@@ -603,6 +812,21 @@ export const FrontendExpertCertificationTab: React.FC<FrontendExpertCertificatio
                   ? `✓ 3. 邮箱已绑定（${user.email}）`
                   : '○ 3. 邮箱（未绑定，点击前往）'}
               </button>
+              {isSchoolExpertTab && (
+                <button
+                  type="button"
+                  onClick={() => onJumpToTab('certification')}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md font-bold border cursor-pointer ${
+                    isTeacherVerified
+                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                      : 'bg-white text-amber-800 border-amber-300 hover:bg-amber-100'
+                  }`}
+                >
+                  {isTeacherVerified
+                    ? `✓ 4. 教师认证已完成（${boundTeacherUniversity}）`
+                    : '○ 4. 教师认证（未完成，点击前往认证）'}
+                </button>
+              )}
             </div>
           </div>
         )}
@@ -623,9 +847,15 @@ export const FrontendExpertCertificationTab: React.FC<FrontendExpertCertificatio
                 </span>
               </div>
               <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 text-xs text-slate-600 leading-relaxed space-y-1.5">
-                <p className="font-bold text-slate-800">成为“长城杯”大赛官方评审专家</p>
+                <p className="font-bold text-slate-800">
+                  {isSchoolExpertTab
+                    ? `成为【${boundTeacherUniversity}】作品赛校内评审专家`
+                    : '成为“长城杯”大赛全国评审专家'}
+                </p>
                 <p>
-                  通过专家资质认证后，您将正式纳入全国网数智安全大赛评审专家库，可配置个人擅长领域的两级赛事关键词，参与校内评审、全国初赛与总决赛作品评审工作。
+                  {isSchoolExpertTab
+                    ? '完成教师认证后即可申请成为本校高校专家。通过本校高校管理员审核后，您将纳入本校校内评审专家库，负责作品赛本校参赛作品的校内评审工作。'
+                    : '通过大赛专家资质认证后，您将正式纳入全国网数智安全大赛评审专家库，可配置个人擅长领域的两级赛事关键词，参与全国初赛与总决赛作品评审工作。'}
                 </p>
               </div>
             </>
@@ -765,7 +995,7 @@ export const FrontendExpertCertificationTab: React.FC<FrontendExpertCertificatio
                           <button
                             key={att.id}
                             type="button"
-                            onClick={() => setPreviewAttachment(att)}
+                            onClick={() => handlePreviewAttachment(att)}
                             className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-white border border-slate-200 hover:border-[#0284C7] hover:bg-sky-50/40 transition-colors text-left cursor-pointer group"
                           >
                             <div className="flex items-center gap-2 min-w-0">
@@ -1022,12 +1252,16 @@ export const FrontendExpertCertificationTab: React.FC<FrontendExpertCertificatio
                 </div>
                 <div>
                   <h4 className="text-base font-bold text-slate-900">
-                    {isChangeModifyMode ? '修改专家认证信息' : '申请专家认证'}
+                    {isChangeModifyMode
+                      ? `修改${isSchoolExpertTab ? '高校专家' : '大赛专家'}认证信息`
+                      : `申请${isSchoolExpertTab ? '高校专家认证' : '大赛专家认证'}`}
                   </h4>
                   <p className="text-xs text-slate-500">
                     {isChangeModifyMode
-                      ? '修改提交后将重新进入「审核中」状态，由平台管理员核验'
-                      : '请如实填写您的院校/单位、专业领域并上传资质证明材料'}
+                      ? `修改提交后将重新进入「审核中」状态，由${isSchoolExpertTab ? '本校高校管理员' : '平台管理员'}核验`
+                      : isSchoolExpertTab
+                      ? '所属院校已自动绑定您的教师认证院校，请完善职位与专业领域信息'
+                      : '请如实填写您的院校/单位、专业领域信息（证明材料选填）'}
                   </p>
                 </div>
               </div>
@@ -1048,6 +1282,12 @@ export const FrontendExpertCertificationTab: React.FC<FrontendExpertCertificatio
                   <span className="text-slate-500">认证申请人：</span>
                   <span className="font-bold text-slate-900">{user.name || user.username}</span>
                 </div>
+                {isSchoolExpertTab && (
+                  <div>
+                    <span className="text-slate-500">所属院校（关联教师认证）：</span>
+                    <span className="font-bold text-[#0284C7]">{boundTeacherUniversity}</span>
+                  </div>
+                )}
                 <div>
                   <span className="text-slate-500">绑定手机：</span>
                   <span className="font-mono font-bold text-slate-900">{maskPhone(user.phone)}</span>
@@ -1065,81 +1305,83 @@ export const FrontendExpertCertificationTab: React.FC<FrontendExpertCertificatio
                 </div>
               )}
 
-              {/* 1. 所属院校（下拉搜索；企业/科研院所专家可选“其他”） */}
-              <div className="space-y-1.5" ref={schoolDropdownRef}>
-                <label className="block text-xs font-bold text-slate-700">
-                  所属院校 <span className="text-red-500">*</span>
-                  <span className="font-normal text-slate-400 ml-2">
-                    （企业/科研院所专家请选择“其他”，并强制填写下方所在单位）
-                  </span>
-                </label>
-                <div className="relative">
-                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="text"
-                    value={schoolSearchKw}
-                    onFocus={() => setSchoolDropdownOpen(true)}
-                    onChange={(e) => {
-                      setSchoolSearchKw(e.target.value);
-                      setSchoolDropdownOpen(true);
-                      if (!e.target.value.trim()) setSchoolOption('');
-                    }}
-                    placeholder="搜索并选择所属院校，或选择“其他（企业/科研院所）”"
-                    className="w-full pl-9 pr-9 py-2.5 rounded-lg border border-slate-300 text-sm text-slate-900 focus:border-[#0284C7] focus:outline-none"
-                  />
-                  <ChevronDown className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              {/* 1. 所属院校（仅大赛专家认证需要填写；高校专家认证直接关联教师认证学校，无需填写） */}
+              {!isSchoolExpertTab && (
+                <div className="space-y-1.5" ref={schoolDropdownRef}>
+                  <label className="block text-xs font-bold text-slate-700">
+                    所属院校 <span className="text-red-500">*</span>
+                    <span className="font-normal text-slate-400 ml-2">
+                      （企业/科研院所专家请选择“其他”，并强制填写下方所在单位）
+                    </span>
+                  </label>
+                  <div className="relative">
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={schoolSearchKw}
+                      onFocus={() => setSchoolDropdownOpen(true)}
+                      onChange={(e) => {
+                        setSchoolSearchKw(e.target.value);
+                        setSchoolDropdownOpen(true);
+                        if (!e.target.value.trim()) setSchoolOption('');
+                      }}
+                      placeholder="搜索并选择所属院校，或选择“其他（企业/科研院所）”"
+                      className="w-full pl-9 pr-9 py-2.5 rounded-lg border border-slate-300 text-sm text-slate-900 focus:border-[#0284C7] focus:outline-none"
+                    />
+                    <ChevronDown className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
 
-                  {schoolDropdownOpen && (
-                    <div className="absolute z-30 left-0 right-0 mt-1 bg-white border border-slate-200 rounded-xl shadow-lg max-h-56 overflow-y-auto divide-y divide-slate-100">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSchoolOption('其他');
-                          setSchoolSearchKw('其他（企业/科研院所）');
-                          setSchoolDropdownOpen(false);
-                        }}
-                        className={`w-full px-3.5 py-2.5 text-left text-xs font-bold flex items-center justify-between hover:bg-amber-50 cursor-pointer ${
-                          schoolOption === '其他' ? 'bg-amber-50 text-amber-800' : 'text-amber-700'
-                        }`}
-                      >
-                        <span>其他（企业 / 科研院所 / 测评机构专家）</span>
-                        <span className="text-[11px] font-normal">需必填下方单位</span>
-                      </button>
-                      {filteredSchools.length > 0 ? (
-                        filteredSchools.map((s) => (
-                          <button
-                            key={s}
-                            type="button"
-                            onClick={() => {
-                              setSchoolOption(s);
-                              setSchoolSearchKw(s);
-                              setSchoolDropdownOpen(false);
-                            }}
-                            className={`w-full px-3.5 py-2 text-left text-xs hover:bg-sky-50 cursor-pointer ${
-                              schoolOption === s
-                                ? 'bg-sky-50 text-[#0284C7] font-bold'
-                                : 'text-slate-700'
-                            }`}
-                          >
-                            {s}
-                          </button>
-                        ))
-                      ) : (
-                        <div className="px-3.5 py-3 text-xs text-slate-400 text-center">
-                          未匹配到高校名称，若为非高校专家请选择上方“其他”
-                        </div>
-                      )}
-                    </div>
-                  )}
+                    {schoolDropdownOpen && (
+                      <div className="absolute z-30 left-0 right-0 mt-1 bg-white border border-slate-200 rounded-xl shadow-lg max-h-56 overflow-y-auto divide-y divide-slate-100">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSchoolOption('其他');
+                            setSchoolSearchKw('其他（企业/科研院所）');
+                            setSchoolDropdownOpen(false);
+                          }}
+                          className={`w-full px-3.5 py-2.5 text-left text-xs font-bold flex items-center justify-between hover:bg-amber-50 cursor-pointer ${
+                            schoolOption === '其他' ? 'bg-amber-50 text-amber-800' : 'text-amber-700'
+                          }`}
+                        >
+                          <span>其他（企业 / 科研院所 / 测评机构专家）</span>
+                          <span className="text-[11px] font-normal">需必填下方单位</span>
+                        </button>
+                        {filteredSchools.length > 0 ? (
+                          filteredSchools.map((s) => (
+                            <button
+                              key={s}
+                              type="button"
+                              onClick={() => {
+                                setSchoolOption(s);
+                                setSchoolSearchKw(s);
+                                setSchoolDropdownOpen(false);
+                              }}
+                              className={`w-full px-3.5 py-2 text-left text-xs hover:bg-sky-50 cursor-pointer ${
+                                schoolOption === s
+                                  ? 'bg-sky-50 text-[#0284C7] font-bold'
+                                  : 'text-slate-700'
+                              }`}
+                            >
+                              {s}
+                            </button>
+                          ))
+                        ) : (
+                          <div className="px-3.5 py-3 text-xs text-slate-400 text-center">
+                            未匹配到高校名称，若为非高校专家请选择上方“其他”
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
                 </div>
-              </div>
+              )}
 
               {/* 2. 所在单位 */}
               <div className="space-y-1.5">
                 <label className="block text-xs font-bold text-slate-700">
-                  所在单位 {schoolOption === '其他' && <span className="text-red-500">*</span>}
+                  所在单位 {!isSchoolExpertTab && schoolOption === '其他' && <span className="text-red-500">*</span>}
                   <span className="font-normal text-slate-400 ml-2">
-                    {schoolOption === '其他'
+                    {!isSchoolExpertTab && schoolOption === '其他'
                       ? '（必填：请填写企业或科研院所全称）'
                       : '（选填：可填写所属学院/实验室名称）'}
                   </span>
@@ -1149,7 +1391,7 @@ export const FrontendExpertCertificationTab: React.FC<FrontendExpertCertificatio
                   value={organization}
                   onChange={(e) => setOrganization(e.target.value)}
                   placeholder={
-                    schoolOption === '其他'
+                    !isSchoolExpertTab && schoolOption === '其他'
                       ? '请输入企业/科研院所完整名称'
                       : '例如：网络空间安全学院 · 系统安全实验室'
                   }
@@ -1220,12 +1462,12 @@ export const FrontendExpertCertificationTab: React.FC<FrontendExpertCertificatio
                 />
               </div>
 
-              {/* 6. 证明材料：[ 上传附件 ]（最多不超过10个，样式与学生/教师认证一致） */}
+              {/* 6. 证明材料：[ 上传附件 ]（非必填，最多不超过10个） */}
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  证明材料 <span className="text-red-500">*</span>
+                  证明材料
                   <span className="text-slate-400 font-normal ml-1">
-                    （职称证书、专家聘书或在职证明等证明材料，仅用于审核）
+                    （选填：职称证书、专家聘书或在职证明等辅助审核材料）
                   </span>
                 </label>
                 <div className="p-4 rounded-xl border border-dashed border-slate-300 bg-slate-50/70 space-y-3">
@@ -1285,7 +1527,7 @@ export const FrontendExpertCertificationTab: React.FC<FrontendExpertCertificatio
                           <div className="flex items-center gap-2 shrink-0">
                             <button
                               type="button"
-                              onClick={() => setPreviewAttachment(att)}
+                              onClick={() => handlePreviewAttachment(att)}
                               className="text-[#0284C7] hover:underline font-semibold cursor-pointer"
                             >
                               预览
@@ -1350,11 +1592,26 @@ export const FrontendExpertCertificationTab: React.FC<FrontendExpertCertificatio
               </button>
             </div>
             <div className="p-6 bg-slate-100 flex flex-col items-center justify-center min-h-[360px]">
-              {['jpg', 'jpeg', 'png', 'image'].includes((previewAttachment.fileType || '').toLowerCase()) ||
-              /\.(jpg|jpeg|png)$/i.test(previewAttachment.name) ||
-              previewAttachment.url.includes('unsplash.com') ? (
+              {getAttachmentPreviewCategory(
+                previewAttachment.name,
+                previewAttachment.fileType && previewAttachment.fileType !== 'image'
+                  ? previewAttachment.fileType
+                  : undefined
+              ) === 'image' ? (
                 <img
-                  src={previewAttachment.url}
+                  src={
+                    previewAttachment.url ||
+                    buildMockPreviewImageDataUrl({
+                      name: previewAttachment.name,
+                      sizeLabel: previewAttachment.size,
+                      university: formatExpertAffiliation(
+                        expertState.schoolOption || boundTeacherUniversity,
+                        expertState.organization || ''
+                      ),
+                      teamName: user.name || user.username,
+                      kind: 'proof_document',
+                    })
+                  }
                   alt={previewAttachment.name}
                   className="max-h-[420px] rounded-xl border border-slate-200 shadow-sm object-contain bg-white"
                 />
@@ -1367,12 +1624,25 @@ export const FrontendExpertCertificationTab: React.FC<FrontendExpertCertificatio
                   <div className="text-xs text-slate-500">
                     文件类型：{(previewAttachment.fileType || '文档附件').toUpperCase()} · 大小：{previewAttachment.size}
                   </div>
+                  {getAttachmentPreviewCategory(
+                    previewAttachment.name,
+                    previewAttachment.fileType && previewAttachment.fileType !== 'image'
+                      ? previewAttachment.fileType
+                      : undefined
+                  ) === 'document' && (
+                    <button
+                      type="button"
+                      onClick={() => handlePreviewAttachment(previewAttachment)}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold cursor-pointer"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      <span>新窗口打开预览</span>
+                    </button>
+                  )}
                 </div>
               )}
               <p className="text-xs text-slate-500 mt-3">
-                {previewAttachment.fileType === 'pdf'
-                  ? 'PDF 证明材料在线预览（仅限认证核验使用）'
-                  : '证明材料预览（仅限认证核验使用）'}
+                证明材料预览（仅限认证核验使用）
               </p>
             </div>
           </div>

@@ -20,12 +20,14 @@ import {
   Shield,
   CheckSquare,
   Square,
-  Users,
   Sparkles,
   Loader2,
   Play,
   ClipboardCheck,
   EyeOff,
+  ExternalLink,
+  History,
+  FileCheck2,
 } from 'lucide-react';
 import {
   computeCompetitionStatus,
@@ -36,11 +38,18 @@ import {
   WORKS_PROPOSITION_DIRECTIONS,
   DEFAULT_WORKS_SCORING_DIMENSIONS,
   formatWorksTrackLabel,
+  getLatestWorksVersion,
   type WorksRegistrationConfig,
   type WorksTeamRecord,
   type WorksAttachmentItem,
   type WorksExpertScoreRecord,
 } from '../data/worksCompetitionData';
+import {
+  getAttachmentPreviewCategory,
+  buildMockPreviewImageDataUrl,
+  openDocumentPreviewInNewWindow,
+} from '../utils/attachmentPreview';
+import type { BackendAdminRoleType } from './AdminRegistrationManagement';
 
 interface AdminWorksReviewManagementProps {
   reviewStage: 'school' | 'prelim';
@@ -48,6 +57,7 @@ interface AdminWorksReviewManagementProps {
   worksConfigs: WorksRegistrationConfig[];
   worksTeams: WorksTeamRecord[];
   onUpdateWorksTeams: React.Dispatch<React.SetStateAction<WorksTeamRecord[]>>;
+  adminRole?: BackendAdminRoleType;
   adminName: string;
   adminInstitutionName: string;
   onToast?: (msg: string) => void;
@@ -55,45 +65,98 @@ interface AdminWorksReviewManagementProps {
 
 const PLATFORM_REF_TIME = '2026-10-28 12:00:00';
 
-/** 生成盲评队伍编号（开启盲评时替代真实队伍名称展示） */
-function getBlindTeamCode(team: WorksTeamRecord, stage: 'school' | 'prelim', idx: number): string {
-  const prefix = stage === 'school' ? 'SCH' : 'PRE';
-  const hashNum = Math.abs(
-    team.id.split('').reduce((acc, ch) => acc * 31 + ch.charCodeAt(0), 7) % 900
-  );
-  const seq = String(idx + 1).padStart(2, '0');
-  return `${prefix}-2026-${seq}${String(hashNum + 100).slice(0, 3)}`;
+const PROGRESS_WIDTH_CLASSES = [
+  'w-0',
+  'w-[10%]',
+  'w-[20%]',
+  'w-[30%]',
+  'w-[40%]',
+  'w-[50%]',
+  'w-[60%]',
+  'w-[70%]',
+  'w-[80%]',
+  'w-[90%]',
+  'w-full',
+] as const;
+
+function getProgressWidthClass(pct: number): string {
+  const clamped = Math.max(0, Math.min(100, pct));
+  if (clamped === 0) return PROGRESS_WIDTH_CLASSES[0];
+  const idx = Math.min(10, Math.max(1, Math.round(clamped / 10)));
+  return PROGRESS_WIDTH_CLASSES[idx];
 }
 
-/** 获取某队伍在当前评审轮次的评委记录与评审状态 */
+function normalizeReviewerName(name: string): string {
+  return name.replace(/（.*?）/g, '').replace(/\s+(教授|副教授|研究员|高级工程师).*$/, '').trim();
+}
+
+/** 获取某队伍在当前评审轮次的评委记录与评审状态（优先匹配当前登录评审人） */
 function resolveTeamStageReview(
   team: WorksTeamRecord,
-  stage: 'school' | 'prelim'
+  stage: 'school' | 'prelim',
+  reviewerName?: string
 ): {
   isScored: boolean;
   hasDraft: boolean;
   displayScore: number | null;
   targetSlot: WorksExpertScoreRecord | null;
+  pendingSlots: WorksExpertScoreRecord[];
 } {
   const list = stage === 'school' ? team.schoolAssignedExperts : team.prelimAssignedExperts;
   if (!list || list.length === 0) {
-    return { isScored: false, hasDraft: false, displayScore: null, targetSlot: null };
+    return {
+      isScored: false,
+      hasDraft: false,
+      displayScore: null,
+      targetSlot: null,
+      pendingSlots: [],
+    };
   }
-  // 优先找待评槽位（供当前专家评分）；若全部已评，则视为已评态
-  const pendingSlot = list.find((e) => e.status === 'pending');
-  if (pendingSlot) {
+
+  const cleanReviewer = reviewerName ? normalizeReviewerName(reviewerName) : '';
+  const matchedOwnSlot = cleanReviewer
+    ? list.find((e) => {
+        const cleanExp = normalizeReviewerName(e.expertName);
+        return cleanExp === cleanReviewer || e.expertName.includes(cleanReviewer);
+      })
+    : undefined;
+
+  if (matchedOwnSlot) {
     const hasDraft = Boolean(
-      (pendingSlot.draftScoresByDimension &&
-        Object.keys(pendingSlot.draftScoresByDimension).length > 0) ||
-        (pendingSlot.draftComment && pendingSlot.draftComment.trim().length > 0)
+      matchedOwnSlot.status === 'pending' &&
+        ((matchedOwnSlot.draftScoresByDimension &&
+          Object.keys(matchedOwnSlot.draftScoresByDimension).length > 0) ||
+          (matchedOwnSlot.draftComment && matchedOwnSlot.draftComment.trim().length > 0))
+    );
+    return {
+      isScored: matchedOwnSlot.status === 'scored',
+      hasDraft,
+      displayScore:
+        matchedOwnSlot.status === 'scored' && typeof matchedOwnSlot.totalScore === 'number'
+          ? matchedOwnSlot.totalScore
+          : null,
+      targetSlot: matchedOwnSlot,
+      pendingSlots: matchedOwnSlot.status === 'pending' ? [matchedOwnSlot] : [],
+    };
+  }
+
+  const pendingSlots = list.filter((e) => e.status === 'pending');
+  if (pendingSlots.length > 0) {
+    const firstPending = pendingSlots[0];
+    const hasDraft = Boolean(
+      (firstPending.draftScoresByDimension &&
+        Object.keys(firstPending.draftScoresByDimension).length > 0) ||
+        (firstPending.draftComment && firstPending.draftComment.trim().length > 0)
     );
     return {
       isScored: false,
       hasDraft,
       displayScore: null,
-      targetSlot: pendingSlot,
+      targetSlot: firstPending,
+      pendingSlots,
     };
   }
+
   const scoredSlots = list.filter(
     (e) => e.status === 'scored' && typeof e.totalScore === 'number'
   );
@@ -110,6 +173,7 @@ function resolveTeamStageReview(
     hasDraft: false,
     displayScore: avg,
     targetSlot: scoredSlots[scoredSlots.length - 1] || list[0],
+    pendingSlots: [],
   };
 }
 
@@ -119,6 +183,7 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
   worksConfigs,
   worksTeams,
   onUpdateWorksTeams,
+  adminRole = 'school_admin',
   adminName,
   adminInstitutionName,
   onToast,
@@ -141,12 +206,11 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
     'all'
   );
 
-  // 二级页面筛选、勾选与盲评预览开关
+  // 二级页面筛选与勾选
   const [teamSearchKw, setTeamSearchKw] = useState('');
   const [directionFilter, setDirectionFilter] = useState<string>('all');
   const [reviewStatusFilter, setReviewStatusFilter] = useState<'all' | 'pending' | 'scored'>('all');
   const [selectedTeamIds, setSelectedTeamIds] = useState<string[]>([]);
-  const [blindReviewOverride, setBlindReviewOverride] = useState<boolean | null>(null);
 
   // 异步打包导出任务提示条
   const [exportJob, setExportJob] = useState<{
@@ -156,21 +220,21 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
     count: number;
   } | null>(null);
 
-  // 查看作品详情（只读弹窗）
-  const [detailTeam, setDetailTeam] = useState<{ team: WorksTeamRecord; blindCode: string } | null>(
-    null
-  );
+  // 查看作品详情（只读弹窗，隐藏全部队伍信息）
+  const [detailTeam, setDetailTeam] = useState<WorksTeamRecord | null>(null);
+  const [detailHistoryOpen, setDetailHistoryOpen] = useState(false);
 
   // 附件在线预览（防截屏水印弹窗）
   const [previewFileModal, setPreviewFileModal] = useState<{
     file: WorksAttachmentItem;
-    workTitle: string;
+    team: WorksTeamRecord;
   } | null>(null);
 
   // 评分弹窗（核心交互）
   const [scoringModalTarget, setScoringModalTarget] = useState<{
     team: WorksTeamRecord;
-    blindCode: string;
+    targetExpertId?: string;
+    targetExpertName?: string;
     isReadOnly: boolean;
     isDeadlinePassed: boolean;
     deadline: string;
@@ -187,12 +251,18 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
     if (onToast) onToast(msg);
   };
 
-  // 获取某个赛事在当前评审阶段（校内看本校 / 初赛看全国）对应的作品集合
+  // 获取某个赛事在当前评审阶段（校内按角色作用域看本校或全校 / 初赛看全国）对应的作品集合
   const getStageTeamsForEvent = (eventId: string): WorksTeamRecord[] => {
     return worksTeams.filter((team) => {
       if (team.competitionId !== eventId) return false;
       if (isSchoolStage) {
-        if (team.university !== adminInstitutionName) return false;
+        if (
+          adminRole !== 'super_admin' &&
+          adminRole !== 'secretariat_admin' &&
+          team.university !== adminInstitutionName
+        ) {
+          return false;
+        }
         return (
           team.status === 'school_reviewing' ||
           team.schoolAssignedExperts.length > 0
@@ -212,6 +282,9 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
   // 一级页面：赛事维度汇总行
   const competitionRows = useMemo(() => {
     return worksConfigs
+      .filter((cfg) =>
+        isSchoolStage ? (cfg.hasSchoolReviewStage ?? cfg.enableSchoolReview) : true
+      )
       .map((cfg) => {
         const comp = competitions.find((c) => c.id === cfg.eventId);
         if (!comp) return null;
@@ -227,7 +300,7 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
         let scoredCount = 0;
         let pendingCount = 0;
         stageTeams.forEach((t) => {
-          const st = resolveTeamStageReview(t, reviewStage);
+          const st = resolveTeamStageReview(t, reviewStage, adminName);
           if (st.isScored) scoredCount += 1;
           else pendingCount += 1;
         });
@@ -259,6 +332,8 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
     competitions,
     worksTeams,
     reviewStage,
+    adminRole,
+    adminName,
     adminInstitutionName,
     compSearchKw,
     compStatusFilter,
@@ -268,12 +343,6 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
     () => competitionRows.find((r) => r.config.eventId === selectedEventId) || null,
     [competitionRows, selectedEventId]
   );
-
-  // 当前赛事是否开启盲评
-  const isBlindReviewActive = useMemo(() => {
-    if (blindReviewOverride !== null) return blindReviewOverride;
-    return Boolean(activeEventRow?.config.enableBlindReview);
-  }, [blindReviewOverride, activeEventRow]);
 
   // 当前赛事评分维度模板
   const activeDimensions = useMemo(() => {
@@ -291,22 +360,18 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
     [activeDimensions]
   );
 
-  // 二级页面：过滤后的待评作品列表
+  // 二级页面：过滤后的待评作品列表（严格隐藏队伍信息，仅按作品名称等检索）
   const filteredStageWorks = useMemo(() => {
     if (!activeEventRow) return [];
     return activeEventRow.teams
-      .map((team, idx) => {
-        const review = resolveTeamStageReview(team, reviewStage);
-        const blindCode = getBlindTeamCode(team, reviewStage, idx);
-        return { team, review, blindCode };
+      .map((team) => {
+        const review = resolveTeamStageReview(team, reviewStage, adminName);
+        return { team, review };
       })
-      .filter(({ team, review, blindCode }) => {
+      .filter(({ team, review }) => {
         if (teamSearchKw.trim()) {
           const kw = teamSearchKw.trim().toLowerCase();
-          const matchTeam = team.teamName.toLowerCase().includes(kw);
-          const matchCode = blindCode.toLowerCase().includes(kw);
-          const matchTitle = team.workTitle.toLowerCase().includes(kw);
-          if (!matchTeam && !matchCode && !matchTitle) return false;
+          if (!team.workTitle.toLowerCase().includes(kw)) return false;
         }
         if (directionFilter !== 'all') {
           const teamDir =
@@ -320,6 +385,7 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
   }, [
     activeEventRow,
     reviewStage,
+    adminName,
     teamSearchKw,
     directionFilter,
     reviewStatusFilter,
@@ -353,8 +419,8 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
 
     const modeDesc =
       selectedTeamIds.length > 0
-        ? `已勾选的 ${targets.length} 支队伍作品包`
-        : `当前筛选条件下的全部 ${targets.length} 支队伍作品包`;
+        ? `已勾选的 ${targets.length} 件作品附件包`
+        : `当前筛选条件下的全部 ${targets.length} 件作品附件包`;
 
     setExportJob({
       status: 'packing',
@@ -371,20 +437,19 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
       const manifestLines = [
         `赛事名称：${activeEventRow.competition.title}`,
         `评审阶段：${stageLabel}`,
-        `盲评状态：${isBlindReviewActive ? '已开启盲评脱敏' : '未开启盲评'}`,
+        `隐私保护：评审端已屏蔽全部参赛队伍信息`,
         `导出范围：${modeDesc}`,
         `导出时间：2026-10-28 16:10:00`,
         '------------------------------------------------------------',
-        ...targets.map(({ team, blindCode, review }, i) => {
-          const teamLabel = isBlindReviewActive ? blindCode : `${team.teamName}（${team.university}）`;
+        ...targets.map(({ team, review }, i) => {
           const files = team.attachments.map((a) => `${a.name} [${a.sizeLabel}]`).join('；');
-          return `${i + 1}. 队伍：${teamLabel}\n   作品名称：${team.workTitle}\n   赛道方向：${formatWorksTrackLabel(team)}\n   评审状态：${
+          return `${i + 1}. 作品名称：${team.workTitle}\n   赛道方向：${formatWorksTrackLabel(team)}\n   评审状态：${
             review.isScored ? `已评（${review.displayScore} 分）` : '未评'
           }\n   包含附件：${files || '无'}`;
         }),
       ];
       triggerTextFileDownload(
-        `${stageLabel}_作品导出打包清单_${targets.length}支队伍.txt`,
+        `${stageLabel}_作品导出打包清单_${targets.length}件作品.txt`,
         manifestLines.join('\n')
       );
       setExportJob({
@@ -398,19 +463,18 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
     }, 1000);
   };
 
-  // 单队【打包下载】
-  const handleDownloadSingleTeamBundle = (team: WorksTeamRecord, blindCode: string) => {
-    const label = isBlindReviewActive ? blindCode : team.teamName;
+  // 单件作品【打包下载】
+  const handleDownloadSingleTeamBundle = (team: WorksTeamRecord) => {
+    const safeTitle = team.workTitle.slice(0, 24).replace(/[\\/:*?"<>|]/g, '_');
     const content = [
       `作品打包清单（${stageLabel}）`,
-      `队伍标识：${label}`,
       `作品名称：${team.workTitle}`,
       `赛道方向：${formatWorksTrackLabel(team)}`,
       '附件列表：',
       ...team.attachments.map((a, i) => `${i + 1}. [${a.slot}] ${a.name} (${a.sizeLabel})`),
     ].join('\n');
-    triggerTextFileDownload(`${label}_${team.workTitle.slice(0, 18)}_作品附件包.txt`, content);
-    notify(`已开始打包下载【${label}】的全部作品附件（共 ${team.attachments.length} 个文件）`);
+    triggerTextFileDownload(`${safeTitle}_作品附件包.txt`, content);
+    notify(`已开始打包下载《${team.workTitle}》的全部作品附件（共 ${team.attachments.length} 个文件）`);
   };
 
   // 单文件下载
@@ -442,13 +506,13 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
   };
 
   // 打开【评分】弹窗
-  const handleOpenScoringModal = (team: WorksTeamRecord, blindCode: string) => {
+  const handleOpenScoringModal = (team: WorksTeamRecord) => {
     if (!activeEventRow) return;
     if (!activeEventRow.isStageReviewOpen) {
       notify(`${stageLabel}开关当前处于关闭状态，无法开展${stageLabel}评分操作！`);
       return;
     }
-    const review = resolveTeamStageReview(team, reviewStage);
+    const review = resolveTeamStageReview(team, reviewStage, adminName);
     const initialScores: Record<string, string> = {};
 
     if (review.isScored && review.targetSlot) {
@@ -475,7 +539,8 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
     setConfirmSubmitStep(false);
     setScoringModalTarget({
       team,
-      blindCode,
+      targetExpertId: review.targetSlot?.expertId,
+      targetExpertName: review.targetSlot?.expertName,
       isReadOnly: review.isScored,
       isDeadlinePassed: activeEventRow.isDeadlinePassed,
       deadline: activeEventRow.deadline,
@@ -529,11 +594,15 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
         if (team.id !== scoringModalTarget.team.id) return team;
         const fieldKey = isSchoolStage ? 'schoolAssignedExperts' : 'prelimAssignedExperts';
         const list = [...team[fieldKey]];
-        const pendingIdx = list.findIndex((e) => e.status === 'pending');
+        const targetIdx = scoringModalTarget.targetExpertId
+          ? list.findIndex(
+              (e) => e.expertId === scoringModalTarget.targetExpertId && e.status === 'pending'
+            )
+          : list.findIndex((e) => e.status === 'pending');
 
-        if (pendingIdx !== -1) {
-          list[pendingIdx] = {
-            ...list[pendingIdx],
+        if (targetIdx !== -1) {
+          list[targetIdx] = {
+            ...list[targetIdx],
             draftScoresByDimension: parsed,
             draftComment: scoreComment.trim(),
             draftSavedAt: nowTime,
@@ -557,9 +626,7 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
 
     setScoringModalTarget(null);
     notify(
-      `已暂存【${
-        isBlindReviewActive ? scoringModalTarget.blindCode : scoringModalTarget.team.teamName
-      }】的评分草稿，当前评审状态仍为「未评」。`
+      `已暂存《${scoringModalTarget.team.workTitle}》的评分草稿，当前评审状态仍为「未评」。`
     );
   };
 
@@ -589,11 +656,15 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
         if (team.id !== scoringModalTarget.team.id) return team;
         const fieldKey = isSchoolStage ? 'schoolAssignedExperts' : 'prelimAssignedExperts';
         const list = [...team[fieldKey]];
-        const pendingIdx = list.findIndex((e) => e.status === 'pending');
+        const targetIdx = scoringModalTarget.targetExpertId
+          ? list.findIndex(
+              (e) => e.expertId === scoringModalTarget.targetExpertId && e.status === 'pending'
+            )
+          : list.findIndex((e) => e.status === 'pending');
 
-        if (pendingIdx !== -1) {
-          list[pendingIdx] = {
-            ...list[pendingIdx],
+        if (targetIdx !== -1) {
+          list[targetIdx] = {
+            ...list[targetIdx],
             status: 'scored',
             scoresByDimension: parsed,
             totalScore: finalTotal,
@@ -672,7 +743,11 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
               <div className="flex items-center gap-2">
                 <h2 className="text-lg font-extrabold text-slate-900">作品评审 · {stageLabel}</h2>
                 <span className="px-2.5 py-0.5 rounded-md bg-sky-50 border border-sky-200 text-[#0284C7] text-xs font-bold">
-                  {isSchoolStage ? `数据源：本校（${adminInstitutionName}）` : '数据源：全国入围作品'}
+                  {isSchoolStage
+                    ? adminRole === 'super_admin' || adminRole === 'secretariat_admin'
+                      ? '数据源：全国各高校校内评审'
+                      : `数据源：本校（${adminInstitutionName}）`
+                    : '数据源：全国入围作品'}
                 </span>
               </div>
               <p className="text-xs text-slate-500 mt-0.5">
@@ -826,8 +901,9 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
                           </div>
                           <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
                             <div
-                              className="h-full bg-[#0284C7] rounded-full transition-all"
-                              style={{ width: `${pct}%` }}
+                              className={`h-full bg-[#0284C7] rounded-full transition-all ${getProgressWidthClass(
+                                pct
+                              )}`}
                             />
                           </div>
                         </td>
@@ -850,7 +926,6 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
                               setTeamSearchKw('');
                               setDirectionFilter('all');
                               setReviewStatusFilter('all');
-                              setBlindReviewOverride(null);
                             }}
                             className={`px-4 py-2 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition-colors ${
                               row.isStageReviewOpen
@@ -924,22 +999,8 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
             </div>
           </div>
 
-          {/* 顶部操作栏：盲评模式切换（便于预览）+ 【导出作品】异步打包下载 */}
+          {/* 顶部操作栏：【导出作品】异步打包下载 */}
           <div className="flex flex-wrap items-center gap-2.5">
-            <button
-              type="button"
-              onClick={() => setBlindReviewOverride(!isBlindReviewActive)}
-              className={`px-3 py-2 rounded-lg border text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors ${
-                isBlindReviewActive
-                  ? 'bg-indigo-50 border-indigo-200 text-indigo-700'
-                  : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
-              }`}
-              title="切换预览盲评脱敏（隐藏队伍名称显示编号）效果"
-            >
-              <EyeOff className="w-3.5 h-3.5" />
-              <span>{isBlindReviewActive ? '盲评已开启（显示编号）' : '盲评已关闭（实名）'}</span>
-            </button>
-
             <button
               type="button"
               onClick={handleAsyncExportWorks}
@@ -954,8 +1015,8 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
               <span>
                 导出作品
                 {selectedTeamIds.length > 0
-                  ? `（已选 ${selectedTeamIds.length} 队）`
-                  : `（当前筛选 ${filteredStageWorks.length} 队）`}
+                  ? `（已选 ${selectedTeamIds.length} 件）`
+                  : `（当前筛选 ${filteredStageWorks.length} 件）`}
               </span>
             </button>
           </div>
@@ -987,8 +1048,9 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
             </div>
             <div className="w-full h-1.5 bg-sky-100 rounded-full overflow-hidden">
               <div
-                className="h-full bg-[#0284C7] transition-all duration-300"
-                style={{ width: `${exportJob.progress}%` }}
+                className={`h-full bg-[#0284C7] transition-all duration-300 ${getProgressWidthClass(
+                  exportJob.progress
+                )}`}
               />
             </div>
           </div>
@@ -1011,19 +1073,17 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
         </div>
       )}
 
-      {/* 筛选区：队伍名称、作品方向、评审状态（未评/已评） */}
+      {/* 筛选区：作品名称、作品方向、评审状态（未评/已评） */}
       <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-2xs grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
         <div className="md:col-span-4">
-          <label className="block text-[11px] font-bold text-slate-600 mb-1">
-            {isBlindReviewActive ? '队伍编号 / 作品名称' : '队伍名称 / 作品名称'}
-          </label>
+          <label className="block text-[11px] font-bold text-slate-600 mb-1">作品名称</label>
           <div className="relative">
             <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={teamSearchKw}
               onChange={(e) => setTeamSearchKw(e.target.value)}
-              placeholder={isBlindReviewActive ? '输入盲评编号或作品名搜索' : '输入队伍名称或作品名搜索'}
+              placeholder="输入作品名称关键词搜索"
               className="w-full pl-8 pr-3 py-2 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-800 focus:border-[#0284C7] focus:bg-white focus:outline-none"
             />
           </div>
@@ -1037,7 +1097,11 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
             className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-800 focus:border-[#0284C7] focus:outline-none cursor-pointer"
           >
             <option value="all">全部作品方向</option>
-            {WORKS_PROPOSITION_DIRECTIONS.map((dir) => (
+            {(activeEventRow.config.propositionDirections &&
+            activeEventRow.config.propositionDirections.length > 0
+              ? activeEventRow.config.propositionDirections
+              : WORKS_PROPOSITION_DIRECTIONS
+            ).map((dir) => (
               <option key={dir} value={dir}>
                 {dir}
               </option>
@@ -1095,9 +1159,6 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
                     )}
                   </button>
                 </th>
-                <th className="py-3.5 px-4">
-                  {isBlindReviewActive ? '队伍编号（盲评）' : '队伍名称'}
-                </th>
                 <th className="py-3.5 px-4">所选赛道</th>
                 <th className="py-3.5 px-4">作品方向</th>
                 <th className="py-3.5 px-4">作品名称</th>
@@ -1109,12 +1170,12 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
             <tbody className="divide-y divide-slate-100 text-xs">
               {filteredStageWorks.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-14 text-center text-slate-400">
+                  <td colSpan={7} className="py-14 text-center text-slate-400">
                     当前筛选条件下暂无待评作品数据
                   </td>
                 </tr>
               ) : (
-                filteredStageWorks.map(({ team, review, blindCode }) => {
+                filteredStageWorks.map(({ team, review }) => {
                   const isChecked = selectedTeamIds.includes(team.id);
                   return (
                     <tr
@@ -1136,22 +1197,6 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
                           )}
                         </button>
                       </td>
-                      <td className="py-3.5 px-4">
-                        {isBlindReviewActive ? (
-                          <div className="flex items-center gap-1.5">
-                            <span className="font-mono font-extrabold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded">
-                              {blindCode}
-                            </span>
-                          </div>
-                        ) : (
-                          <div>
-                            <div className="font-bold text-slate-900">{team.teamName}</div>
-                            <div className="text-[11px] text-slate-400 mt-0.5">
-                              {team.university}
-                            </div>
-                          </div>
-                        )}
-                      </td>
                       <td className="py-3.5 px-4 whitespace-nowrap">
                         <span
                           className={`inline-flex px-2 py-0.5 rounded font-bold border ${
@@ -1164,11 +1209,18 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
                         </span>
                       </td>
                       <td className="py-3.5 px-4 text-slate-700 font-semibold">
-                        {team.trackType === '自由作品赛'
-                          ? '自由作品赛（自主选题）'
-                          : team.propositionDirection || '—'}
+                        <div>
+                          {team.trackType === '自由作品赛'
+                            ? '自由作品赛（自主选题）'
+                            : team.propositionDirection || '—'}
+                        </div>
+                        {team.trackType === '自由作品赛' && team.freeTrackKeyword?.primary && (
+                          <div className="text-[11px] font-normal text-purple-700 mt-0.5">
+                            {team.freeTrackKeyword.primary} / {team.freeTrackKeyword.secondary}
+                          </div>
+                        )}
                       </td>
-                      <td className="py-3.5 px-4 max-w-[280px]">
+                      <td className="py-3.5 px-4 max-w-[300px]">
                         <div className="font-bold text-slate-900 line-clamp-2 leading-snug">
                           {team.workTitle}
                         </div>
@@ -1202,7 +1254,7 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
                         <div className="inline-flex items-center gap-1.5">
                           <button
                             type="button"
-                            onClick={() => setDetailTeam({ team, blindCode })}
+                            onClick={() => setDetailTeam(team)}
                             className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-bold inline-flex items-center gap-1 cursor-pointer"
                           >
                             <Eye className="w-3.5 h-3.5 text-slate-500" />
@@ -1210,7 +1262,7 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
                           </button>
                           <button
                             type="button"
-                            onClick={() => handleDownloadSingleTeamBundle(team, blindCode)}
+                            onClick={() => handleDownloadSingleTeamBundle(team)}
                             className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-sky-50 hover:text-[#0284C7] text-slate-700 font-bold inline-flex items-center gap-1 cursor-pointer"
                           >
                             <Download className="w-3.5 h-3.5" />
@@ -1219,7 +1271,7 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
                           <button
                             type="button"
                             disabled={!activeEventRow.isStageReviewOpen}
-                            onClick={() => handleOpenScoringModal(team, blindCode)}
+                            onClick={() => handleOpenScoringModal(team)}
                             title={
                               activeEventRow.isStageReviewOpen
                                 ? undefined
@@ -1252,7 +1304,7 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
       </div>
 
       {/* =====================================================================
-          弹窗一：查看作品详情（只读弹窗）
+          弹窗一：查看作品详情（只读弹窗，严格屏蔽队伍信息）
          ===================================================================== */}
       {detailTeam && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
@@ -1264,7 +1316,7 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
                     只读详情
                   </span>
                   <h3 className="text-base font-extrabold text-slate-900 truncate">
-                    {detailTeam.team.workTitle}
+                    {detailTeam.workTitle}
                   </h3>
                 </div>
                 <p className="text-xs text-slate-500 mt-0.5">
@@ -1273,7 +1325,10 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
               </div>
               <button
                 type="button"
-                onClick={() => setDetailTeam(null)}
+                onClick={() => {
+                  setDetailTeam(null);
+                  setDetailHistoryOpen(false);
+                }}
                 className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200 cursor-pointer"
               >
                 <X className="w-5 h-5" />
@@ -1281,109 +1336,94 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
             </div>
 
             <div className="p-6 space-y-6 overflow-y-auto flex-1 text-xs">
-              {/* 1. 队伍信息 */}
-              <div className="space-y-3">
-                <div className="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
-                  <Users className="w-4 h-4 text-[#0284C7]" />
-                  <span>队伍信息</span>
-                  {isBlindReviewActive && (
-                    <span className="ml-1 px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 text-[11px] font-bold">
-                      盲评保护模式：已隐藏敏感院校/队伍实名
-                    </span>
-                  )}
-                </div>
+              {/* 1. 作品信息 */}
+              {(() => {
+                const latestVer = getLatestWorksVersion(detailTeam);
+                return (
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
+                        <Sparkles className="w-4 h-4 text-[#0284C7]" />
+                        <span>作品信息</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setDetailHistoryOpen(true)}
+                        className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <History className="w-3.5 h-3.5 text-[#0284C7]" />
+                        <span>修改记录（{detailTeam.versions.length}）</span>
+                      </button>
+                    </div>
 
-                <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                  <div>
-                    <span className="text-slate-500">队伍名称：</span>
-                    <span className="font-bold text-slate-900">
-                      {isBlindReviewActive
-                        ? `${detailTeam.blindCode}（盲评隐藏队名）`
-                        : detailTeam.team.teamName}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-slate-500">所属学校：</span>
-                    <span className="font-bold text-slate-900">
-                      {isBlindReviewActive ? '盲评隐藏院校' : detailTeam.team.university}
-                    </span>
-                  </div>
-                  <div className="sm:col-span-2">
-                    <span className="text-slate-500">团队成员：</span>
-                    <span className="font-semibold text-slate-800">
-                      {isBlindReviewActive
-                        ? `共 ${
-                            1 +
-                            detailTeam.team.members.filter((m) => m.role === 'member').length
-                          } 名参赛成员（盲评脱敏）`
-                        : [
-                            `${detailTeam.team.captainName}（队长）`,
-                            ...detailTeam.team.members
-                              .filter((m) => m.role === 'member')
-                              .map((m) => m.name),
-                          ].join('、')}
-                    </span>
-                  </div>
-                  <div className="sm:col-span-2">
-                    <span className="text-slate-500">指导教师：</span>
-                    <span className="font-semibold text-slate-800">
-                      {isBlindReviewActive
-                        ? detailTeam.team.members.some((m) => m.role === 'advisor')
-                          ? '已配备指导教师（盲评脱敏）'
-                          : '无'
-                        : detailTeam.team.members
-                            .filter((m) => m.role === 'advisor')
-                            .map((m) => m.name)
-                            .join('、') || '无'}
-                    </span>
-                  </div>
-                  <div className="sm:col-span-2">
-                    <div className="text-slate-500 mb-1">队员及分工：</div>
-                    <div className="p-3 rounded-lg bg-white border border-slate-200 text-slate-700 leading-relaxed">
-                      {detailTeam.team.memberDivisionText || '—'}
+                    <div className="rounded-xl bg-sky-50/70 border border-sky-200 px-4 py-3 grid grid-cols-1 sm:grid-cols-4 gap-2.5 text-[11px]">
+                      <div>
+                        <span className="text-slate-500 block">当前版本</span>
+                        <span className="font-mono-num font-extrabold text-[#0369A1]">
+                          {latestVer?.version || 'V1.0'}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 block">作品提交编号</span>
+                        <span className="font-mono-num font-bold text-slate-900 break-all">
+                          {latestVer?.submissionCode || '—'}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 block">最新提交时间戳</span>
+                        <span className="font-mono-num font-bold text-slate-800">
+                          {latestVer?.submittedAt || detailTeam.submittedAt || '—'}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 block">电子回执编号</span>
+                        <span className="font-mono-num font-bold text-emerald-700 break-all">
+                          {latestVer?.receiptNo || '—'}
+                        </span>
+                      </div>
                     </div>
-                  </div>
-                </div>
-              </div>
 
-              {/* 2. 作品信息 */}
-              <div className="space-y-3">
-                <div className="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
-                  <Sparkles className="w-4 h-4 text-[#0284C7]" />
-                  <span>作品信息</span>
-                </div>
+                    <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-3">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <span className="text-slate-500">所选赛道：</span>
+                          <span className="font-bold text-[#0284C7]">{detailTeam.trackType}</span>
+                        </div>
+                        <div>
+                          <span className="text-slate-500">作品方向：</span>
+                          <span className="font-bold text-slate-900">
+                            {detailTeam.trackType === '自由作品赛'
+                              ? '自由作品赛（自主选题）'
+                              : detailTeam.propositionDirection || '—'}
+                          </span>
+                        </div>
+                        {detailTeam.trackType === '自由作品赛' && detailTeam.freeTrackKeyword?.primary && (
+                          <div className="sm:col-span-2">
+                            <span className="text-slate-500">技术领域关键词：</span>
+                            <span className="font-bold text-purple-700">
+                              {detailTeam.freeTrackKeyword.primary} / {detailTeam.freeTrackKeyword.secondary}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                      <div>
+                        <div className="text-slate-500 mb-1">作品简介：</div>
+                        <div className="p-3 rounded-lg bg-white border border-slate-200 text-slate-700 leading-relaxed whitespace-pre-line">
+                          {detailTeam.workSummary}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-slate-500 mb-1">核心创新点：</div>
+                        <div className="p-3 rounded-lg bg-white border border-slate-200 text-slate-700 leading-relaxed whitespace-pre-line">
+                          {detailTeam.workInnovation}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
 
-                <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-3">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <span className="text-slate-500">所选赛道：</span>
-                      <span className="font-bold text-[#0284C7]">{detailTeam.team.trackType}</span>
-                    </div>
-                    <div>
-                      <span className="text-slate-500">作品方向：</span>
-                      <span className="font-bold text-slate-900">
-                        {detailTeam.team.trackType === '自由作品赛'
-                          ? '自由作品赛（自主选题）'
-                          : detailTeam.team.propositionDirection || '—'}
-                      </span>
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-slate-500 mb-1">作品简介：</div>
-                    <div className="p-3 rounded-lg bg-white border border-slate-200 text-slate-700 leading-relaxed whitespace-pre-line">
-                      {detailTeam.team.workSummary}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-slate-500 mb-1">核心创新点：</div>
-                    <div className="p-3 rounded-lg bg-white border border-slate-200 text-slate-700 leading-relaxed whitespace-pre-line">
-                      {detailTeam.team.workInnovation}
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* 3. 附件列表（分类展示方案、视频、代码，提供【在线预览(防截屏)】和【单文件下载】） */}
+              {/* 2. 附件列表（分类展示方案、视频、代码，提供【在线预览(防截屏)】和【单文件下载】） */}
               <div className="space-y-3">
                 <div className="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
                   <Paperclip className="w-4 h-4 text-[#0284C7]" />
@@ -1391,7 +1431,7 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
                 </div>
 
                 <div className="space-y-3">
-                  {groupAttachmentsByCategory(detailTeam.team.attachments).map((group) => {
+                  {groupAttachmentsByCategory(detailTeam.attachments).map((group) => {
                     const Icon = group.icon;
                     if (group.items.length === 0) return null;
                     return (
@@ -1425,7 +1465,7 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
                                   onClick={() =>
                                     setPreviewFileModal({
                                       file: att,
-                                      workTitle: detailTeam.team.workTitle,
+                                      team: detailTeam,
                                     })
                                   }
                                   className="px-3 py-1.5 rounded-lg bg-sky-50 hover:bg-sky-100 text-[#0284C7] border border-sky-200 font-bold inline-flex items-center gap-1 cursor-pointer"
@@ -1455,9 +1495,7 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
             <div className="px-6 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-between shrink-0">
               <button
                 type="button"
-                onClick={() =>
-                  handleDownloadSingleTeamBundle(detailTeam.team, detailTeam.blindCode)
-                }
+                onClick={() => handleDownloadSingleTeamBundle(detailTeam)}
                 className="px-4 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" />
@@ -1465,7 +1503,137 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
               </button>
               <button
                 type="button"
-                onClick={() => setDetailTeam(null)}
+                onClick={() => {
+                  setDetailTeam(null);
+                  setDetailHistoryOpen(false);
+                }}
+                className="px-5 py-2 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold cursor-pointer"
+              >
+                关闭
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* =====================================================================
+          弹窗一B：作品版本与修改记录（严格保留盲审脱敏，不展示队伍名称/院校/操作人姓名）
+         ===================================================================== */}
+      {detailTeam && detailHistoryOpen && (
+        <div className="fixed inset-0 z-[65] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-2xl overflow-hidden flex flex-col max-h-[85vh]">
+            <div className="px-6 py-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <FileCheck2 className="w-5 h-5 text-[#0284C7] shrink-0" />
+                <div className="min-w-0">
+                  <h3 className="text-sm font-extrabold text-slate-900 truncate">
+                    作品提交回执与修改记录（{detailTeam.versions.length} 次）
+                  </h3>
+                  <p className="text-[11px] text-slate-500 truncate">
+                    {detailTeam.workTitle} · 盲审模式已自动脱敏队伍与操作人身份
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDetailHistoryOpen(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-6 overflow-y-auto space-y-3 text-xs">
+              {detailTeam.versions.length === 0 ? (
+                <div className="py-10 text-center text-slate-400">暂无正式提交或修改记录</div>
+              ) : (
+                [...detailTeam.versions].reverse().map((v, idx) => (
+                  <div
+                    key={`${v.version}-${v.submittedAt}-${idx}`}
+                    className={`rounded-xl border p-4 space-y-2 ${
+                      idx === 0
+                        ? 'bg-sky-50/70 border-sky-200'
+                        : 'bg-slate-50/70 border-slate-200'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="px-2 py-0.5 rounded bg-[#0284C7] text-white font-mono-num font-bold text-[11px]">
+                          {v.version}
+                        </span>
+                        {idx === 0 && (
+                          <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-700 font-bold text-[10px]">
+                            最新版本
+                          </span>
+                        )}
+                        <span className="font-bold text-slate-900">
+                          {v.actionLabel || '作品提交'}
+                        </span>
+                      </div>
+                      <span className="font-mono-num text-[11px] text-slate-500">
+                        {v.submittedAt}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px] bg-white rounded-lg border border-slate-200/80 px-3 py-2">
+                      <div>
+                        <span className="text-slate-400">提交编号：</span>
+                        <span className="font-mono-num font-bold text-slate-800 break-all">
+                          {v.submissionCode || '—'}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-slate-400">电子回执：</span>
+                        <span className="font-mono-num font-bold text-emerald-700 break-all">
+                          {v.receiptNo || '—'}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-slate-400">操作角色：</span>
+                        <span className="font-semibold text-slate-700">
+                          {v.actionType === 'admin_edit'
+                            ? '组委会管理员'
+                            : '参赛队长（盲审脱敏）'}
+                        </span>
+                      </div>
+                    </div>
+
+                    {v.workTitle && (
+                      <div className="text-[11px] text-slate-700">
+                        <span className="text-slate-400">版本作品名称：</span>
+                        <span className="font-semibold text-slate-900">{v.workTitle}</span>
+                      </div>
+                    )}
+
+                    <div className="text-[11px] text-slate-600 leading-relaxed">
+                      <span className="text-slate-400">变更说明：</span>
+                      {v.changeDetails && v.changeDetails.length > 0
+                        ? v.changeDetails.join('；')
+                        : v.summary}
+                    </div>
+
+                    {v.attachmentNames && v.attachmentNames.length > 0 && (
+                      <div className="text-[11px] text-slate-500 flex flex-wrap gap-1.5 pt-0.5">
+                        <span className="text-slate-400">版本附件：</span>
+                        {v.attachmentNames.map((name, aIdx) => (
+                          <span
+                            key={aIdx}
+                            className="px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-700 font-medium"
+                          >
+                            {name}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className="px-6 py-3.5 bg-slate-50 border-t border-slate-200 flex justify-end shrink-0">
+              <button
+                type="button"
+                onClick={() => setDetailHistoryOpen(false)}
                 className="px-5 py-2 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold cursor-pointer"
               >
                 关闭
@@ -1517,28 +1685,53 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
 
               {/* 分类预览内容 */}
               <div className="relative z-10 w-full max-w-xl bg-white rounded-xl border border-slate-200 shadow-md p-6 space-y-4">
-                {previewFileModal.file.slot === 'demoVideo' ? (
-                  <div className="space-y-3">
-                    <div className="aspect-video rounded-xl bg-slate-900 flex flex-col items-center justify-center text-white relative overflow-hidden">
-                      <div className="w-14 h-14 rounded-full bg-[#0284C7]/90 flex items-center justify-center shadow-lg">
-                        <Play className="w-6 h-6 ml-0.5" />
+                {(() => {
+                  const pFile = previewFileModal.file;
+                  const pTeam = previewFileModal.team;
+                  const category = getAttachmentPreviewCategory(pFile.name, pFile.ext);
+                  const isBlind = Boolean(activeEventRow?.config.enableBlindReview);
+                  const previewMeta = {
+                    name: pFile.name,
+                    ext: pFile.ext,
+                    sizeLabel: pFile.sizeLabel,
+                    uploadedAt: pFile.uploadedAt,
+                    fileUrl: pFile.fileUrl,
+                    teamName: isBlind ? '盲评作品（队伍信息已脱敏）' : pTeam.teamName,
+                    university: isBlind ? '盲评高校（已隐藏）' : pTeam.university,
+                    workTitle: pTeam.workTitle,
+                    workSummary: pTeam.workSummary,
+                    workInnovation: pTeam.workInnovation,
+                    propositionDirection: formatWorksTrackLabel(pTeam),
+                    kind: 'work_attachment' as const,
+                  };
+
+                  if (pFile.slot === 'demoVideo' || category === 'video') {
+                    return (
+                      <div className="space-y-3">
+                        <div className="aspect-video rounded-xl bg-slate-900 flex flex-col items-center justify-center text-white relative overflow-hidden">
+                          <div className="w-14 h-14 rounded-full bg-[#0284C7]/90 flex items-center justify-center shadow-lg">
+                            <Play className="w-6 h-6 ml-0.5" />
+                          </div>
+                          <p className="text-sm font-bold mt-3 px-4 text-center">
+                            {pTeam.workTitle}
+                          </p>
+                          <p className="text-[11px] text-slate-400 mt-1">
+                            安全加密视频流在线播放（已禁用右键另存与画中画）
+                          </p>
+                        </div>
                       </div>
-                      <p className="text-sm font-bold mt-3 px-4 text-center">
-                        {previewFileModal.workTitle}
-                      </p>
-                      <p className="text-[11px] text-slate-400 mt-1">
-                        安全加密视频流在线播放（已禁用右键另存与画中画）
-                      </p>
-                    </div>
-                  </div>
-                ) : previewFileModal.file.slot === 'codePackage' ? (
-                  <div className="space-y-2.5 text-xs">
-                    <div className="font-bold text-slate-900 flex items-center gap-2">
-                      <FileArchive className="w-4 h-4 text-[#0284C7]" />
-                      <span>源码包结构只读预览（{previewFileModal.file.name}）</span>
-                    </div>
-                    <pre className="p-4 rounded-lg bg-slate-900 text-sky-200 font-mono text-[11px] leading-relaxed overflow-x-auto">
-{`├── README.md                  (架构部署与复现说明)
+                    );
+                  }
+
+                  if (pFile.slot === 'codePackage') {
+                    return (
+                      <div className="space-y-2.5 text-xs">
+                        <div className="font-bold text-slate-900 flex items-center gap-2">
+                          <FileArchive className="w-4 h-4 text-[#0284C7]" />
+                          <span>源码包结构只读预览（{pFile.name}）</span>
+                        </div>
+                        <pre className="p-4 rounded-lg bg-slate-900 text-sky-200 font-mono text-[11px] leading-relaxed overflow-x-auto">
+{`├── README.md                  (${pTeam.workTitle} 部署与复现说明)
 ├── docs/
 │   └── architecture.pdf       (系统安全设计方案)
 ├── src/
@@ -1546,32 +1739,66 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
 │   ├── api/gateway.ts         (防护网关入口)
 │   └── eval/benchmark.py      (基准评测脚本)
 └── docker-compose.yml         (一键容器化评测环境)`}
-                    </pre>
-                  </div>
-                ) : (
-                  <div className="space-y-3 text-xs text-slate-700 leading-relaxed">
-                    <div className="border-b border-slate-200 pb-3">
-                      <div className="text-[11px] text-[#0284C7] font-bold">
-                        技术方案在线只读文档预览
+                        </pre>
                       </div>
-                      <h4 className="text-base font-extrabold text-slate-900 mt-1">
-                        {previewFileModal.workTitle}
-                      </h4>
+                    );
+                  }
+
+                  if (category === 'image') {
+                    return (
+                      <div className="space-y-3 text-center">
+                        <img
+                          src={pFile.fileUrl || buildMockPreviewImageDataUrl(previewMeta)}
+                          alt={pFile.name}
+                          className="max-h-[340px] mx-auto rounded-lg border border-slate-200 object-contain bg-slate-50"
+                        />
+                        <div className="text-[11px] text-slate-500">
+                          {pTeam.workTitle} · {pFile.name}（{pFile.sizeLabel}）
+                        </div>
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div className="space-y-3 text-xs text-slate-700 leading-relaxed">
+                      <div className="border-b border-slate-200 pb-3 flex items-start justify-between gap-3">
+                        <div>
+                          <div className="text-[11px] text-[#0284C7] font-bold">
+                            技术方案在线只读文档预览 · {pFile.ext.toUpperCase()}
+                          </div>
+                          <h4 className="text-base font-extrabold text-slate-900 mt-1">
+                            {pTeam.workTitle}
+                          </h4>
+                          <div className="text-[11px] text-slate-500 mt-0.5">
+                            赛道方向：{formatWorksTrackLabel(pTeam)} · 文件大小：{pFile.sizeLabel}
+                          </div>
+                        </div>
+                        {category === 'document' && (
+                          <button
+                            type="button"
+                            onClick={() => openDocumentPreviewInNewWindow(previewMeta)}
+                            className="px-3 py-1.5 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] text-white text-[11px] font-bold inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                            <span>新窗口打开文档</span>
+                          </button>
+                        )}
+                      </div>
+                      <div>
+                        <strong>1. 作品简介：</strong>
+                        <p className="mt-1 text-slate-600 whitespace-pre-line">
+                          {pTeam.workSummary || '暂无作品简介'}
+                        </p>
+                      </div>
+                      <div>
+                        <strong>2. 核心创新点：</strong>
+                        <p className="mt-1 text-slate-600 whitespace-pre-line">
+                          {pTeam.workInnovation || '暂无核心创新点说明'}
+                        </p>
+                      </div>
                     </div>
-                    <p>
-                      <strong>1. 研究背景与安全痛点：</strong>
-                      针对当前网络与数据智能领域的核心安全挑战，本作品构建了端到端轻量化检测与主动防御闭环架构，在保证业务低延迟的前提下显著降低安全风险暴露面。
-                    </p>
-                    <p>
-                      <strong>2. 核心架构与创新实现：</strong>
-                      融合多维度特征分析、策略隔离沙箱与可信审计日志链路，支持细粒度策略动态下发与毫秒级异常拦截，已在多组公开与实测基准数据集上完成验证。
-                    </p>
-                    <p>
-                      <strong>3. 实验评估与性能指标：</strong>
-                      在标准测试集下检出率达到 98.4%，误报率低于 0.6%，核心服务平均推理时延控制在 18ms 以内，具备良好的工程落地推广价值。
-                    </p>
-                  </div>
-                )}
+                  );
+                })()}
               </div>
             </div>
           </div>
@@ -1603,10 +1830,8 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
                     )}
                   </div>
                   <p className="text-xs text-slate-500 truncate mt-0.5">
-                    {isBlindReviewActive
-                      ? `盲评编号：${scoringModalTarget.blindCode}`
-                      : `队伍：${scoringModalTarget.team.teamName}`}{' '}
-                    · 作品：{scoringModalTarget.team.workTitle}
+                    作品：{scoringModalTarget.team.workTitle} · 赛道：
+                    {formatWorksTrackLabel(scoringModalTarget.team)}
                   </p>
                 </div>
               </div>

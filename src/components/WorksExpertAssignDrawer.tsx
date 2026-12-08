@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -13,10 +13,15 @@ import {
 } from 'lucide-react';
 import type { BackendAdminRoleType } from './AdminRegistrationManagement';
 import type { AuditLogEntry } from './AuthAndUserCenter';
-import type { ExpertCertApplicationRecord } from '../data/expertAndReviewData';
+import {
+  EXPERT_KEYWORD_TAXONOMY,
+  type ExpertCertApplicationRecord,
+  type ExpertKeywordRow,
+} from '../data/expertAndReviewData';
 import {
   INITIAL_WORKS_EXPERTS,
-  WORKS_PROPOSITION_DIRECTIONS,
+  DEFAULT_DIRECTION_KEYWORD_MAP,
+  createFallbackDirectionKeywordTuple,
   type WorksExpertScoreRecord,
   type WorksRegistrationConfig,
   type WorksTeamRecord,
@@ -29,6 +34,7 @@ export interface UnifiedPoolExpert {
   organization: string;
   title: string;
   keywords: string[];
+  keywordRows: ExpertKeywordRow[];
   existingTaskCount: number;
   source: 'preset' | 'certified';
 }
@@ -73,28 +79,41 @@ export function buildUnifiedExpertPool(
   const map = new Map<string, UnifiedPoolExpert>();
 
   INITIAL_WORKS_EXPERTS.forEach((exp) => {
+    const rows = (exp.keywordRows || []).filter((r) => r.primary || r.secondary);
+    const kwList: string[] = [];
+    rows.forEach((r) => {
+      if (r.primary && !kwList.includes(r.primary)) kwList.push(r.primary);
+      if (r.secondary && !kwList.includes(r.secondary)) kwList.push(r.secondary);
+    });
     map.set(exp.id, {
       id: exp.id,
       name: exp.name,
       university: exp.university,
       organization: exp.university,
       title: exp.title,
-      keywords: [...exp.directions],
+      keywords: kwList.length > 0 ? kwList : [...exp.directions],
+      keywordRows: rows.map((r) => ({ ...r })),
       existingTaskCount: taskCounter.get(exp.id) || 0,
       source: 'preset',
     });
   });
 
   expertCertRecords
-    .filter((rec) => rec.status === 'approved' || Boolean(rec.pendingChangeData))
+    .filter(
+      (rec) =>
+        (rec.status === 'approved' || Boolean(rec.pendingChangeData)) &&
+        (rec.expertType || 'competition') === (stage === 'school' ? 'school' : 'competition')
+    )
     .forEach((rec) => {
       const univ =
         rec.schoolOption && rec.schoolOption !== '其他'
           ? rec.schoolOption
           : rec.organization || '外部科研机构';
       const kwSet = new Set<string>();
-      if (rec.specialty) kwSet.add(rec.specialty);
-      rec.keywordRows.forEach((r) => {
+      const validRows = rec.keywordRows
+        .filter((r) => r.primary.trim() || r.secondary.trim())
+        .map((r) => ({ primary: r.primary.trim(), secondary: r.secondary.trim() }));
+      validRows.forEach((r) => {
         if (r.primary) kwSet.add(r.primary);
         if (r.secondary) kwSet.add(r.secondary);
       });
@@ -106,8 +125,18 @@ export function buildUnifiedExpertPool(
         (e) => e.name.startsWith(rec.realName) && e.university === univ
       );
       if (existingSame) {
-        const mergedKw = Array.from(new Set([...existingSame.keywords, ...Array.from(kwSet)]));
+        const mergedKw = Array.from(new Set([...Array.from(kwSet), ...existingSame.keywords]));
         existingSame.keywords = mergedKw;
+        const rowSeen = new Set(
+          existingSame.keywordRows.map((r) => `${r.primary}::${r.secondary}`)
+        );
+        validRows.forEach((r) => {
+          const key = `${r.primary}::${r.secondary}`;
+          if (!rowSeen.has(key)) {
+            rowSeen.add(key);
+            existingSame.keywordRows.push(r);
+          }
+        });
       } else {
         map.set(rec.id, {
           id: rec.id,
@@ -119,6 +148,7 @@ export function buildUnifiedExpertPool(
               : univ,
           title: rec.position || '认证评审专家',
           keywords: Array.from(kwSet),
+          keywordRows: validRows,
           existingTaskCount: taskCounter.get(rec.id) || 0,
           source: 'certified',
         });
@@ -128,47 +158,82 @@ export function buildUnifiedExpertPool(
   return Array.from(map.values());
 }
 
-/** 计算专家关键词与作品方向/标题的匹配度分值 */
-function calcMatchScore(expert: UnifiedPoolExpert, team: WorksTeamRecord): number {
-  const dir = (team.propositionDirection || '').toLowerCase();
-  const title = (team.workTitle || '').toLowerCase();
-  let score = 0;
+/**
+ * 作品赛专家精准匹配算法：
+ * 1) 按所在赛道/命题方向读取后台配置的 3 组关键词（含自由作品赛）；
+ * 2) 严格按第 1 组 → 第 2 组 → 第 3 组顺序匹配；
+ * 3) 每组关键词内优先匹配二级关键词，二级未命中时再回退匹配一级关键词；
+ * 4) 若为自由作品赛且学生填写了作品领域关键词，同步按“先二级后一级”加权优先。
+ */
+export function calcWorksExpertMatchDetail(
+  expert: UnifiedPoolExpert,
+  team: WorksTeamRecord,
+  activeConfig?: WorksRegistrationConfig
+): { score: number; label: string } {
+  const expertPrimaries = new Set<string>();
+  const expertSecondaries = new Set<string>();
 
+  (expert.keywordRows || []).forEach((row) => {
+    if (row.primary?.trim()) expertPrimaries.add(row.primary.trim().toLowerCase());
+    if (row.secondary?.trim()) expertSecondaries.add(row.secondary.trim().toLowerCase());
+  });
   expert.keywords.forEach((kw) => {
-    const low = kw.toLowerCase();
-    if (dir && (low.includes(dir) || dir.includes(low))) {
-      score += 10;
-    } else if (dir) {
-      const tokens = [
-        '人工智能',
-        '大模型',
-        'ai',
-        'web',
-        '漏洞',
-        '数据',
-        '隐私',
-        '密码',
-        '量子',
-        '云原生',
-        '容器',
-        '零信任',
-        '供应链',
-        '车联网',
-        '物联网',
-        '固件',
-        '反诈',
-        '情报',
-      ];
-      tokens.forEach((tok) => {
-        if (dir.includes(tok) && low.includes(tok)) score += 5;
-      });
+    const low = kw.trim().toLowerCase();
+    if (!low) return;
+    const isPrimary = EXPERT_KEYWORD_TAXONOMY.some(
+      (cat) => cat.primary.toLowerCase() === low
+    );
+    if (isPrimary) expertPrimaries.add(low);
+    else expertSecondaries.add(low);
+  });
+
+  const dirKey =
+    team.trackType === '自由作品赛'
+      ? '自由作品赛'
+      : team.propositionDirection || '自由作品赛';
+  const tuple =
+    activeConfig?.directionExpertKeywords?.[dirKey] ||
+    DEFAULT_DIRECTION_KEYWORD_MAP[dirKey] ||
+    createFallbackDirectionKeywordTuple();
+
+  let score = 0;
+  let bestLabel = '';
+
+  // 自由作品赛：优先参考学生填写的作品所属 1 组关键词（先二级，后一级）
+  if (team.trackType === '自由作品赛' && team.freeTrackKeyword?.primary) {
+    const fSec = (team.freeTrackKeyword.secondary || '').trim().toLowerCase();
+    const fPri = team.freeTrackKeyword.primary.trim().toLowerCase();
+    if (fSec && expertSecondaries.has(fSec)) {
+      score += 30000;
+      bestLabel = '作品关键词二级命中';
+    } else if (fPri && expertPrimaries.has(fPri)) {
+      score += 15000;
+      bestLabel = '作品关键词一级命中';
     }
-    if (title && low.length >= 2 && title.includes(low.slice(0, 3))) {
-      score += 3;
+  }
+
+  // 按第 1 -> 第 2 -> 第 3 组顺序匹配；组内先二级，未命中再匹配一级
+  const groupWeights: Array<[number, number]> = [
+    [10000, 5000],
+    [2000, 1000],
+    [400, 200],
+  ];
+
+  tuple.forEach((group, idx) => {
+    const pri = (group?.primary || '').trim().toLowerCase();
+    const sec = (group?.secondary || '').trim().toLowerCase();
+    const [secW, priW] = groupWeights[idx] || [400, 200];
+
+    if (sec && expertSecondaries.has(sec)) {
+      score += secW;
+      if (!bestLabel) bestLabel = `第${idx + 1}组二级命中`;
+    } else if (pri && expertPrimaries.has(pri)) {
+      score += priW;
+      if (!bestLabel) bestLabel = `第${idx + 1}组一级命中`;
     }
   });
 
-  return score;
+  return { score, label: bestLabel };
 }
 
 function formatDatetimeLocalToStd(val: string): string {
@@ -227,21 +292,29 @@ export const WorksExpertAssignDrawer: React.FC<WorksExpertAssignDrawerProps> = (
         return allPoolExperts.filter((e) => e.university === adminInstitutionName);
       }
       const teamSchools = new Set(targetTeams.map((t) => t.university));
-      const matched = allPoolExperts.filter((e) => teamSchools.has(e.university));
-      return matched.length > 0 ? matched : allPoolExperts;
+      return allPoolExperts.filter((e) => teamSchools.has(e.university));
     }
     return allPoolExperts;
   }, [allPoolExperts, stage, adminRole, adminInstitutionName, targetTeams]);
 
-  // Step 1 已勾选专家池 ID（默认全选基础池）
+  // Step 1 已勾选专家池 ID（默认全选当前阶段基础池）
   const [selectedPoolIds, setSelectedPoolIds] = useState<string[]>(() =>
     baseStageExperts.map((e) => e.id)
   );
 
-  // 可筛选关键词选项
+  useEffect(() => {
+    setSelectedPoolIds(baseStageExperts.map((e) => e.id));
+    setStep(1);
+    setStep1Error(null);
+  }, [isOpen, stage, adminRole, adminInstitutionName, baseStageExperts]);
+
+  // 可筛选关键词选项（一级 + 二级专家关键词体系）
   const keywordOptions = useMemo(() => {
     const set = new Set<string>();
-    WORKS_PROPOSITION_DIRECTIONS.forEach((d) => set.add(d));
+    EXPERT_KEYWORD_TAXONOMY.forEach((cat) => {
+      set.add(cat.primary);
+      cat.secondaries.forEach((s) => set.add(s));
+    });
     baseStageExperts.forEach((e) => e.keywords.forEach((k) => set.add(k)));
     return Array.from(set);
   }, [baseStageExperts]);
@@ -314,8 +387,8 @@ export const WorksExpertAssignDrawer: React.FC<WorksExpertAssignDrawerProps> = (
   const [manualAddError, setManualAddError] = useState<string | null>(null);
 
   const selectedPoolExperts = useMemo(
-    () => allPoolExperts.filter((e) => selectedPoolIds.includes(e.id)),
-    [allPoolExperts, selectedPoolIds]
+    () => baseStageExperts.filter((e) => selectedPoolIds.includes(e.id)),
+    [baseStageExperts, selectedPoolIds]
   );
 
   // 实时计算每位专家在本次草稿 + 已有任务中的总任务数
@@ -421,7 +494,7 @@ export const WorksExpertAssignDrawer: React.FC<WorksExpertAssignDrawerProps> = (
       return;
     }
 
-    const pool = allPoolExperts.filter((e) => selectedPoolIds.includes(e.id));
+    const pool = baseStageExperts.filter((e) => selectedPoolIds.includes(e.id));
     const workingLoad = new Map<string, number>();
     pool.forEach((e) => workingLoad.set(e.id, e.existingTaskCount));
 
@@ -440,6 +513,7 @@ export const WorksExpertAssignDrawer: React.FC<WorksExpertAssignDrawerProps> = (
       while (assignedIds.length < expertsPerWork) {
         const candidates = pool.filter((exp) => {
           if (assignedSet.has(exp.id)) return false;
+          if (stage === 'school' && exp.university !== team.university) return false;
           if (avoidSameSchool && exp.university === team.university) return false;
           if (advisorNames.has(exp.name.replace(/\s.*$/, ''))) return false;
           return true;
@@ -448,8 +522,10 @@ export const WorksExpertAssignDrawer: React.FC<WorksExpertAssignDrawerProps> = (
         if (candidates.length === 0) break;
 
         candidates.sort((a, b) => {
-          const scoreA = calcMatchScore(a, team) - (workingLoad.get(a.id) || 0) * 3.5;
-          const scoreB = calcMatchScore(b, team) - (workingLoad.get(b.id) || 0) * 3.5;
+          const matchA = calcWorksExpertMatchDetail(a, team, activeConfig).score;
+          const matchB = calcWorksExpertMatchDetail(b, team, activeConfig).score;
+          const scoreA = matchA - (workingLoad.get(a.id) || 0) * 10;
+          const scoreB = matchB - (workingLoad.get(b.id) || 0) * 10;
           if (scoreB !== scoreA) return scoreB - scoreA;
           return (workingLoad.get(a.id) || 0) - (workingLoad.get(b.id) || 0);
         });
@@ -507,6 +583,13 @@ export const WorksExpertAssignDrawer: React.FC<WorksExpertAssignDrawerProps> = (
     if (currentIds.includes(expert.id)) {
       setManualAddError(
         `查重拦截：专家【${expert.name}】已在该作品的分配名单中，禁止重复添加！`
+      );
+      return;
+    }
+
+    if (stage === 'school' && expert.university !== team.university) {
+      setManualAddError(
+        `校赛范围拦截：专家【${expert.name}（${expert.university}）】不属于队伍所属高校「${team.university}」，校内评审仅可指派本校专家！`
       );
       return;
     }
@@ -1056,7 +1139,11 @@ export const WorksExpertAssignDrawer: React.FC<WorksExpertAssignDrawerProps> = (
                             </span>
                             <span className="text-slate-400">·</span>
                             <span className="text-slate-500">
-                              {activeTeam.propositionDirection || '自由作品赛'}
+                              {activeTeam.trackType === '自由作品赛'
+                                ? activeTeam.freeTrackKeyword?.primary
+                                  ? `自由作品赛（${activeTeam.freeTrackKeyword.primary}/${activeTeam.freeTrackKeyword.secondary}）`
+                                  : '自由作品赛'
+                                : activeTeam.propositionDirection}
                             </span>
                           </div>
                           <div className="text-xs text-slate-600 mt-1 truncate">
@@ -1193,7 +1280,11 @@ export const WorksExpertAssignDrawer: React.FC<WorksExpertAssignDrawerProps> = (
                                   : activeTeam.prelimAssignedExperts
                               ).find((r) => r.expertId === eid);
                               const isAlreadyScored = existingRec?.status === 'scored';
-                              const matchScore = calcMatchScore(exp, activeTeam);
+                              const matchDetail = calcWorksExpertMatchDetail(
+                                exp,
+                                activeTeam,
+                                activeConfig
+                              );
 
                               return (
                                 <div
@@ -1211,9 +1302,9 @@ export const WorksExpertAssignDrawer: React.FC<WorksExpertAssignDrawerProps> = (
                                             已评分
                                           </span>
                                         )}
-                                        {matchScore > 0 && (
+                                        {matchDetail.score > 0 && (
                                           <span className="px-1.5 py-0.5 rounded bg-sky-50 text-[#0284C7] text-[10px] font-bold shrink-0">
-                                            高匹配
+                                            {matchDetail.label || '高匹配'}
                                           </span>
                                         )}
                                       </div>

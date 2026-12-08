@@ -38,6 +38,8 @@ import {
   WORKS_ATTACHMENT_SLOTS_META,
   formatBytesReadable,
   buildWorksDivisionSummaryText,
+  getWorksCurrentDateTimeString,
+  createWorksSubmissionVersionRecord,
   type WorksRegistrationConfig,
   type WorksTeamRecord,
   type WorksMemberItem,
@@ -45,6 +47,10 @@ import {
   type WorksAttachmentItem,
   type WorksAttachmentSlot,
 } from '../data/worksCompetitionData';
+import {
+  EXPERT_KEYWORD_TAXONOMY,
+  type ExpertKeywordRow,
+} from '../data/expertAndReviewData';
 
 interface UploadTaskState {
   id: string;
@@ -96,7 +102,11 @@ export const WorksRegistrationFormPage: React.FC<WorksRegistrationFormPageProps>
   const minAdvisorCount = worksConfig?.advisorMinCount ?? 0;
   const maxAdvisorCount = worksConfig?.advisorMaxCount ?? 2;
   const includeAdvisor = maxAdvisorCount > 0;
-  const allowCrossSchool = worksConfig?.allowCrossSchool ?? false;
+  const allowCrossSchool = false;
+  const configuredPropositionDirections =
+    worksConfig?.propositionDirections && worksConfig.propositionDirections.length > 0
+      ? worksConfig.propositionDirections
+      : WORKS_PROPOSITION_DIRECTIONS;
 
   const captainSchool =
     existingTeam?.university || currentUser.university || '北京航空航天大学';
@@ -144,6 +154,11 @@ export const WorksRegistrationFormPage: React.FC<WorksRegistrationFormPageProps>
   );
   const [propositionDirection, setPropositionDirection] = useState<string>(
     existingTeam?.propositionDirection || ''
+  );
+  const [freeTrackKeyword, setFreeTrackKeyword] = useState<ExpertKeywordRow>(
+    existingTeam?.freeTrackKeyword
+      ? { ...existingTeam.freeTrackKeyword }
+      : { primary: '', secondary: '' }
   );
   const [workTitle, setWorkTitle] = useState(existingTeam?.workTitle || '');
   const [workSummary, setWorkSummary] = useState(existingTeam?.workSummary || '');
@@ -483,13 +498,21 @@ export const WorksRegistrationFormPage: React.FC<WorksRegistrationFormPageProps>
   const teamSizeOk = totalTeamCount >= minTeamSize && totalTeamCount <= maxTeamSize;
   const advisorCountOk =
     advisorMembers.length >= minAdvisorCount && advisorMembers.length <= maxAdvisorCount;
+  const freeTrackKeywordValid = Boolean(
+    freeTrackKeyword.primary.trim() && freeTrackKeyword.secondary.trim()
+  );
   const trackValid =
-    trackType === '自由作品赛' ||
+    (trackType === '自由作品赛' && freeTrackKeywordValid) ||
     (trackType === '命题挑战赛' && propositionDirection.trim() !== '');
 
   const submitBlockReasons: string[] = [];
   if (!teamName.trim()) submitBlockReasons.push('未填写队伍名称');
-  if (!trackValid) submitBlockReasons.push('选择命题挑战赛时必须选择命题方向');
+  if (trackType === '命题挑战赛' && !propositionDirection.trim()) {
+    submitBlockReasons.push('选择命题挑战赛时必须选择命题方向');
+  }
+  if (trackType === '自由作品赛' && !freeTrackKeywordValid) {
+    submitBlockReasons.push('选择自由作品赛时必须选择一组技术领域关键词（一级+二级）');
+  }
   if (!teamSizeOk) submitBlockReasons.push(`队伍总人数需在 ${minTeamSize}~${maxTeamSize} 人（含队长）`);
   if (!advisorCountOk)
     submitBlockReasons.push(`指导教师需在 ${minAdvisorCount}~${maxAdvisorCount} 名`);
@@ -508,37 +531,46 @@ export const WorksRegistrationFormPage: React.FC<WorksRegistrationFormPageProps>
     targetStatus: WorksTeamRecord['status'],
     generateVersion = false
   ): WorksTeamRecord => {
-    const now = new Date();
-    const ts = `2026-10-28 ${String(now.getHours()).padStart(2, '0')}:${String(
-      now.getMinutes()
-    ).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
-
+    const ts = getWorksCurrentDateTimeString();
+    const resolvedId = existingTeam?.id || `wteam-${Date.now()}`;
+    const resolvedCaptainName = existingTeam?.captainName || currentUser.name;
     const prevVersions = existingTeam?.versions || [];
-    const nextVersionNumber = prevVersions.length + 1;
     const versions = generateVersion
       ? [
           ...prevVersions,
-          {
-            version: `V${nextVersionNumber}.0`,
+          createWorksSubmissionVersionRecord({
+            teamId: resolvedId,
+            prevVersions,
             submittedAt: ts,
-            summary:
-              nextVersionNumber === 1
-                ? '队长正式提交审核，生成 V1.0 锁定版本'
-                : `队长修改作品后重新提交审核，生成 V${nextVersionNumber}.0 锁定版本`,
-            fileCount: attachments.length,
-          },
+            actionType:
+              prevVersions.length === 0 ? 'initial_submit' : 'resubmit_after_reject',
+            operatorName: resolvedCaptainName,
+            workTitle: workTitle.trim(),
+            workSummary: workSummary.trim(),
+            workInnovation: workInnovation.trim(),
+            attachments,
+            previousSnapshot:
+              existingTeam && prevVersions.length > 0
+                ? {
+                    workTitle: existingTeam.workTitle,
+                    workSummary: existingTeam.workSummary,
+                    workInnovation: existingTeam.workInnovation,
+                    attachments: existingTeam.attachments,
+                  }
+                : undefined,
+          }),
         ]
       : prevVersions;
 
     return {
-      id: existingTeam?.id || `wteam-${Date.now()}`,
+      id: resolvedId,
       competitionId: competition.id,
       competitionTitle: competition.title,
       teamName: teamName.trim() || '未命名作品赛战队',
       teamLogo,
       teamIntro: teamIntro.trim(),
       university: captainSchool,
-      captainName: existingTeam?.captainName || currentUser.name,
+      captainName: resolvedCaptainName,
       captainUsername: existingTeam?.captainUsername || currentUser.username,
       captainPhone,
       captainEmail,
@@ -546,12 +578,16 @@ export const WorksRegistrationFormPage: React.FC<WorksRegistrationFormPageProps>
       captainDivisionDesc: captainDivisionDesc.trim(),
       members: [...studentMembers, ...advisorMembers],
       memberDivisionText: buildWorksDivisionSummaryText(
-        existingTeam?.captainName || currentUser.name,
+        resolvedCaptainName,
         captainDivisionDesc,
         studentMembers
       ),
       trackType,
       propositionDirection: trackType === '命题挑战赛' ? propositionDirection : undefined,
+      freeTrackKeyword:
+        trackType === '自由作品赛' && freeTrackKeyword.primary
+          ? { ...freeTrackKeyword }
+          : undefined,
       workTitle: workTitle.trim(),
       workSummary: workSummary.trim(),
       workInnovation: workInnovation.trim(),
@@ -596,7 +632,10 @@ export const WorksRegistrationFormPage: React.FC<WorksRegistrationFormPageProps>
     if (!trackValid) {
       setFormFeedback({
         type: 'error',
-        text: '您选择了“命题挑战赛”，请先下拉选择对应的【命题方向】后再发出邀请。',
+        text:
+          trackType === '命题挑战赛'
+            ? '您选择了“命题挑战赛”，请先下拉选择对应的【命题方向】后再发出邀请。'
+            : '您选择了“自由作品赛”，请先完整选择 1 组【技术领域关键词（一级与二级）】后再发出邀请。',
       });
       return;
     }
@@ -620,6 +659,14 @@ export const WorksRegistrationFormPage: React.FC<WorksRegistrationFormPageProps>
       setFormFeedback({
         type: 'error',
         text: '队伍名称不能超过 20 个字符。',
+      });
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    if (trackType === '自由作品赛' && freeTrackKeyword.primary && !freeTrackKeyword.secondary) {
+      setFormFeedback({
+        type: 'error',
+        text: '请完整选择自由作品赛的二级细分关键词，然后再保存修改。',
       });
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
@@ -1398,7 +1445,11 @@ export const WorksRegistrationFormPage: React.FC<WorksRegistrationFormPageProps>
                         type="button"
                         onClick={() => {
                           setTrackType(opt);
-                          if (opt === '自由作品赛') setPropositionDirection('');
+                          if (opt === '自由作品赛') {
+                            setPropositionDirection('');
+                          } else {
+                            setFreeTrackKeyword({ primary: '', secondary: '' });
+                          }
                         }}
                         className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
                           active
@@ -1424,7 +1475,7 @@ export const WorksRegistrationFormPage: React.FC<WorksRegistrationFormPageProps>
                         </div>
                         <p className="text-[11px] text-slate-500 mt-1 pl-6">
                           {opt === '命题挑战赛'
-                            ? '按今年配置的 9 大官方安全命题方向选题参赛'
+                            ? `按本届赛事配置的 ${configuredPropositionDirections.length} 个官方命题方向选题参赛`
                             : '围绕网数智安全自由选题提交原创系统或工具作品'}
                         </p>
                       </button>
@@ -1433,7 +1484,7 @@ export const WorksRegistrationFormPage: React.FC<WorksRegistrationFormPageProps>
                 </div>
               </div>
 
-              {trackType === '命题挑战赛' && (
+              {trackType === '命题挑战赛' ? (
                 <div className="md:col-span-6">
                   <label className="block text-xs font-bold text-slate-700 mb-2">
                     命题方向 <span className="text-red-500">*</span>
@@ -1444,12 +1495,66 @@ export const WorksRegistrationFormPage: React.FC<WorksRegistrationFormPageProps>
                     className="w-full px-3.5 py-3 text-sm bg-white border border-slate-300 rounded-xl focus:border-[#0284C7] focus:outline-none cursor-pointer"
                   >
                     <option value="">请选择命题方向（必选）...</option>
-                    {WORKS_PROPOSITION_DIRECTIONS.map((dir, i) => (
+                    {configuredPropositionDirections.map((dir, i) => (
                       <option key={dir} value={dir}>
                         {i + 1}. {dir}
                       </option>
                     ))}
+                    {propositionDirection &&
+                      !configuredPropositionDirections.includes(propositionDirection) && (
+                        <option value={propositionDirection}>{propositionDirection}</option>
+                      )}
                   </select>
+                </div>
+              ) : (
+                <div className="md:col-span-6">
+                  <label className="block text-xs font-bold text-slate-700 mb-2">
+                    作品所属技术领域关键词（选择 1 组）{' '}
+                    <span className="text-red-500">*</span>
+                  </label>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <select
+                      value={freeTrackKeyword.primary}
+                      onChange={(e) =>
+                        setFreeTrackKeyword({
+                          primary: e.target.value,
+                          secondary: '',
+                        })
+                      }
+                      className="w-full px-3.5 py-3 text-sm bg-white border border-slate-300 rounded-xl focus:border-[#0284C7] focus:outline-none cursor-pointer"
+                    >
+                      <option value="">请选择一级关键词...</option>
+                      {EXPERT_KEYWORD_TAXONOMY.map((cat) => (
+                        <option key={cat.primary} value={cat.primary}>
+                          {cat.primary}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={freeTrackKeyword.secondary}
+                      disabled={!freeTrackKeyword.primary}
+                      onChange={(e) =>
+                        setFreeTrackKeyword((prev) => ({
+                          ...prev,
+                          secondary: e.target.value,
+                        }))
+                      }
+                      className="w-full px-3.5 py-3 text-sm bg-white border border-slate-300 rounded-xl focus:border-[#0284C7] focus:outline-none cursor-pointer disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
+                    >
+                      <option value="">
+                        {freeTrackKeyword.primary ? '请选择二级关键词...' : '请先选择一级关键词'}
+                      </option>
+                      {(
+                        EXPERT_KEYWORD_TAXONOMY.find(
+                          (c) => c.primary === freeTrackKeyword.primary
+                        )?.secondaries || []
+                      ).map((sec) => (
+                        <option key={sec} value={sec}>
+                          {sec}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
               )}
             </div>
@@ -1892,6 +1997,9 @@ export const WorksRegistrationFormPage: React.FC<WorksRegistrationFormPageProps>
                     V{(existingTeam?.versions?.length || 0) + 1}.0
                   </strong>
                   （共 {attachments.length} 份附件）
+                </div>
+                <div className="text-[11px] text-slate-500 pt-1 border-t border-slate-200/80">
+                  确认提交后将生成唯一<strong>作品提交编号、提交时间戳与电子回执</strong>；除高校审核驳回可修改重提外，其余阶段作品将锁定不可改动。
                 </div>
               </div>
               <div className="flex justify-end gap-3 pt-2">

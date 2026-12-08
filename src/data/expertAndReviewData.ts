@@ -1,7 +1,7 @@
 import type { VerificationAttachmentItem } from '../components/InstitutionAndContentManagement';
 
 // ============================================================================
-// 一、专家认证两级赛事关键词体系（10大一级分类 + 完整二级关键词）
+// 一、专家认证两级赛事关键词体系（5大一级分类 + 完整二级关键词）
 // ============================================================================
 
 export interface ExpertKeywordCategory {
@@ -11,125 +11,58 @@ export interface ExpertKeywordCategory {
 
 export const EXPERT_KEYWORD_TAXONOMY: ExpertKeywordCategory[] = [
   {
-    primary: 'Web安全',
+    primary: '应用安全',
     secondaries: [
-      'SQL注入',
-      'XSS跨站脚本',
-      'CSRF跨站请求伪造',
-      'SSRF服务端请求伪造',
-      'RCE远程命令执行',
-      '文件上传漏洞',
-      '逻辑漏洞',
+      'Web漏洞挖掘',
       'API安全',
       '代码审计',
-      '中间件漏洞',
+      '移动端安全',
+      '业务逻辑漏洞',
+      'Web框架与中间件安全',
     ],
   },
   {
-    primary: '二进制安全 (Pwn)',
+    primary: '数据安全',
     secondaries: [
-      '栈溢出',
-      '堆溢出',
-      'ROP面向返回编程',
-      '格式化字符串',
-      'UAF释放后重用',
-      '内核漏洞利用',
-      '沙箱逃逸',
-      'Fuzzing模糊测试',
+      '隐私计算',
+      '数据脱敏与水印溯源',
+      '数据跨境与合规',
+      '数据库安全',
+      '防爬虫与反欺诈',
     ],
   },
   {
-    primary: '逆向工程 (Reverse)',
+    primary: '系统安全',
     secondaries: [
+      '二进制漏洞挖掘与利用',
+      '软件逆向工程',
       '恶意代码分析',
-      '加壳与脱壳',
-      '反混淆',
-      '移动端逆向(Android/iOS)',
-      '固件逆向',
-      '协议逆向',
-      '软件破解',
+      '操作系统内核安全',
+      '固件安全与硬件安全',
+      '容器与虚拟化安全',
     ],
   },
   {
-    primary: '密码学 (Crypto)',
+    primary: '网络与密码安全',
     secondaries: [
-      '对称加密分析',
-      '非对称加密分析',
-      '哈希碰撞',
+      '网络流量分析',
+      '网络协议安全',
+      '无线与无线电安全',
+      '传统密码学',
+      '后量子密码与格密码',
       '侧信道攻击',
-      '格密码',
-      '量子密码',
-      '密码协议分析',
       '国密算法应用',
     ],
   },
   {
-    primary: '杂项与取证 (Misc)',
+    primary: '新技术安全',
     secondaries: [
-      '隐写分析',
-      '流量分析',
-      '内存取证',
-      '磁盘取证',
-      '日志分析',
-      '电子数据取证',
-      '开源情报(OSINT)',
-    ],
-  },
-  {
-    primary: '人工智能安全 (AI安全)',
-    secondaries: [
+      '人工智能安全',
       '大模型安全',
-      '对抗样本攻击',
-      '模型窃取',
-      '数据投毒',
-      '提示词注入(Prompt Injection)',
-      'AI生成内容检测',
-      'AI伦理与合规',
-    ],
-  },
-  {
-    primary: '数据安全与隐私计算',
-    secondaries: [
-      '数据脱敏',
-      '隐私计算',
-      '联邦学习',
-      '同态加密',
-      '可信执行环境(TEE)',
-      '数据防泄漏(DLP)',
-      '数据跨境合规',
-    ],
-  },
-  {
-    primary: '物联网与工控安全',
-    secondaries: [
-      '固件安全',
-      '无线协议安全(蓝牙/WiFi)',
+      '区块链与智能合约安全',
+      '物联网安全',
+      '工控系统安全',
       '车联网安全',
-      'PLC漏洞分析',
-      '工控协议分析',
-      '智能家居安全',
-    ],
-  },
-  {
-    primary: '云原生与容器安全',
-    secondaries: [
-      '容器逃逸',
-      'Kubernetes安全',
-      '微服务架构安全',
-      'Serverless安全',
-      '云配置错误',
-      '云身份权限管理(IAM)',
-    ],
-  },
-  {
-    primary: '操作系统与内核安全',
-    secondaries: [
-      '内核提权',
-      '内核漏洞挖掘',
-      '机密计算(Confidential Computing)',
-      '系统内核加固',
-      '可信计算',
-      '虚拟化安全',
     ],
   },
 ];
@@ -197,8 +130,12 @@ export interface ExpertHistoricalSnapshot {
   usedAt: string;
 }
 
+export type ExpertCertCategory = 'school' | 'competition';
+
 export interface ExpertCertApplicationRecord {
   id: string;
+  /** 专家认证类别：school=高校专家认证，competition=大赛专家认证 */
+  expertType?: ExpertCertCategory;
   username: string;
   realName: string;
   phone: string;
@@ -229,6 +166,7 @@ export interface ExpertCertApplicationRecord {
 }
 
 export interface UserExpertCertState {
+  expertType?: ExpertCertCategory;
   status: FrontendExpertCertStatus;
   schoolOption: string;
   organization: string;
@@ -256,7 +194,46 @@ export const EMPTY_KEYWORD_ROWS = (): ExpertKeywordRow[] => [
   { primary: '', secondary: '' },
 ];
 
-export const DEFAULT_USER_EXPERT_STATE: UserExpertCertState = {
+export const DEFAULT_USER_SCHOOL_EXPERT_STATE: UserExpertCertState = {
+  expertType: 'school',
+  status: 'unverified',
+  schoolOption: '北京航空航天大学',
+  organization: '网络空间安全学院 · 可信系统安全实验室',
+  position: '副教授 / 硕士生导师',
+  specialty: '人工智能与大模型安全',
+  bio: '长期从事本校网安人才培养与校内作品赛评审辅导工作，主攻大语言模型对抗攻防、内容安全评测与云原生系统漏洞挖掘研究。',
+  attachments: [
+    {
+      id: 'exp-school-att-default-1',
+      name: '校内专任教师聘任证明.pdf',
+      url: 'https://images.unsplash.com/photo-1589829085413-56de8ae18c73?auto=format&fit=crop&w=1000&q=80',
+      size: '1.4 MB',
+      fileType: 'pdf',
+    },
+  ],
+  keywordRows: [
+    { primary: '新技术安全', secondary: '大模型安全' },
+    { primary: '新技术安全', secondary: '人工智能安全' },
+    { primary: '应用安全', secondary: 'API安全' },
+    { primary: '系统安全', secondary: '容器与虚拟化安全' },
+    { primary: '', secondary: '' },
+  ],
+  customKeywords: ['校赛作品评审', '大模型安全评测'],
+  activeTasks: [],
+  historicalSnapshots: [
+    {
+      id: 'snap-school-u-1',
+      competitionName: '2026“XX杯”生成式大模型红蓝对抗与内生安全创新赛',
+      reviewRound: '校内评审',
+      snapshotOrg: '北京航空航天大学（网络空间安全学院）',
+      snapshotSpecialty: '人工智能与大模型安全',
+      usedAt: '2026-10-15',
+    },
+  ],
+};
+
+export const DEFAULT_USER_COMPETITION_EXPERT_STATE: UserExpertCertState = {
+  expertType: 'competition',
   status: 'unverified',
   schoolOption: '北京航空航天大学',
   organization: '网络空间安全学院 · 可信系统安全实验室',
@@ -280,10 +257,10 @@ export const DEFAULT_USER_EXPERT_STATE: UserExpertCertState = {
     },
   ],
   keywordRows: [
-    { primary: '人工智能安全 (AI安全)', secondary: '大模型安全' },
-    { primary: '人工智能安全 (AI安全)', secondary: '提示词注入(Prompt Injection)' },
-    { primary: 'Web安全', secondary: 'API安全' },
-    { primary: '云原生与容器安全', secondary: 'Kubernetes安全' },
+    { primary: '新技术安全', secondary: '大模型安全' },
+    { primary: '新技术安全', secondary: '人工智能安全' },
+    { primary: '应用安全', secondary: 'API安全' },
+    { primary: '系统安全', secondary: '容器与虚拟化安全' },
     { primary: '', secondary: '' },
   ],
   customKeywords: ['多智能体越狱防御', 'RAG投毒检测'],
@@ -300,6 +277,8 @@ export const DEFAULT_USER_EXPERT_STATE: UserExpertCertState = {
   ],
 };
 
+export const DEFAULT_USER_EXPERT_STATE: UserExpertCertState = DEFAULT_USER_COMPETITION_EXPERT_STATE;
+
 /** 辅助函数：拼接展示用的“所在学校/单位” */
 export function formatExpertAffiliation(schoolOption: string, organization: string): string {
   const s = (schoolOption || '').trim();
@@ -315,9 +294,10 @@ export function formatExpertAffiliation(schoolOption: string, organization: stri
 // ============================================================================
 
 export const INITIAL_EXPERT_CERT_RECORDS: ExpertCertApplicationRecord[] = [
-  // 1. 待审核（高校教授）
+  // 1. 待审核（高校教授 - 大赛专家认证）
   {
     id: 'exp-cert-pending-1',
+    expertType: 'competition',
     username: 'exp_liuweimin',
     realName: '刘卫民',
     phone: '13910884512',
@@ -345,9 +325,9 @@ export const INITIAL_EXPERT_CERT_RECORDS: ExpertCertApplicationRecord[] = [
       },
     ],
     keywordRows: [
-      { primary: '操作系统与内核安全', secondary: '内核漏洞挖掘' },
-      { primary: '操作系统与内核安全', secondary: '机密计算(Confidential Computing)' },
-      { primary: '二进制安全 (Pwn)', secondary: '内核漏洞利用' },
+      { primary: '系统安全', secondary: '操作系统内核安全' },
+      { primary: '系统安全', secondary: '容器与虚拟化安全' },
+      { primary: '系统安全', secondary: '二进制漏洞挖掘与利用' },
       { primary: '', secondary: '' },
       { primary: '', secondary: '' },
     ],
@@ -359,6 +339,7 @@ export const INITIAL_EXPERT_CERT_RECORDS: ExpertCertApplicationRecord[] = [
   // 2. 待审核（企业/科研院所专家 —— 所属院校选“其他”）
   {
     id: 'exp-cert-pending-2',
+    expertType: 'competition',
     username: 'exp_zhouqingfeng',
     realName: '周青峰',
     phone: '13811926704',
@@ -386,9 +367,9 @@ export const INITIAL_EXPERT_CERT_RECORDS: ExpertCertApplicationRecord[] = [
       },
     ],
     keywordRows: [
-      { primary: '物联网与工控安全', secondary: '车联网安全' },
-      { primary: '物联网与工控安全', secondary: 'PLC漏洞分析' },
-      { primary: '逆向工程 (Reverse)', secondary: '固件逆向' },
+      { primary: '新技术安全', secondary: '车联网安全' },
+      { primary: '新技术安全', secondary: '工控系统安全' },
+      { primary: '系统安全', secondary: '固件安全与硬件安全' },
       { primary: '', secondary: '' },
       { primary: '', secondary: '' },
     ],
@@ -401,6 +382,7 @@ export const INITIAL_EXPERT_CERT_RECORDS: ExpertCertApplicationRecord[] = [
   // 3. 资料修改待审（归入待审核：变更所属高校 + 专业领域，且存在未完成的初赛评审任务 -> 触发红字高亮警告！）
   {
     id: 'exp-cert-change-1',
+    expertType: 'competition',
     username: 'exp_wanghaitao',
     realName: '王海涛',
     phone: '13910008201',
@@ -421,10 +403,10 @@ export const INITIAL_EXPERT_CERT_RECORDS: ExpertCertApplicationRecord[] = [
       },
     ],
     keywordRows: [
-      { primary: 'Web安全', secondary: '代码审计' },
-      { primary: 'Web安全', secondary: 'API安全' },
-      { primary: '人工智能安全 (AI安全)', secondary: '大模型安全' },
-      { primary: '云原生与容器安全', secondary: 'Kubernetes安全' },
+      { primary: '应用安全', secondary: '代码审计' },
+      { primary: '应用安全', secondary: 'API安全' },
+      { primary: '新技术安全', secondary: '大模型安全' },
+      { primary: '系统安全', secondary: '容器与虚拟化安全' },
       { primary: '', secondary: '' },
     ],
     customKeywords: ['零信任网关', '自动化渗透测试'],
@@ -502,6 +484,7 @@ export const INITIAL_EXPERT_CERT_RECORDS: ExpertCertApplicationRecord[] = [
   // 4. 资料修改待审（归入待审核：无未完成评审任务）
   {
     id: 'exp-cert-change-2',
+    expertType: 'competition',
     username: 'exp_linxiaofeng',
     realName: '林晓峰',
     phone: '13910008501',
@@ -522,9 +505,9 @@ export const INITIAL_EXPERT_CERT_RECORDS: ExpertCertApplicationRecord[] = [
       },
     ],
     keywordRows: [
-      { primary: '数据安全与隐私计算', secondary: '联邦学习' },
-      { primary: '数据安全与隐私计算', secondary: '同态加密' },
-      { primary: '数据安全与隐私计算', secondary: '可信执行环境(TEE)' },
+      { primary: '数据安全', secondary: '隐私计算' },
+      { primary: '数据安全', secondary: '数据跨境与合规' },
+      { primary: '新技术安全', secondary: '区块链与智能合约安全' },
       { primary: '', secondary: '' },
       { primary: '', secondary: '' },
     ],
@@ -561,9 +544,10 @@ export const INITIAL_EXPERT_CERT_RECORDS: ExpertCertApplicationRecord[] = [
     ],
   },
 
-  // 5. 已通过（专家库） - 陈建国（北航）
+  // 5. 已通过（高校专家库） - 陈建国（北航）
   {
     id: 'exp-cert-approved-1',
+    expertType: 'school',
     username: 'exp_chenjianguo',
     realName: '陈建国',
     phone: '13910008101',
@@ -584,10 +568,10 @@ export const INITIAL_EXPERT_CERT_RECORDS: ExpertCertApplicationRecord[] = [
       },
     ],
     keywordRows: [
-      { primary: '人工智能安全 (AI安全)', secondary: '大模型安全' },
-      { primary: '人工智能安全 (AI安全)', secondary: '对抗样本攻击' },
-      { primary: '密码学 (Crypto)', secondary: '格密码' },
-      { primary: '数据安全与隐私计算', secondary: '隐私计算' },
+      { primary: '新技术安全', secondary: '大模型安全' },
+      { primary: '新技术安全', secondary: '人工智能安全' },
+      { primary: '网络与密码安全', secondary: '后量子密码与格密码' },
+      { primary: '数据安全', secondary: '隐私计算' },
       { primary: '', secondary: '' },
     ],
     customKeywords: ['AIGC内容溯源', '抗量子签名'],
@@ -623,9 +607,10 @@ export const INITIAL_EXPERT_CERT_RECORDS: ExpertCertApplicationRecord[] = [
       },
     ],
   },
-  // 6. 已通过（专家库） - 吴志强（上海交通大学）
+  // 6. 已通过（大赛专家库） - 吴志强（上海交通大学）
   {
     id: 'exp-cert-approved-2',
+    expertType: 'competition',
     username: 'exp_wuzhiqiang',
     realName: '吴志强',
     phone: '13910008401',
@@ -646,9 +631,9 @@ export const INITIAL_EXPERT_CERT_RECORDS: ExpertCertApplicationRecord[] = [
       },
     ],
     keywordRows: [
-      { primary: '物联网与工控安全', secondary: '固件安全' },
-      { primary: '逆向工程 (Reverse)', secondary: '固件逆向' },
-      { primary: 'Web安全', secondary: '代码审计' },
+      { primary: '系统安全', secondary: '固件安全与硬件安全' },
+      { primary: '系统安全', secondary: '软件逆向工程' },
+      { primary: '应用安全', secondary: '代码审计' },
       { primary: '', secondary: '' },
       { primary: '', secondary: '' },
     ],
@@ -668,9 +653,10 @@ export const INITIAL_EXPERT_CERT_RECORDS: ExpertCertApplicationRecord[] = [
       },
     ],
   },
-  // 7. 已通过（专家库） - 孙启明（北京大学）
+  // 7. 已通过（大赛专家库） - 孙启明（北京大学）
   {
     id: 'exp-cert-approved-3',
+    expertType: 'competition',
     username: 'exp_sunqiming',
     realName: '孙启明',
     phone: '13910008301',
@@ -691,9 +677,9 @@ export const INITIAL_EXPERT_CERT_RECORDS: ExpertCertApplicationRecord[] = [
       },
     ],
     keywordRows: [
-      { primary: '人工智能安全 (AI安全)', secondary: 'AI生成内容检测' },
-      { primary: '杂项与取证 (Misc)', secondary: '电子数据取证' },
-      { primary: '杂项与取证 (Misc)', secondary: '开源情报(OSINT)' },
+      { primary: '新技术安全', secondary: '人工智能安全' },
+      { primary: '数据安全', secondary: '防爬虫与反欺诈' },
+      { primary: '网络与密码安全', secondary: '网络流量分析' },
       { primary: '', secondary: '' },
       { primary: '', secondary: '' },
     ],
@@ -714,9 +700,10 @@ export const INITIAL_EXPERT_CERT_RECORDS: ExpertCertApplicationRecord[] = [
     ],
   },
 
-  // 8. 已驳回
+  // 8. 已驳回（大赛专家认证）
   {
     id: 'exp-cert-rejected-1',
+    expertType: 'competition',
     username: 'exp_zhenghao',
     realName: '郑浩',
     phone: '13718829910',
@@ -737,8 +724,8 @@ export const INITIAL_EXPERT_CERT_RECORDS: ExpertCertApplicationRecord[] = [
       },
     ],
     keywordRows: [
-      { primary: 'Web安全', secondary: 'SQL注入' },
-      { primary: 'Web安全', secondary: 'XSS跨站脚本' },
+      { primary: '应用安全', secondary: 'Web漏洞挖掘' },
+      { primary: '应用安全', secondary: '业务逻辑漏洞' },
       { primary: '', secondary: '' },
       { primary: '', secondary: '' },
       { primary: '', secondary: '' },
@@ -753,6 +740,7 @@ export const INITIAL_EXPERT_CERT_RECORDS: ExpertCertApplicationRecord[] = [
   },
   {
     id: 'exp-cert-rejected-2',
+    expertType: 'school',
     username: 'exp_mawenjie',
     realName: '马文杰',
     phone: '13609123348',
@@ -773,8 +761,8 @@ export const INITIAL_EXPERT_CERT_RECORDS: ExpertCertApplicationRecord[] = [
       },
     ],
     keywordRows: [
-      { primary: '密码学 (Crypto)', secondary: '国密算法应用' },
-      { primary: '密码学 (Crypto)', secondary: '密码协议分析' },
+      { primary: '网络与密码安全', secondary: '国密算法应用' },
+      { primary: '网络与密码安全', secondary: '网络协议安全' },
       { primary: '', secondary: '' },
       { primary: '', secondary: '' },
       { primary: '', secondary: '' },
@@ -788,9 +776,10 @@ export const INITIAL_EXPERT_CERT_RECORDS: ExpertCertApplicationRecord[] = [
     historicalSnapshots: [],
   },
 
-  // 9. 待审核（高校教授 - 中国科学技术大学）
+  // 9. 待审核（高校专家认证 - 中国科学技术大学）
   {
     id: 'exp-cert-pending-3',
+    expertType: 'school',
     username: 'exp_chenzhiyuan',
     realName: '陈志远',
     phone: '13855192301',
@@ -818,9 +807,9 @@ export const INITIAL_EXPERT_CERT_RECORDS: ExpertCertApplicationRecord[] = [
       },
     ],
     keywordRows: [
-      { primary: '密码学 (Crypto)', secondary: '量子密码' },
-      { primary: '密码学 (Crypto)', secondary: '格密码' },
-      { primary: '密码学 (Crypto)', secondary: '侧信道攻击' },
+      { primary: '网络与密码安全', secondary: '后量子密码与格密码' },
+      { primary: '网络与密码安全', secondary: '传统密码学' },
+      { primary: '网络与密码安全', secondary: '侧信道攻击' },
       { primary: '', secondary: '' },
       { primary: '', secondary: '' },
     ],
@@ -830,9 +819,10 @@ export const INITIAL_EXPERT_CERT_RECORDS: ExpertCertApplicationRecord[] = [
     historicalSnapshots: [],
   },
 
-  // 10. 待审核（高校副教授 - 国防科技大学）
+  // 10. 待审核（大赛专家认证 - 国防科技大学）
   {
     id: 'exp-cert-pending-4',
+    expertType: 'competition',
     username: 'exp_liuzhendong',
     realName: '刘振东',
     phone: '13974821106',
@@ -853,9 +843,9 @@ export const INITIAL_EXPERT_CERT_RECORDS: ExpertCertApplicationRecord[] = [
       },
     ],
     keywordRows: [
-      { primary: '操作系统与内核安全', secondary: '可信计算' },
-      { primary: '操作系统与内核安全', secondary: '系统内核加固' },
-      { primary: '物联网与工控安全', secondary: '固件安全' },
+      { primary: '系统安全', secondary: '操作系统内核安全' },
+      { primary: '系统安全', secondary: '固件安全与硬件安全' },
+      { primary: '新技术安全', secondary: '物联网安全' },
       { primary: '', secondary: '' },
       { primary: '', secondary: '' },
     ],
@@ -865,9 +855,10 @@ export const INITIAL_EXPERT_CERT_RECORDS: ExpertCertApplicationRecord[] = [
     historicalSnapshots: [],
   },
 
-  // 11. 待审核（资料变更复核 - 华中科技大学，带在办校内评审任务预警）
+  // 11. 待审核（资料变更复核 - 华中科技大学，高校专家认证）
   {
     id: 'exp-cert-change-3',
+    expertType: 'school',
     username: 'exp_xuminghui',
     realName: '徐明辉',
     phone: '13971029945',
@@ -888,9 +879,9 @@ export const INITIAL_EXPERT_CERT_RECORDS: ExpertCertApplicationRecord[] = [
       },
     ],
     keywordRows: [
-      { primary: '二进制安全 (Pwn)', secondary: 'Fuzzing模糊测试' },
-      { primary: '逆向工程 (Reverse)', secondary: '恶意代码分析' },
-      { primary: '云原生与容器安全', secondary: '微服务架构安全' },
+      { primary: '系统安全', secondary: '二进制漏洞挖掘与利用' },
+      { primary: '系统安全', secondary: '恶意代码分析' },
+      { primary: '系统安全', secondary: '容器与虚拟化安全' },
       { primary: '', secondary: '' },
       { primary: '', secondary: '' },
     ],
@@ -936,9 +927,10 @@ export const INITIAL_EXPERT_CERT_RECORDS: ExpertCertApplicationRecord[] = [
     ],
   },
 
-  // 12. 已通过（专家库） - 顾清源（浙江大学）
+  // 12. 已通过（大赛专家库） - 顾清源（浙江大学）
   {
     id: 'exp-cert-approved-4',
+    expertType: 'competition',
     username: 'teacher_gu_zju',
     realName: '顾清源',
     phone: '13857198821',
@@ -959,10 +951,10 @@ export const INITIAL_EXPERT_CERT_RECORDS: ExpertCertApplicationRecord[] = [
       },
     ],
     keywordRows: [
-      { primary: '云原生与容器安全', secondary: '容器逃逸' },
-      { primary: '云原生与容器安全', secondary: 'Kubernetes安全' },
-      { primary: '操作系统与内核安全', secondary: '机密计算(Confidential Computing)' },
-      { primary: '数据安全与隐私计算', secondary: '联邦学习' },
+      { primary: '系统安全', secondary: '容器与虚拟化安全' },
+      { primary: '系统安全', secondary: '操作系统内核安全' },
+      { primary: '数据安全', secondary: '隐私计算' },
+      { primary: '应用安全', secondary: 'Web框架与中间件安全' },
       { primary: '', secondary: '' },
     ],
     customKeywords: ['eBPF微隔离', '服务网格安全'],
@@ -991,9 +983,10 @@ export const INITIAL_EXPERT_CERT_RECORDS: ExpertCertApplicationRecord[] = [
     ],
   },
 
-  // 13. 已通过（专家库） - 许建峰（北京邮电大学）
+  // 13. 已通过（高校专家库） - 许建峰（北京邮电大学）
   {
     id: 'exp-cert-approved-5',
+    expertType: 'school',
     username: 'teacher_xu_bupt',
     realName: '许建峰',
     phone: '13810447712',
@@ -1014,10 +1007,10 @@ export const INITIAL_EXPERT_CERT_RECORDS: ExpertCertApplicationRecord[] = [
       },
     ],
     keywordRows: [
-      { primary: '杂项与取证 (Misc)', secondary: '开源情报(OSINT)' },
-      { primary: '杂项与取证 (Misc)', secondary: '流量分析' },
-      { primary: '逆向工程 (Reverse)', secondary: '移动端逆向(Android/iOS)' },
-      { primary: '人工智能安全 (AI安全)', secondary: 'AI生成内容检测' },
+      { primary: '数据安全', secondary: '防爬虫与反欺诈' },
+      { primary: '网络与密码安全', secondary: '网络流量分析' },
+      { primary: '应用安全', secondary: '移动端安全' },
+      { primary: '新技术安全', secondary: '人工智能安全' },
       { primary: '', secondary: '' },
     ],
     customKeywords: ['跨境反诈溯源', '恶意APK分析'],
@@ -1046,9 +1039,10 @@ export const INITIAL_EXPERT_CERT_RECORDS: ExpertCertApplicationRecord[] = [
     ],
   },
 
-  // 14. 已通过（专家库） - 张景明（武汉大学）
+  // 14. 已通过（大赛专家库） - 张景明（武汉大学）
   {
     id: 'exp-cert-approved-6',
+    expertType: 'competition',
     username: 'exp_zhangjingming',
     realName: '张景明',
     phone: '13910008601',
@@ -1069,9 +1063,9 @@ export const INITIAL_EXPERT_CERT_RECORDS: ExpertCertApplicationRecord[] = [
       },
     ],
     keywordRows: [
-      { primary: '密码学 (Crypto)', secondary: '国密算法应用' },
-      { primary: 'Web安全', secondary: '中间件漏洞' },
-      { primary: '二进制安全 (Pwn)', secondary: 'Fuzzing模糊测试' },
+      { primary: '网络与密码安全', secondary: '国密算法应用' },
+      { primary: '应用安全', secondary: 'Web框架与中间件安全' },
+      { primary: '应用安全', secondary: 'Web漏洞挖掘' },
       { primary: '', secondary: '' },
       { primary: '', secondary: '' },
     ],
@@ -1092,9 +1086,10 @@ export const INITIAL_EXPERT_CERT_RECORDS: ExpertCertApplicationRecord[] = [
     historicalSnapshots: [],
   },
 
-  // 15. 已通过（专家库） - 李振华（电子科技大学）
+  // 15. 已通过（大赛专家库） - 李振华（电子科技大学）
   {
     id: 'exp-cert-approved-7',
+    expertType: 'competition',
     username: 'exp_lizhenhua',
     realName: '李振华',
     phone: '13910008701',
@@ -1115,10 +1110,10 @@ export const INITIAL_EXPERT_CERT_RECORDS: ExpertCertApplicationRecord[] = [
       },
     ],
     keywordRows: [
-      { primary: '物联网与工控安全', secondary: '车联网安全' },
-      { primary: '物联网与工控安全', secondary: '工控协议分析' },
-      { primary: '物联网与工控安全', secondary: '固件安全' },
-      { primary: '云原生与容器安全', secondary: '云身份权限管理(IAM)' },
+      { primary: '新技术安全', secondary: '车联网安全' },
+      { primary: '新技术安全', secondary: '工控系统安全' },
+      { primary: '新技术安全', secondary: '物联网安全' },
+      { primary: '系统安全', secondary: '固件安全与硬件安全' },
       { primary: '', secondary: '' },
     ],
     customKeywords: ['CAN-FD入侵检测', 'V2X安全'],
@@ -1138,9 +1133,10 @@ export const INITIAL_EXPERT_CERT_RECORDS: ExpertCertApplicationRecord[] = [
     ],
   },
 
-  // 16. 已通过（专家库） - 韩雪松（复旦大学）
+  // 16. 已通过（高校专家库） - 韩雪松（复旦大学）
   {
     id: 'exp-cert-approved-8',
+    expertType: 'school',
     username: 'exp_hanxuesong',
     realName: '韩雪松',
     phone: '13916204412',
@@ -1161,9 +1157,9 @@ export const INITIAL_EXPERT_CERT_RECORDS: ExpertCertApplicationRecord[] = [
       },
     ],
     keywordRows: [
-      { primary: '操作系统与内核安全', secondary: '系统内核加固' },
-      { primary: 'Web安全', secondary: '代码审计' },
-      { primary: '人工智能安全 (AI安全)', secondary: '数据投毒' },
+      { primary: '系统安全', secondary: '操作系统内核安全' },
+      { primary: '应用安全', secondary: '代码审计' },
+      { primary: '新技术安全', secondary: '人工智能安全' },
       { primary: '', secondary: '' },
       { primary: '', secondary: '' },
     ],
@@ -1175,9 +1171,10 @@ export const INITIAL_EXPERT_CERT_RECORDS: ExpertCertApplicationRecord[] = [
     historicalSnapshots: [],
   },
 
-  // 17. 已通过（专家库） - 高翔宇（哈尔滨工业大学）
+  // 17. 已通过（大赛专家库） - 高翔宇（哈尔滨工业大学）
   {
     id: 'exp-cert-approved-9',
+    expertType: 'competition',
     username: 'exp_gaoxiangyu',
     realName: '高翔宇',
     phone: '13910008901',
@@ -1198,9 +1195,9 @@ export const INITIAL_EXPERT_CERT_RECORDS: ExpertCertApplicationRecord[] = [
       },
     ],
     keywordRows: [
-      { primary: '人工智能安全 (AI安全)', secondary: '提示词注入(Prompt Injection)' },
-      { primary: '物联网与工控安全', secondary: 'PLC漏洞分析' },
-      { primary: '物联网与工控安全', secondary: '车联网安全' },
+      { primary: '新技术安全', secondary: '大模型安全' },
+      { primary: '新技术安全', secondary: '工控系统安全' },
+      { primary: '新技术安全', secondary: '车联网安全' },
       { primary: '', secondary: '' },
       { primary: '', secondary: '' },
     ],
@@ -1221,9 +1218,10 @@ export const INITIAL_EXPERT_CERT_RECORDS: ExpertCertApplicationRecord[] = [
     historicalSnapshots: [],
   },
 
-  // 18. 已通过（专家库 - 外部国家级安全测评机构专家，所属院校选“其他”）
+  // 18. 已通过（大赛专家库 - 外部国家级安全测评机构专家，所属院校选“其他”）
   {
     id: 'exp-cert-approved-10',
+    expertType: 'competition',
     username: 'exp_shenwenjian',
     realName: '沈文杰',
     phone: '13810779923',
@@ -1244,9 +1242,9 @@ export const INITIAL_EXPERT_CERT_RECORDS: ExpertCertApplicationRecord[] = [
       },
     ],
     keywordRows: [
-      { primary: '云原生与容器安全', secondary: '云身份权限管理(IAM)' },
-      { primary: '云原生与容器安全', secondary: '云配置错误' },
-      { primary: '数据安全与隐私计算', secondary: '数据防泄漏(DLP)' },
+      { primary: '系统安全', secondary: '容器与虚拟化安全' },
+      { primary: '数据安全', secondary: '数据库安全' },
+      { primary: '数据安全', secondary: '数据脱敏与水印溯源' },
       { primary: '', secondary: '' },
       { primary: '', secondary: '' },
     ],
@@ -1267,9 +1265,10 @@ export const INITIAL_EXPERT_CERT_RECORDS: ExpertCertApplicationRecord[] = [
     ],
   },
 
-  // 19. 已驳回（申报方向与附件不符）
+  // 19. 已驳回（高校专家认证 - 杭州电子科技大学）
   {
     id: 'exp-cert-rejected-3',
+    expertType: 'school',
     username: 'exp_songhaoran',
     realName: '宋浩然',
     phone: '13588231109',
@@ -1290,8 +1289,8 @@ export const INITIAL_EXPERT_CERT_RECORDS: ExpertCertApplicationRecord[] = [
       },
     ],
     keywordRows: [
-      { primary: '物联网与工控安全', secondary: '固件安全' },
-      { primary: '物联网与工控安全', secondary: '无线协议安全(蓝牙/WiFi)' },
+      { primary: '新技术安全', secondary: '物联网安全' },
+      { primary: '网络与密码安全', secondary: '无线与无线电安全' },
       { primary: '', secondary: '' },
       { primary: '', secondary: '' },
       { primary: '', secondary: '' },
@@ -1299,8 +1298,105 @@ export const INITIAL_EXPERT_CERT_RECORDS: ExpertCertApplicationRecord[] = [
     customKeywords: [],
     submittedAt: '2026-10-22 14:30:00',
     reviewedAt: '2026-10-23 10:05:00',
-    reviewer: '王秘书（秘书处管理员）',
+    reviewer: '杭州电子科技大学高校管理员',
     reviewComment: '证明文件未加盖所属院系或人事部门公章，请补全盖章版在职证明及专家推荐表后重新提交。',
+    activeTasks: [],
+    historicalSnapshots: [],
+  },
+
+  // 20. 待审核（高校专家认证 - 北京航空航天大学，便于北航高校管理员直接测试待审核审批）
+  {
+    id: 'exp-cert-school-buaa-pending-1',
+    expertType: 'school',
+    username: 'teacher_zhou_buaa',
+    realName: '周文博',
+    phone: '13810339012',
+    email: 'zhouwb@buaa.edu.cn',
+    status: 'pending',
+    schoolOption: '北京航空航天大学',
+    organization: '空天信息安全与可信计算实验室',
+    position: '研究员 / 硕导',
+    specialty: '空天系统固件与二进制漏洞分析',
+    bio: '北京航空航天大学空天信息安全与可信计算实验室研究员，已完成校内指导教师认证，长期指导本科生参加信息安全作品赛并承担校内作品预评审工作。',
+    attachments: [],
+    keywordRows: [
+      { primary: '系统安全', secondary: '固件安全与硬件安全' },
+      { primary: '系统安全', secondary: '二进制漏洞挖掘与利用' },
+      { primary: '应用安全', secondary: '代码审计' },
+      { primary: '', secondary: '' },
+      { primary: '', secondary: '' },
+    ],
+    customKeywords: ['飞控固件安全', '校赛评审'],
+    submittedAt: '2026-10-28 13:20:00',
+    activeTasks: [],
+    historicalSnapshots: [],
+  },
+
+  // 21. 已通过（高校专家认证 - 北京航空航天大学）
+  {
+    id: 'exp-cert-school-buaa-approved-2',
+    expertType: 'school',
+    username: 'teacher_yang_buaa',
+    realName: '杨明轩',
+    phone: '13810556120',
+    email: 'yangmx@buaa.edu.cn',
+    status: 'approved',
+    schoolOption: '北京航空航天大学',
+    organization: '计算机学院 · 数据安全与隐私计算教研室',
+    position: '副教授',
+    specialty: '数据脱敏、数据库安全与反欺诈',
+    bio: '北京航空航天大学计算机学院副教授，专注于数据库水印溯源与隐私计算方向，多次担任学校作品赛校内评委。',
+    attachments: [
+      {
+        id: 'att-exp-buaa-a2',
+        name: '北航校内评审专家聘书.pdf',
+        url: 'https://images.unsplash.com/photo-1589829085413-56de8ae18c73?auto=format&fit=crop&w=1000&q=80',
+        size: '1.1 MB',
+        fileType: 'pdf',
+      },
+    ],
+    keywordRows: [
+      { primary: '数据安全', secondary: '数据脱敏与水印溯源' },
+      { primary: '数据安全', secondary: '数据库安全' },
+      { primary: '数据安全', secondary: '隐私计算' },
+      { primary: '', secondary: '' },
+      { primary: '', secondary: '' },
+    ],
+    customKeywords: ['数据库盲水印'],
+    submittedAt: '2026-09-18 10:00:00',
+    reviewedAt: '2026-09-19 09:30:00',
+    reviewer: '北航高校管理员',
+    activeTasks: [],
+    historicalSnapshots: [],
+  },
+
+  // 22. 已驳回（高校专家认证 - 北京航空航天大学）
+  {
+    id: 'exp-cert-school-buaa-rejected-1',
+    expertType: 'school',
+    username: 'teacher_luo_buaa',
+    realName: '罗思哲',
+    phone: '13810992418',
+    email: 'luosz@buaa.edu.cn',
+    status: 'rejected',
+    schoolOption: '北京航空航天大学',
+    organization: '软件学院',
+    position: '实验师',
+    specialty: 'Web应用开发与测试',
+    bio: '负责学院实验教学平台日常运维。',
+    attachments: [],
+    keywordRows: [
+      { primary: '应用安全', secondary: 'Web漏洞挖掘' },
+      { primary: '', secondary: '' },
+      { primary: '', secondary: '' },
+      { primary: '', secondary: '' },
+      { primary: '', secondary: '' },
+    ],
+    customKeywords: [],
+    submittedAt: '2026-10-16 14:15:00',
+    reviewedAt: '2026-10-17 10:40:00',
+    reviewer: '北航高校管理员',
+    reviewComment: '个人专业领域描述及过往科研/竞赛指导经历较简略，请补充网络安全方向教研成果或校赛评审经历后重新提交。',
     activeTasks: [],
     historicalSnapshots: [],
   },

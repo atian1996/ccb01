@@ -142,8 +142,10 @@ import {
 } from './data/excellentWorksData';
 import {
   INITIAL_EXPERT_CERT_RECORDS,
-  DEFAULT_USER_EXPERT_STATE,
+  DEFAULT_USER_SCHOOL_EXPERT_STATE,
+  DEFAULT_USER_COMPETITION_EXPERT_STATE,
   formatExpertAffiliation,
+  type ExpertCertCategory,
   type ExpertCertApplicationRecord,
   type UserExpertCertState,
   type ExpertProfilePayload,
@@ -189,9 +191,10 @@ export default function App() {
   const [expertCertRecords, setExpertCertRecords] = useState<ExpertCertApplicationRecord[]>(
     INITIAL_EXPERT_CERT_RECORDS
   );
-  const [currentUserExpertState, setCurrentUserExpertState] = useState<UserExpertCertState>(
-    DEFAULT_USER_EXPERT_STATE
-  );
+  const [currentUserSchoolExpertState, setCurrentUserSchoolExpertState] =
+    useState<UserExpertCertState>(DEFAULT_USER_SCHOOL_EXPERT_STATE);
+  const [currentUserCompetitionExpertState, setCurrentUserCompetitionExpertState] =
+    useState<UserExpertCertState>(DEFAULT_USER_COMPETITION_EXPERT_STATE);
   const [managedNews, setManagedNews] = useState<ManagedNewsItem[]>(INITIAL_MANAGED_NEWS);
   const [managedMoments, setManagedMoments] = useState<ManagedMomentItem[]>(
     INITIAL_MANAGED_MOMENTS
@@ -1193,6 +1196,8 @@ export default function App() {
         expertCertRecords={expertCertRecords}
         onUpdateExpertCertRecords={setExpertCertRecords}
         onApproveExpertCertSync={(record, isChangeApproval) => {
+          const expType: ExpertCertCategory = record.expertType || 'competition';
+          const expLabel = expType === 'school' ? '高校专家' : '大赛专家';
           setPlatformUsers((prev) =>
             prev.map((u) => {
               if (
@@ -1217,8 +1222,13 @@ export default function App() {
             (currentUser.username || '').toLowerCase() === record.username.toLowerCase() ||
             (record.phone && currentUser.phone === record.phone)
           ) {
-            setCurrentUserExpertState((prev) => ({
+            const updateState =
+              expType === 'school'
+                ? setCurrentUserSchoolExpertState
+                : setCurrentUserCompetitionExpertState;
+            updateState((prev) => ({
               ...prev,
+              expertType: expType,
               status: 'verified',
               schoolOption: record.schoolOption,
               organization: record.organization,
@@ -1226,8 +1236,11 @@ export default function App() {
               specialty: record.specialty,
               bio: record.bio,
               attachments: record.attachments,
+              keywordRows: record.keywordRows,
+              customKeywords: record.customKeywords,
+              activeTasks: record.activeTasks,
               pendingChangeData: undefined,
-              verifiedAt: record.reviewedAt || '2026-10-28 16:00:00',
+              verifiedAt: record.reviewedAt || prev.verifiedAt || '2026-10-28 16:00:00',
               rejectReason: undefined,
               historicalSnapshots: record.historicalSnapshots,
             }));
@@ -1236,12 +1249,12 @@ export default function App() {
             {
               id: `notif-expert-pass-${Date.now()}`,
               title: isChangeApproval
-                ? '【专家资料变更通过】专家资料复核已生效'
-                : '【专家认证通过】您已正式纳入评审专家库',
+                ? `【${expLabel}资料变更通过】专家资料复核已生效`
+                : `【${expLabel}认证通过】您已正式纳入${expType === 'school' ? '校内' : '大赛'}评审专家库`,
               desc: `您提交的【${formatExpertAffiliation(
                 record.schoolOption,
                 record.organization
-              )} · ${record.specialty}】专家${
+              )} · ${record.specialty}】${expLabel}${
                 isChangeApproval ? '资料变更' : '资质认证'
               }已审核通过并正式生效，可前往【个人中心 -> 专家认证】配置赛事关键词。`,
               time: '刚刚',
@@ -1257,31 +1270,62 @@ export default function App() {
             ip: currentUser.currentLoginIp,
             location: currentUser.currentLoginLocation,
             device: 'Windows 11 / Chrome 130.0',
-            action: isChangeApproval ? '审核通过专家资料变更' : '审核通过专家认证申请',
+            action: isChangeApproval ? `审核通过${expLabel}资料变更` : `审核通过${expLabel}认证申请`,
             result: '成功',
-            detail: `专家：${record.realName} (${record.username})，单位：${formatExpertAffiliation(
+            detail: `${expLabel}：${record.realName} (${record.username})，单位：${formatExpertAffiliation(
               record.schoolOption,
               record.organization
             )}`,
           });
         }}
         onRejectExpertCertSync={(record, reason, isChangeReject) => {
+          const expType: ExpertCertCategory = record.expertType || 'competition';
+          const expLabel = expType === 'school' ? '高校专家' : '大赛专家';
           if (
             (currentUser.username || '').toLowerCase() === record.username.toLowerCase() ||
             (record.phone && currentUser.phone === record.phone)
           ) {
-            setCurrentUserExpertState((prev) => ({
-              ...prev,
-              status: 'rejected',
-              pendingChangeData: undefined,
-              rejectReason: reason,
-            }));
+            const updateState =
+              expType === 'school'
+                ? setCurrentUserSchoolExpertState
+                : setCurrentUserCompetitionExpertState;
+            updateState((prev) =>
+              isChangeReject
+                ? {
+                    ...prev,
+                    expertType: expType,
+                    status: 'verified',
+                    schoolOption: record.schoolOption,
+                    organization: record.organization,
+                    position: record.position,
+                    specialty: record.specialty,
+                    bio: record.bio,
+                    attachments: record.attachments,
+                    keywordRows: record.keywordRows,
+                    customKeywords: record.customKeywords,
+                    activeTasks: record.activeTasks,
+                    pendingChangeData: undefined,
+                    rejectReason: reason,
+                    historicalSnapshots: record.historicalSnapshots,
+                  }
+                : {
+                    ...prev,
+                    expertType: expType,
+                    status: 'rejected',
+                    pendingChangeData: undefined,
+                    rejectReason: reason,
+                  }
+            );
           }
           setNotifications((prev) => [
             {
               id: `notif-expert-rej-${Date.now()}`,
-              title: '【专家认证驳回】认证申请未通过审核',
-              desc: `您提交的专家认证申请未通过审核，驳回原因：${reason}。请前往【个人中心 -> 专家认证】查看详情。`,
+              title: isChangeReject
+                ? `【${expLabel}资料变更驳回】变更申请未通过复核`
+                : `【${expLabel}认证驳回】认证申请未通过审核`,
+              desc: isChangeReject
+                ? `您提交的${expLabel}资料变更申请未通过复核，驳回原因：${reason}。您原已认证的专家资质继续有效，可前往【个人中心 -> 专家认证】查看详情。`
+                : `您提交的${expLabel}认证申请未通过审核，驳回原因：${reason}。请前往【个人中心 -> 专家认证】查看详情。`,
               time: '刚刚',
               unread: true,
               category: 'system',
@@ -1295,19 +1339,26 @@ export default function App() {
             ip: currentUser.currentLoginIp,
             location: currentUser.currentLoginLocation,
             device: 'Windows 11 / Chrome 130.0',
-            action: isChangeReject ? '驳回专家资料变更' : '驳回专家认证申请',
+            action: isChangeReject ? `驳回${expLabel}资料变更` : `驳回${expLabel}认证申请`,
             result: '失败',
-            detail: `专家：${record.realName} (${record.username})，驳回原因：${reason}`,
+            detail: `${expLabel}：${record.realName} (${record.username})，驳回原因：${reason}`,
           });
         }}
         onEditExpertCertSync={(record) => {
+          const expType: ExpertCertCategory = record.expertType || 'competition';
+          const expLabel = expType === 'school' ? '高校专家' : '大赛专家';
           if (
             record.status === 'approved' &&
             ((currentUser.username || '').toLowerCase() === record.username.toLowerCase() ||
               (record.phone && currentUser.phone === record.phone))
           ) {
-            setCurrentUserExpertState((prev) => ({
+            const updateState =
+              expType === 'school'
+                ? setCurrentUserSchoolExpertState
+                : setCurrentUserCompetitionExpertState;
+            updateState((prev) => ({
               ...prev,
+              expertType: expType,
               status: 'verified',
               schoolOption: record.schoolOption,
               organization: record.organization,
@@ -1325,9 +1376,9 @@ export default function App() {
             ip: currentUser.currentLoginIp,
             location: currentUser.currentLoginLocation,
             device: 'Windows 11 / Chrome 130.0',
-            action: '编辑专家基本信息',
+            action: `编辑${expLabel}基本信息`,
             result: '成功',
-            detail: `专家：${record.realName} (${record.username})，单位：${formatExpertAffiliation(
+            detail: `${expLabel}：${record.realName} (${record.username})，单位：${formatExpertAffiliation(
               record.schoolOption,
               record.organization
             )}，专业领域：${record.specialty}`,
@@ -1588,6 +1639,13 @@ export default function App() {
   const activeWorksConfig = worksConfigs.find(
     (wc) => wc.eventId === activeCatalogCompetition?.id
   );
+  const effectiveWorksRegEndTime =
+    activeWorksConfig &&
+    isLoggedIn &&
+    currentUser.university &&
+    activeWorksConfig.schoolRegDeadlinesByUni?.[currentUser.university]
+      ? activeWorksConfig.schoolRegDeadlinesByUni[currentUser.university]
+      : activeWorksConfig?.regEndTime || '';
   const activeRegistrationConfig: EventRegistrationConfig | undefined =
     activeCatalogCompetition?.competitionType === '作品赛'
       ? activeWorksConfig
@@ -1595,7 +1653,7 @@ export default function App() {
             id: activeWorksConfig.id,
             eventId: activeWorksConfig.eventId,
             regStartTime: activeWorksConfig.regStartTime,
-            regEndTime: activeWorksConfig.regEndTime,
+            regEndTime: effectiveWorksRegEndTime,
             earlyClosed: activeWorksConfig.isEarlyClosed,
             allowCrossSchool: activeWorksConfig.allowCrossSchool,
             includeAdvisor: activeWorksConfig.advisorMaxCount > 0,
@@ -2245,15 +2303,28 @@ export default function App() {
               ...prev,
             ]);
           }}
-          expertCertState={currentUserExpertState}
-          onUpdateExpertCertState={setCurrentUserExpertState}
+          schoolExpertCertState={currentUserSchoolExpertState}
+          competitionExpertCertState={currentUserCompetitionExpertState}
+          onUpdateSchoolExpertCertState={setCurrentUserSchoolExpertState}
+          onUpdateCompetitionExpertCertState={setCurrentUserCompetitionExpertState}
           onSubmitExpertCertApplication={(
+            expertType: ExpertCertCategory,
             payload: ExpertProfilePayload,
             isChangeModification: boolean
           ) => {
             const nowTime = '2026-10-28 16:12:00';
-            setCurrentUserExpertState((prev) => ({
+            const expLabel = expertType === 'school' ? '高校专家' : '大赛专家';
+            const activeExpertSnapshot =
+              expertType === 'school'
+                ? currentUserSchoolExpertState
+                : currentUserCompetitionExpertState;
+            const updateExpertState =
+              expertType === 'school'
+                ? setCurrentUserSchoolExpertState
+                : setCurrentUserCompetitionExpertState;
+            updateExpertState((prev) => ({
               ...prev,
+              expertType,
               status: 'pending',
               schoolOption: payload.schoolOption,
               organization: payload.organization,
@@ -2267,7 +2338,9 @@ export default function App() {
             }));
             setExpertCertRecords((prev) => {
               const existingIdx = prev.findIndex(
-                (r) => r.username.toLowerCase() === currentUser.username.toLowerCase()
+                (r) =>
+                  r.username.toLowerCase() === currentUser.username.toLowerCase() &&
+                  (r.expertType || 'competition') === expertType
               );
               if (existingIdx !== -1) {
                 return prev.map((r, idx) => {
@@ -2275,15 +2348,17 @@ export default function App() {
                   if (isChangeModification) {
                     return {
                       ...r,
+                      expertType,
                       status: 'pending',
                       pendingChangeData: payload,
                       submittedAt: nowTime,
                       reviewComment: undefined,
-                      activeTasks: currentUserExpertState.activeTasks,
+                      activeTasks: activeExpertSnapshot.activeTasks,
                     };
                   }
                   return {
                     ...r,
+                    expertType,
                     status: 'pending',
                     schoolOption: payload.schoolOption,
                     organization: payload.organization,
@@ -2298,7 +2373,8 @@ export default function App() {
                 });
               }
               const newRecord: ExpertCertApplicationRecord = {
-                id: `exp-cert-${Date.now()}`,
+                id: `exp-cert-${expertType}-${Date.now()}`,
+                expertType,
                 username: currentUser.username,
                 realName: currentUser.name || currentUser.username,
                 phone: currentUser.phone || '13810248866',
@@ -2311,11 +2387,11 @@ export default function App() {
                 bio: payload.bio,
                 attachments: payload.attachments,
                 pendingChangeData: undefined,
-                keywordRows: currentUserExpertState.keywordRows,
-                customKeywords: currentUserExpertState.customKeywords,
+                keywordRows: activeExpertSnapshot.keywordRows,
+                customKeywords: activeExpertSnapshot.customKeywords,
                 submittedAt: nowTime,
-                activeTasks: currentUserExpertState.activeTasks,
-                historicalSnapshots: currentUserExpertState.historicalSnapshots,
+                activeTasks: activeExpertSnapshot.activeTasks,
+                historicalSnapshots: activeExpertSnapshot.historicalSnapshots,
               };
               return [newRecord, ...prev];
             });
@@ -2324,7 +2400,9 @@ export default function App() {
               ip: currentUser.currentLoginIp,
               location: currentUser.currentLoginLocation,
               device: 'Windows 11 / Chrome 130.0',
-              action: isChangeModification ? '修改并重新提交专家认证申请' : '提交专家认证申请',
+              action: isChangeModification
+                ? `修改并重新提交${expLabel}认证申请`
+                : `提交${expLabel}认证申请`,
               result: '成功',
               detail: `单位：${formatExpertAffiliation(
                 payload.schoolOption,
@@ -2332,15 +2410,24 @@ export default function App() {
               )}，专业领域：${payload.specialty}`,
             });
           }}
-          onSaveExpertKeywords={(rows: ExpertKeywordRow[], customKeywords: string[]) => {
-            setCurrentUserExpertState((prev) => ({
+          onSaveExpertKeywords={(
+            expertType: ExpertCertCategory,
+            rows: ExpertKeywordRow[],
+            customKeywords: string[]
+          ) => {
+            const updateExpertState =
+              expertType === 'school'
+                ? setCurrentUserSchoolExpertState
+                : setCurrentUserCompetitionExpertState;
+            updateExpertState((prev) => ({
               ...prev,
               keywordRows: rows,
               customKeywords,
             }));
             setExpertCertRecords((prev) =>
               prev.map((r) =>
-                r.username.toLowerCase() === currentUser.username.toLowerCase()
+                r.username.toLowerCase() === currentUser.username.toLowerCase() &&
+                (r.expertType || 'competition') === expertType
                   ? { ...r, keywordRows: rows, customKeywords }
                   : r
               )
@@ -2689,8 +2776,12 @@ export default function App() {
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
             onSubmitOfficial={(submittedTeam) => {
-              const latestVersion =
-                submittedTeam.versions[submittedTeam.versions.length - 1]?.version || 'V1.0';
+              const latestRec =
+                submittedTeam.versions[submittedTeam.versions.length - 1];
+              const latestVersion = latestRec?.version || 'V1.0';
+              const subCode = latestRec?.submissionCode || '';
+              const rcptNo = latestRec?.receiptNo || '';
+              const subTime = latestRec?.submittedAt || submittedTeam.submittedAt || '';
               setWorksTeams((prev) => {
                 const exists = prev.some((t) => t.id === submittedTeam.id);
                 return exists
@@ -2701,7 +2792,7 @@ export default function App() {
                 {
                   id: `notif-works-sub-${Date.now()}`,
                   title: `【作品赛正式提交成功】${submittedTeam.teamName} (${latestVersion})`,
-                  desc: `您的作品《${submittedTeam.workTitle}》已正式锁定并生成 ${latestVersion} 版本提交高校审核，审核期间作品不可修改。`,
+                  desc: `您的作品《${submittedTeam.workTitle}》已正式提交高校审核，生成提交编号 ${subCode || latestVersion}、电子回执 ${rcptNo || '已签发'}（提交时间：${subTime}），审核期间作品不可修改。`,
                   time: '刚刚',
                   unread: true,
                   category: 'review',
@@ -2715,7 +2806,7 @@ export default function App() {
                 device: 'Windows 11 / Chrome 130.0',
                 action: `作品赛正式提交高校审核（${submittedTeam.teamName} ${latestVersion}）`,
                 result: '成功',
-                detail: `赛事：${submittedTeam.competitionTitle}，作品《${submittedTeam.workTitle}》，已进入「已提交 / 高校待审核」`,
+                detail: `赛事：${submittedTeam.competitionTitle}，作品《${submittedTeam.workTitle}》，提交编号：${subCode || '-'}，电子回执：${rcptNo || '-'}`,
               });
               setEditingWorksTeam(null);
               setUserCenterRegCategoryTab('works');
