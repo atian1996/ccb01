@@ -2,7 +2,6 @@ import React, { useState, useMemo, useEffect } from 'react';
 import {
   Search,
   RotateCcw,
-  Eye,
   CheckCircle2,
   XCircle,
   Clock,
@@ -10,10 +9,8 @@ import {
   Award,
   FileText,
   ChevronDown,
-  ChevronUp,
   ArrowRight,
   X,
-  History,
   ShieldCheck,
   Tag,
   Plus,
@@ -22,6 +19,13 @@ import {
   UserCheck,
   Building2,
   ExternalLink,
+  Trash2,
+  Eye,
+  Download,
+  Image as ImageIcon,
+  Video,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import {
   EXPERT_KEYWORD_TAXONOMY,
@@ -38,6 +42,7 @@ import {
   getAttachmentPreviewCategory,
   buildMockPreviewImageDataUrl,
   openDocumentPreviewInNewWindow,
+  type PreviewableAttachmentMeta,
 } from '../utils/attachmentPreview';
 import {
   getEffectiveUserStatus,
@@ -73,6 +78,7 @@ interface AdminExpertCertificationManagementProps {
     isChangeReject: boolean
   ) => void;
   onEditSyncExpert?: (record: ExpertCertApplicationRecord) => void;
+  onDeleteSyncExpert?: (record: ExpertCertApplicationRecord) => void;
   onToast?: (msg: string) => void;
 }
 
@@ -97,6 +103,7 @@ export const AdminExpertCertificationManagement: React.FC<
   onApproveSyncExpert,
   onRejectSyncExpert,
   onEditSyncExpert,
+  onDeleteSyncExpert,
   onToast,
 }) => {
   const isSchoolExpertMode = expertCategory === 'school';
@@ -114,7 +121,10 @@ export const AdminExpertCertificationManagement: React.FC<
     setDateStart('');
     setDateEnd('');
     setInspectingRecord(null);
+    setPreviewModalState(null);
     setExpertFormModalOpen(false);
+    setRejectingRecord(null);
+    setDeletingRecord(null);
   }, [expertCategory, lockedUniversity]);
 
   // 查看详情 / 审核弹窗状态
@@ -122,10 +132,18 @@ export const AdminExpertCertificationManagement: React.FC<
     null
   );
   const [modalMode, setModalMode] = useState<'detail' | 'review'>('detail');
-  const [activeAttachmentIdx, setActiveAttachmentIdx] = useState(0);
-  const [snapshotExpanded, setSnapshotExpanded] = useState(false);
+  const [previewModalState, setPreviewModalState] = useState<{
+    kind: 'image' | 'video';
+    mediaUrl?: string;
+    meta: PreviewableAttachmentMeta;
+  } | null>(null);
+  const [previewZoom, setPreviewZoom] = useState<75 | 100 | 125 | 150>(100);
   const [reviewOpinion, setReviewOpinion] = useState('');
   const [opinionError, setOpinionError] = useState<string | null>(null);
+  const [rejectingRecord, setRejectingRecord] = useState<ExpertCertApplicationRecord | null>(null);
+  const [rejectReasonInput, setRejectReasonInput] = useState('');
+  const [rejectModalError, setRejectModalError] = useState<string | null>(null);
+  const [deletingRecord, setDeletingRecord] = useState<ExpertCertApplicationRecord | null>(null);
 
   // 新增专家（从已注册用户选择） / 编辑专家基本信息弹窗状态
   const [expertFormModalOpen, setExpertFormModalOpen] = useState(false);
@@ -135,9 +153,6 @@ export const AdminExpertCertificationManagement: React.FC<
   const [userSearchKw, setUserSearchKw] = useState('');
   const [userDropdownOpen, setUserDropdownOpen] = useState(false);
 
-  const [formRealName, setFormRealName] = useState('');
-  const [formPhone, setFormPhone] = useState('');
-  const [formEmail, setFormEmail] = useState('');
   const [formSchoolOption, setFormSchoolOption] = useState('');
   const [schoolSearchKw, setSchoolSearchKw] = useState('');
   const [schoolDropdownOpen, setSchoolDropdownOpen] = useState(false);
@@ -376,34 +391,89 @@ export const AdminExpertCertificationManagement: React.FC<
   const handleOpenModal = (rec: ExpertCertApplicationRecord, mode: 'detail' | 'review') => {
     setInspectingRecord(rec);
     setModalMode(mode);
-    setActiveAttachmentIdx(0);
-    setSnapshotExpanded(false);
+    setPreviewModalState(null);
     setReviewOpinion(rec.reviewComment || '');
     setOpinionError(null);
   };
 
-  // 审核通过并生效
-  const handleApprove = () => {
-    if (!inspectingRecord) return;
+  // 证明材料附件下载（实传文件直下；演示条目导出下载凭证）
+  const handleDownloadExpertAttachment = (meta: PreviewableAttachmentMeta) => {
+    if (
+      meta.fileUrl &&
+      (meta.fileUrl.startsWith('blob:') || meta.fileUrl.startsWith('data:'))
+    ) {
+      const link = document.createElement('a');
+      link.href = meta.fileUrl;
+      link.download = meta.name;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      notify(`已开始下载附件：${meta.name}`);
+      return;
+    }
+    const content = [
+      `专家认证资质证明材料下载凭证`,
+      meta.university ? `所属院校/单位：${meta.university}` : '',
+      meta.teamName ? `关联专家：${meta.teamName}` : '',
+      `文件名称：${meta.name}`,
+      `文件大小：${meta.sizeLabel || '—'}`,
+      `上传时间：${meta.uploadedAt || '—'}`,
+    ]
+      .filter(Boolean)
+      .join('\n');
+    const blob = new Blob([content], { type: 'text/plain;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = meta.name;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    notify(`已开始下载附件：${meta.name}`);
+  };
+
+  // 统一附件预览入口：图片弹窗预览 / PDF与文档新窗口预览 / 视频弹窗预览
+  const handlePreviewAttachment = (
+    meta: PreviewableAttachmentMeta,
+    rawUrl?: string
+  ) => {
+    const category = getAttachmentPreviewCategory(meta.name, meta.ext);
+    if (category === 'image') {
+      setPreviewZoom(100);
+      setPreviewModalState({
+        kind: 'image',
+        mediaUrl: rawUrl || meta.fileUrl || buildMockPreviewImageDataUrl(meta),
+        meta,
+      });
+      return;
+    }
+    if (category === 'document') {
+      openDocumentPreviewInNewWindow(meta);
+      notify(`已在新窗口打开预览：${meta.name}`);
+      return;
+    }
+    if (category === 'video') {
+      setPreviewModalState({
+        kind: 'video',
+        mediaUrl: meta.fileUrl,
+        meta,
+      });
+      return;
+    }
+    notify('当前附件格式暂不支持在线预览，请点击【下载】到本地查看。');
+  };
+
+  // 审核通过并生效（支持详情弹窗审核与列表快捷通过）
+  const applyApproveRecord = (target: ExpertCertApplicationRecord, opinionText?: string) => {
     const nowTime = formatLocalTimestamp();
-    const hasPendingChange = Boolean(inspectingRecord.pendingChangeData);
+    const hasPendingChange = Boolean(target.pendingChangeData);
 
     let updatedRecord: ExpertCertApplicationRecord;
-    if (hasPendingChange && inspectingRecord.pendingChangeData) {
-      const nextData = inspectingRecord.pendingChangeData;
-      const oldSnapshotEntry = {
-        id: `snap-auto-${Date.now()}`,
-        competitionName: '变更前专家库留档快照（资料复核生效）',
-        reviewRound: (isSchoolExpertMode ? '校内评审' : '初赛评审') as '校内评审' | '初赛评审',
-        snapshotOrg: formatExpertAffiliation(
-          inspectingRecord.schoolOption,
-          inspectingRecord.organization
-        ),
-        snapshotSpecialty: inspectingRecord.specialty,
-        usedAt: nowTime.slice(0, 10),
-      };
+    if (hasPendingChange && target.pendingChangeData) {
+      const nextData = target.pendingChangeData;
       updatedRecord = {
-        ...inspectingRecord,
+        ...target,
         status: 'approved',
         schoolOption: nextData.schoolOption,
         organization: nextData.organization,
@@ -413,30 +483,31 @@ export const AdminExpertCertificationManagement: React.FC<
         attachments:
           nextData.attachments && nextData.attachments.length > 0
             ? nextData.attachments
-            : inspectingRecord.attachments,
+            : target.attachments,
         pendingChangeData: undefined,
         reviewedAt: nowTime,
         reviewer: reviewerName,
-        reviewComment: reviewOpinion.trim() || '资质核验通过并正式生效',
-        historicalSnapshots: [oldSnapshotEntry, ...(inspectingRecord.historicalSnapshots || [])],
+        reviewComment: (opinionText || '').trim() || '资质核验通过并正式生效',
       };
     } else {
       updatedRecord = {
-        ...inspectingRecord,
+        ...target,
         status: 'approved',
         reviewedAt: nowTime,
         reviewer: reviewerName,
-        reviewComment: reviewOpinion.trim() || '资质核验通过，纳入评审专家库',
+        reviewComment: (opinionText || '').trim() || '资质核验通过，纳入评审专家库',
       };
     }
 
     onChangeRecords((prev) =>
-      prev.map((item) => (item.id === inspectingRecord.id ? updatedRecord : item))
+      prev.map((item) => (item.id === target.id ? updatedRecord : item))
     );
     if (onApproveSyncExpert) {
       onApproveSyncExpert(updatedRecord, hasPendingChange);
     }
-    setInspectingRecord(null);
+    if (inspectingRecord?.id === target.id) {
+      setInspectingRecord(null);
+    }
     notify(
       hasPendingChange
         ? `已审核通过【${updatedRecord.realName}】的专家资料变更申请并同步生效！`
@@ -444,21 +515,20 @@ export const AdminExpertCertificationManagement: React.FC<
     );
   };
 
-  // 驳回
-  const handleReject = () => {
+  const handleApprove = () => {
     if (!inspectingRecord) return;
-    if (!reviewOpinion.trim()) {
-      setOpinionError('驳回时必须填写具体的审核意见 / 驳回原因，该原因将同步反馈给申请人。');
-      return;
-    }
+    applyApproveRecord(inspectingRecord, reviewOpinion);
+  };
 
+  // 执行驳回
+  const applyRejectRecord = (target: ExpertCertApplicationRecord, reasonText: string) => {
     const nowTime = formatLocalTimestamp();
-    const reason = reviewOpinion.trim();
-    const hasPendingChange = Boolean(inspectingRecord.pendingChangeData);
+    const reason = reasonText.trim();
+    const hasPendingChange = Boolean(target.pendingChangeData);
 
     const updatedRecord: ExpertCertApplicationRecord = hasPendingChange
       ? {
-          ...inspectingRecord,
+          ...target,
           status: 'approved',
           pendingChangeData: undefined,
           reviewedAt: nowTime,
@@ -466,7 +536,7 @@ export const AdminExpertCertificationManagement: React.FC<
           reviewComment: `资料变更已驳回：${reason}`,
         }
       : {
-          ...inspectingRecord,
+          ...target,
           status: 'rejected',
           pendingChangeData: undefined,
           reviewedAt: nowTime,
@@ -475,17 +545,65 @@ export const AdminExpertCertificationManagement: React.FC<
         };
 
     onChangeRecords((prev) =>
-      prev.map((item) => (item.id === inspectingRecord.id ? updatedRecord : item))
+      prev.map((item) => (item.id === target.id ? updatedRecord : item))
     );
     if (onRejectSyncExpert) {
       onRejectSyncExpert(updatedRecord, reason, hasPendingChange);
     }
-    setInspectingRecord(null);
+    if (inspectingRecord?.id === target.id) {
+      setInspectingRecord(null);
+    }
     notify(
       hasPendingChange
         ? `已驳回【${updatedRecord.realName}】的资料变更申请，原已认证专家信息继续保持有效。`
         : `已驳回【${updatedRecord.realName}】的专家认证申请。`
     );
+  };
+
+  // 详情/审核弹窗内驳回
+  const handleReject = () => {
+    if (!inspectingRecord) return;
+    if (!reviewOpinion.trim()) {
+      setOpinionError('驳回时必须填写具体的审核意见 / 驳回原因，该原因将同步反馈给申请人。');
+      return;
+    }
+    applyRejectRecord(inspectingRecord, reviewOpinion);
+  };
+
+  // 列表快捷打开驳回弹窗
+  const handleOpenRejectModal = (rec: ExpertCertApplicationRecord) => {
+    setRejectingRecord(rec);
+    setRejectReasonInput('');
+    setRejectModalError(null);
+  };
+
+  const handleConfirmRejectModal = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!rejectingRecord) return;
+    if (!rejectReasonInput.trim()) {
+      setRejectModalError('驳回时必须填写具体的驳回原因，该原因将同步反馈给申请人。');
+      return;
+    }
+    const target = rejectingRecord;
+    const reason = rejectReasonInput.trim();
+    setRejectingRecord(null);
+    setRejectReasonInput('');
+    setRejectModalError(null);
+    applyRejectRecord(target, reason);
+  };
+
+  const handleConfirmDeleteRecord = () => {
+    if (!deletingRecord) return;
+    const target = deletingRecord;
+    onChangeRecords((prev) => prev.filter((item) => item.id !== target.id));
+    if (inspectingRecord?.id === target.id) {
+      setInspectingRecord(null);
+    }
+    if (onDeleteSyncExpert) {
+      onDeleteSyncExpert(target);
+    }
+    setDeletingRecord(null);
+    notify(`已删除【${target.realName}】的${isSchoolExpertMode ? '高校专家' : '大赛专家'}认证记录！`);
   };
 
   // 选择已注册用户后自动带入其基础信息到专家基本信息表单
@@ -494,14 +612,6 @@ export const AdminExpertCertificationManagement: React.FC<
     setUserSearchKw('');
     setUserDropdownOpen(false);
     setExpertFormError(null);
-
-    const cleanRealName =
-      u.realName && u.realName.trim() && u.realName !== '-'
-        ? u.realName.trim()
-        : u.name.replace(/（.*?）/g, '').trim();
-    setFormRealName(cleanRealName);
-    setFormPhone(u.phone || '');
-    setFormEmail(u.email || '');
 
     const rawUniv = (u.university || '').trim();
     const isKnownSchool =
@@ -513,14 +623,10 @@ export const AdminExpertCertificationManagement: React.FC<
       setFormSchoolOption(rawUniv);
       setSchoolSearchKw(rawUniv);
       setFormOrganization(u.majorOrDept || '');
-    } else if (rawUniv && rawUniv !== '未绑定院校') {
-      setFormSchoolOption('其他');
-      setSchoolSearchKw('其他（企业/科研院所）');
-      setFormOrganization(rawUniv);
     } else {
       setFormSchoolOption('');
       setSchoolSearchKw('');
-      setFormOrganization('');
+      setFormOrganization(rawUniv && rawUniv !== '未绑定院校' ? rawUniv : u.majorOrDept || '');
     }
 
     if (u.name.includes('副教授')) {
@@ -538,9 +644,6 @@ export const AdminExpertCertificationManagement: React.FC<
     setSelectedUserId('');
     setUserSearchKw('');
     setUserDropdownOpen(false);
-    setFormRealName('');
-    setFormPhone('');
-    setFormEmail('');
     setFormSchoolOption(lockedUniversity || '');
     setSchoolSearchKw(lockedUniversity || '');
     setSchoolDropdownOpen(false);
@@ -569,15 +672,12 @@ export const AdminExpertCertificationManagement: React.FC<
     setSelectedUserId(matchedUser?.id || '');
     setUserSearchKw('');
     setUserDropdownOpen(false);
-    setFormRealName(rec.realName || '');
-    setFormPhone(rec.phone || '');
-    setFormEmail(rec.email || '');
-    setFormSchoolOption(sourceData.schoolOption || '');
-    setSchoolSearchKw(
-      sourceData.schoolOption === '其他'
-        ? '其他（企业/科研院所）'
-        : sourceData.schoolOption || ''
-    );
+    const normalizedSchool =
+      sourceData.schoolOption && sourceData.schoolOption !== '其他'
+        ? sourceData.schoolOption
+        : '';
+    setFormSchoolOption(normalizedSchool);
+    setSchoolSearchKw(normalizedSchool);
     setSchoolDropdownOpen(false);
     setFormOrganization(sourceData.organization || '');
     setFormPosition(sourceData.position || '');
@@ -667,20 +767,12 @@ export const AdminExpertCertificationManagement: React.FC<
       setExpertFormError('请先从已注册用户列表中搜索并选择要设为专家的用户。');
       return;
     }
-    if (!formRealName.trim()) {
-      setExpertFormError('请填写专家姓名。');
-      return;
-    }
-    if (!formPhone.trim()) {
-      setExpertFormError('请填写联系手机号。');
-      return;
-    }
     if (!formSchoolOption.trim()) {
-      setExpertFormError('请选择所属院校（企业或科研院所专家请选择“其他”）。');
+      setExpertFormError('请选择所属院校。');
       return;
     }
-    if (formSchoolOption === '其他' && !formOrganization.trim()) {
-      setExpertFormError('所属院校选择“其他”时，必须填写所在单位名称。');
+    if (!formOrganization.trim()) {
+      setExpertFormError('请填写所在单位（如院系/实验室/企业/科研院所）。');
       return;
     }
     if (!formPosition.trim()) {
@@ -713,9 +805,6 @@ export const AdminExpertCertificationManagement: React.FC<
     if (editingExpertRecord) {
       const updatedRecord: ExpertCertApplicationRecord = {
         ...editingExpertRecord,
-        realName: formRealName.trim(),
-        phone: formPhone.trim(),
-        email: formEmail.trim() || editingExpertRecord.email,
         schoolOption: formSchoolOption.trim(),
         organization: formOrganization.trim(),
         position: formPosition.trim(),
@@ -763,13 +852,19 @@ export const AdminExpertCertificationManagement: React.FC<
       }
 
       const resolvedUsername = selectedRegisteredUser.username || selectedRegisteredUser.id;
+      const cleanRealName =
+        selectedRegisteredUser.realName &&
+        selectedRegisteredUser.realName.trim() &&
+        selectedRegisteredUser.realName !== '-'
+          ? selectedRegisteredUser.realName.trim()
+          : selectedRegisteredUser.name.replace(/（.*?）/g, '').trim();
       const newRecord: ExpertCertApplicationRecord = {
         id: `exp-cert-${expertCategory}-${Date.now()}`,
         expertType: expertCategory,
         username: resolvedUsername,
-        realName: formRealName.trim(),
-        phone: formPhone.trim(),
-        email: formEmail.trim() || selectedRegisteredUser.email || `${resolvedUsername}@edu.cn`,
+        realName: cleanRealName,
+        phone: selectedRegisteredUser.phone || '',
+        email: selectedRegisteredUser.email || '',
         status: 'approved',
         schoolOption: (lockedUniversity || formSchoolOption).trim(),
         organization: formOrganization.trim(),
@@ -784,7 +879,7 @@ export const AdminExpertCertificationManagement: React.FC<
         reviewer: reviewerName,
         reviewComment: '后台管理员从已注册用户直接录入并设为认证专家',
         activeTasks: existing?.activeTasks || [],
-        historicalSnapshots: existing?.historicalSnapshots || [],
+        historicalSnapshots: [],
       };
 
       onChangeRecords((prev) => [
@@ -961,7 +1056,7 @@ export const AdminExpertCertificationManagement: React.FC<
                 value={lockedUniversity || filterSchool}
                 disabled={Boolean(lockedUniversity)}
                 onChange={(e) => setFilterSchool(e.target.value)}
-                placeholder={isSchoolExpertMode ? '输入所属院校名称' : '输入所属院校或“其他”'}
+                placeholder="输入所属院校名称"
                 className="w-full px-3 py-2 rounded-lg bg-white border border-slate-200 text-xs text-slate-800 focus:border-[#0284C7] focus:outline-none disabled:bg-slate-100 disabled:text-slate-600"
               />
             </div>
@@ -981,30 +1076,30 @@ export const AdminExpertCertificationManagement: React.FC<
               />
             </div>
 
-            <div className="md:col-span-3">
+            <div className="md:col-span-4">
               <label className="block text-[11px] font-bold text-slate-600 mb-1">提交时间</label>
               <div className="flex items-center gap-2">
                 <input
                   type="date"
                   value={dateStart}
                   onChange={(e) => setDateStart(e.target.value)}
-                  className="flex-1 px-2.5 py-2 rounded-lg bg-white border border-slate-200 text-xs text-slate-800 focus:border-[#0284C7] focus:outline-none"
+                  className="flex-1 min-w-0 px-2.5 py-2 rounded-lg bg-white border border-slate-200 text-xs text-slate-800 focus:border-[#0284C7] focus:outline-none"
                 />
-                <span className="text-xs text-slate-400">至</span>
+                <span className="text-xs text-slate-400 shrink-0">至</span>
                 <input
                   type="date"
                   value={dateEnd}
                   onChange={(e) => setDateEnd(e.target.value)}
-                  className="flex-1 px-2.5 py-2 rounded-lg bg-white border border-slate-200 text-xs text-slate-800 focus:border-[#0284C7] focus:outline-none"
+                  className="flex-1 min-w-0 px-2.5 py-2 rounded-lg bg-white border border-slate-200 text-xs text-slate-800 focus:border-[#0284C7] focus:outline-none"
                 />
               </div>
             </div>
 
-            <div className="md:col-span-2 flex items-center justify-end gap-2">
+            <div className="md:col-span-1 flex items-center justify-end gap-2">
               <button
                 type="button"
                 onClick={handleResetFilters}
-                className="px-3.5 py-2 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-slate-600 text-xs font-bold flex items-center gap-1 cursor-pointer"
+                className="px-3.5 py-2 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-slate-600 text-xs font-bold flex items-center gap-1 whitespace-nowrap cursor-pointer"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
                 <span>重置</span>
@@ -1015,19 +1110,19 @@ export const AdminExpertCertificationManagement: React.FC<
 
         {/* 3. 数据表格 */}
         <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse min-w-[1040px]">
+          <table className="w-full text-left border-collapse min-w-[1260px]">
             <thead>
-              <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
-                <th className="py-3.5 px-4">姓名</th>
-                <th className="py-3.5 px-4">手机号</th>
-                <th className="py-3.5 px-4">所属院校</th>
-                <th className="py-3.5 px-4">所在单位</th>
-                <th className="py-3.5 px-4">专业领域</th>
-                <th className="py-3.5 px-4">提交时间</th>
-                <th className="py-3.5 px-4">审核时间</th>
-                <th className="py-3.5 px-4">审核人</th>
-                <th className="py-3.5 px-4">状态</th>
-                <th className="py-3.5 px-4 text-right">操作</th>
+              <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-500 uppercase tracking-wider whitespace-nowrap">
+                <th className="py-3 px-3 whitespace-nowrap">姓名</th>
+                <th className="py-3 px-3 whitespace-nowrap">手机号</th>
+                <th className="py-3 px-3 whitespace-nowrap">所属院校</th>
+                <th className="py-3 px-3 whitespace-nowrap">所在单位</th>
+                <th className="py-3 px-3 whitespace-nowrap">专业领域</th>
+                <th className="py-3 px-3 whitespace-nowrap">提交时间</th>
+                <th className="py-3 px-3 whitespace-nowrap">审核时间</th>
+                <th className="py-3 px-3 whitespace-nowrap">审核人</th>
+                <th className="py-3 px-3 whitespace-nowrap">状态</th>
+                <th className="py-3 px-3 text-right whitespace-nowrap">操作</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-xs">
@@ -1039,94 +1134,96 @@ export const AdminExpertCertificationManagement: React.FC<
                 </tr>
               ) : (
                 filteredRecords.map((rec) => {
-                  const activeTasks = resolveActiveTasksForExpert(rec);
-                  const canReview = rec.status === 'pending';
                   return (
                     <tr key={rec.id} className="hover:bg-sky-50/35 transition-colors">
-                      <td className="py-3.5 px-4">
-                        <div className="font-bold text-slate-900 flex items-center gap-1.5">
+                      <td className="py-3 px-3 whitespace-nowrap">
+                        <div className="font-bold text-slate-900 inline-flex items-center gap-1.5 whitespace-nowrap">
                           <span>{rec.realName}</span>
-                          {rec.status === 'pending' && activeTasks.length > 0 && (
-                            <span
-                              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-red-50 text-red-600 border border-red-200 text-[10px] font-bold"
-                              title="该专家当前存在未完成的评审任务，审核时请注意回避校验"
-                            >
-                              <AlertTriangle className="w-3 h-3" />
-                              有待评任务
-                            </span>
-                          )}
                         </div>
-                        <div className="text-[11px] text-slate-400 mt-0.5">{rec.position}</div>
+                        <div
+                          className="text-[11px] text-slate-400 mt-0.5 truncate max-w-[160px]"
+                          title={rec.position}
+                        >
+                          {rec.position}
+                        </div>
                       </td>
-                      <td className="py-3.5 px-4 font-mono text-slate-700">{rec.phone}</td>
-                      <td className="py-3.5 px-4">
+                      <td className="py-3 px-3 font-mono text-slate-700 whitespace-nowrap">
+                        {rec.phone || '—'}
+                      </td>
+                      <td className="py-3 px-3 whitespace-nowrap">
                         <div className="font-bold text-slate-800 whitespace-nowrap">
                           {rec.schoolOption || '—'}
                         </div>
-                        {rec.status === 'pending' &&
-                          rec.pendingChangeData &&
-                          rec.pendingChangeData.schoolOption !== rec.schoolOption && (
-                            <div className="text-[11px] text-orange-700 font-semibold mt-0.5 whitespace-nowrap">
-                              申请更新 → {rec.pendingChangeData.schoolOption}
-                            </div>
-                          )}
                       </td>
-                      <td className="py-3.5 px-4">
-                        <div className="font-medium text-slate-700 max-w-[220px] truncate" title={rec.organization}>
+                      <td className="py-3 px-3 whitespace-nowrap">
+                        <div
+                          className="font-medium text-slate-700 max-w-[190px] truncate whitespace-nowrap"
+                          title={rec.organization}
+                        >
                           {rec.organization || '—'}
                         </div>
-                        {rec.status === 'pending' &&
-                          rec.pendingChangeData &&
-                          rec.pendingChangeData.organization !== rec.organization && (
-                            <div className="text-[11px] text-orange-700 font-semibold mt-0.5 truncate max-w-[220px]">
-                              申请更新 → {rec.pendingChangeData.organization || '—'}
-                            </div>
-                          )}
                       </td>
-                      <td className="py-3.5 px-4">
-                        <span className="inline-block px-2 py-0.5 rounded bg-sky-50 text-[#0369A1] border border-sky-200/80 font-semibold">
+                      <td className="py-3 px-3 whitespace-nowrap">
+                        <span
+                          className="inline-block px-2 py-0.5 rounded bg-sky-50 text-[#0369A1] border border-sky-200/80 font-semibold whitespace-nowrap max-w-[180px] truncate align-bottom"
+                          title={rec.specialty}
+                        >
                           {rec.specialty}
                         </span>
                       </td>
-                      <td className="py-3.5 px-4 font-mono text-slate-600 whitespace-nowrap">
+                      <td className="py-3 px-3 font-mono text-slate-600 whitespace-nowrap">
                         {rec.submittedAt}
                       </td>
-                      <td className="py-3.5 px-4 font-mono text-slate-500 whitespace-nowrap">
+                      <td className="py-3 px-3 font-mono text-slate-500 whitespace-nowrap">
                         {rec.reviewedAt || '—'}
                       </td>
-                      <td className="py-3.5 px-4 text-slate-600 whitespace-nowrap">
+                      <td className="py-3 px-3 text-slate-600 whitespace-nowrap">
                         {rec.reviewer || '—'}
                       </td>
-                      <td className="py-3.5 px-4 whitespace-nowrap">
+                      <td className="py-3 px-3 whitespace-nowrap">
                         {renderStatusBadge(rec.status)}
                       </td>
-                      <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                        <div className="inline-flex items-center gap-2">
+                      <td className="py-3 px-3 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1.5 flex-nowrap">
+                          {rec.status !== 'approved' && (
+                            <button
+                              type="button"
+                              onClick={() => applyApproveRecord(rec)}
+                              className="px-3 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-700 text-xs font-bold transition-colors whitespace-nowrap cursor-pointer"
+                            >
+                              通过
+                            </button>
+                          )}
+                          {rec.status !== 'rejected' && (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenRejectModal(rec)}
+                              className="px-3 py-1 rounded-lg bg-red-50 hover:bg-red-100 border border-red-200 text-red-600 text-xs font-bold transition-colors whitespace-nowrap cursor-pointer"
+                            >
+                              驳回
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => handleOpenModal(rec, 'detail')}
-                            className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-bold inline-flex items-center gap-1 cursor-pointer"
+                            className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition-colors whitespace-nowrap cursor-pointer"
                           >
-                            <Eye className="w-3.5 h-3.5 text-slate-500" />
-                            <span>查看详情</span>
+                            查看详情
                           </button>
                           <button
                             type="button"
                             onClick={() => handleOpenEditExpertModal(rec)}
-                            className="px-2.5 py-1.5 rounded-lg border border-sky-200 bg-sky-50 hover:bg-sky-100 text-[#0284C7] font-bold inline-flex items-center gap-1 cursor-pointer"
+                            className="px-2.5 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-200 text-[#0284C7] text-xs font-bold transition-colors whitespace-nowrap cursor-pointer"
                           >
-                            <Edit3 className="w-3.5 h-3.5" />
-                            <span>编辑</span>
+                            编辑
                           </button>
-                          {canReview && (
-                            <button
-                              type="button"
-                              onClick={() => handleOpenModal(rec, 'review')}
-                              className="px-3 py-1.5 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] text-white font-bold cursor-pointer shadow-2xs"
-                            >
-                              审核
-                            </button>
-                          )}
+                          <button
+                            type="button"
+                            onClick={() => setDeletingRecord(rec)}
+                            className="px-2.5 py-1 rounded-lg bg-red-50 hover:bg-red-100 border border-red-200 text-red-600 text-xs font-bold transition-colors whitespace-nowrap cursor-pointer"
+                          >
+                            删除
+                          </button>
                         </div>
                       </td>
                     </tr>
@@ -1314,26 +1411,26 @@ export const AdminExpertCertificationManagement: React.FC<
                 <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4 grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
                   <div>
                     <span className="text-slate-500">专家姓名：</span>
-                    <span className="font-bold text-slate-900">{inspectingRecord.realName}</span>
+                    <span className="font-bold text-slate-900">
+                      {inspectingRecord.realName || '—'}
+                    </span>
                   </div>
                   <div>
                     <span className="text-slate-500">联系手机：</span>
                     <span className="font-mono font-bold text-slate-900">
-                      {inspectingRecord.phone}
+                      {inspectingRecord.phone || '—'}
                     </span>
                   </div>
                   <div>
                     <span className="text-slate-500">联系邮箱：</span>
                     <span className="font-mono font-bold text-slate-900">
-                      {inspectingRecord.email}
+                      {inspectingRecord.email || '—'}
                     </span>
                   </div>
                   <div>
                     <span className="text-slate-500">所属院校：</span>
                     <span className="font-bold text-slate-900">
-                      {inspectingRecord.schoolOption === '其他'
-                        ? '其他（企业/科研院所）'
-                        : inspectingRecord.schoolOption}
+                      {inspectingRecord.schoolOption || '—'}
                     </span>
                   </div>
                   <div>
@@ -1392,13 +1489,16 @@ export const AdminExpertCertificationManagement: React.FC<
                   </div>
                 </div>
 
-                {/* 证明材料附件预览区 */}
-                <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-bold text-slate-800">
-                      证明材料附件（共 {inspectingAttachments.length} 份）
+                {/* 证明材料附件（与作品赛详情弹窗一致：支持常见文档、图片、视频预览及单件下载） */}
+                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="font-extrabold text-slate-800 inline-flex items-center gap-1.5">
+                      <FileText className="w-4 h-4 text-[#0284C7]" />
+                      <span>
+                        证明材料附件（共 {inspectingAttachments.length} 份）
+                      </span>
                       {inspectingRecord.status === 'pending' && inspectingRecord.pendingChangeData && (
-                        <span className="ml-2 text-orange-600 font-semibold">
+                        <span className="ml-1 text-orange-600 font-semibold">
                           （展示本次提交的最新证明材料）
                         </span>
                       )}
@@ -1406,114 +1506,85 @@ export const AdminExpertCertificationManagement: React.FC<
                   </div>
 
                   {inspectingAttachments.length > 0 ? (
-                    <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
-                      <div className="md:col-span-5 space-y-2">
-                        {inspectingAttachments.map((att, idx) => (
-                          <button
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                      {inspectingAttachments.map((att) => {
+                        const resolvedExt =
+                          att.fileType && att.fileType !== 'image' ? att.fileType : undefined;
+                        const previewCategory = getAttachmentPreviewCategory(att.name, resolvedExt);
+                        const canPreview = previewCategory !== 'unsupported';
+                        const isDocNewWin = previewCategory === 'document';
+                        const localBlobUrl =
+                          att.url &&
+                          (att.url.startsWith('blob:') || att.url.startsWith('data:'))
+                            ? att.url
+                            : undefined;
+                        const previewMeta: PreviewableAttachmentMeta = {
+                          name: att.name,
+                          ext: resolvedExt,
+                          sizeLabel: att.size,
+                          uploadedAt: inspectingRecord.submittedAt,
+                          fileUrl: localBlobUrl,
+                          university: formatExpertAffiliation(
+                            inspectingRecord.schoolOption,
+                            inspectingRecord.organization
+                          ),
+                          teamName: `${inspectingRecord.realName}（${
+                            isSchoolExpertMode ? '高校专家' : '大赛专家'
+                          }证明材料）`,
+                          workTitle: att.name,
+                          slotLabel: '专家资质证明材料',
+                          kind: 'proof_document',
+                        };
+                        return (
+                          <div
                             key={att.id}
-                            type="button"
-                            onClick={() => setActiveAttachmentIdx(idx)}
-                            className={`w-full p-2.5 rounded-lg border text-left text-xs flex items-center gap-2 transition-colors cursor-pointer ${
-                              activeAttachmentIdx === idx
-                                ? 'bg-sky-50 border-[#0284C7] text-[#0369A1]'
-                                : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
-                            }`}
+                            className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg bg-white border border-slate-200"
                           >
-                            <FileText className="w-4 h-4 shrink-0" />
-                            <div className="min-w-0 flex-1">
-                              <div className="font-bold truncate">{att.name}</div>
-                              <div className="text-[11px] opacity-75">
-                                {(att.fileType || 'FILE').toUpperCase()} · {att.size}
-                              </div>
-                            </div>
-                          </button>
-                        ))}
-                      </div>
-                      <div className="md:col-span-7 bg-slate-100 rounded-xl border border-slate-200 p-4 flex flex-col items-center justify-center min-h-[220px]">
-                        {(() => {
-                          const activeAtt =
-                            inspectingAttachments[activeAttachmentIdx] || inspectingAttachments[0];
-                          if (!activeAtt) return null;
-                          const previewCategory = getAttachmentPreviewCategory(
-                            activeAtt.name,
-                            activeAtt.fileType
-                          );
-                          const previewMeta = {
-                            name: activeAtt.name,
-                            ext:
-                              activeAtt.fileType && activeAtt.fileType !== 'image'
-                                ? activeAtt.fileType
-                                : undefined,
-                            sizeLabel: activeAtt.size,
-                            uploadedAt: inspectingRecord.submittedAt,
-                            fileUrl:
-                              activeAtt.url &&
-                              (activeAtt.url.startsWith('blob:') || activeAtt.url.startsWith('data:'))
-                                ? activeAtt.url
-                                : undefined,
-                            university: formatExpertAffiliation(
-                              inspectingRecord.schoolOption,
-                              inspectingRecord.organization
-                            ),
-                            teamName: `${inspectingRecord.realName}（${
-                              isSchoolExpertMode ? '高校专家' : '大赛专家'
-                            }证明材料）`,
-                            workTitle: activeAtt.name,
-                            slotLabel: '专家资质证明材料',
-                            kind: 'proof_document' as const,
-                          };
-                          if (previewCategory === 'image') {
-                            const imgSrc =
-                              activeAtt.url || buildMockPreviewImageDataUrl(previewMeta);
-                            return (
-                              <>
-                                <img
-                                  src={imgSrc}
-                                  alt={activeAtt.name}
-                                  className="max-h-[240px] rounded-lg object-contain bg-white shadow-xs"
-                                />
-                                <div className="text-[11px] text-slate-500 mt-2">
-                                  当前图片预览：{activeAtt.name}
-                                </div>
-                              </>
-                            );
-                          }
-                          if (previewCategory === 'document') {
-                            return (
-                              <div className="bg-white rounded-xl border border-slate-200 p-6 text-center space-y-3 w-full max-w-sm shadow-2xs">
-                                <FileText className="w-10 h-10 text-[#0284C7] mx-auto" />
-                                <div className="text-xs font-bold text-slate-900 break-all">
-                                  {activeAtt.name}
-                                </div>
-                                <div className="text-[11px] text-slate-500">
-                                  文件格式：{(activeAtt.fileType || 'DOC').toUpperCase()} · 大小：
-                                  {activeAtt.size}
-                                </div>
+                            {canPreview ? (
+                              <button
+                                type="button"
+                                onClick={() => handlePreviewAttachment(previewMeta, att.url)}
+                                title={isDocNewWin ? '点击在新窗口预览文档' : '点击打开弹窗预览'}
+                                className="font-semibold text-slate-800 hover:text-[#0284C7] hover:underline truncate text-left cursor-pointer"
+                              >
+                                {att.name}
+                              </button>
+                            ) : (
+                              <span className="font-semibold text-slate-800 truncate">
+                                {att.name}
+                              </span>
+                            )}
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <span className="font-mono text-[11px] text-slate-400 mr-0.5">
+                                {att.size}
+                              </span>
+                              {canPreview && (
                                 <button
                                   type="button"
-                                  onClick={() => openDocumentPreviewInNewWindow(previewMeta)}
-                                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold cursor-pointer shadow-xs"
+                                  onClick={() => handlePreviewAttachment(previewMeta, att.url)}
+                                  title={isDocNewWin ? '新窗口打开预览' : '打开弹窗预览'}
+                                  className="px-2 py-0.5 rounded bg-slate-100 hover:bg-[#0284C7] text-slate-700 hover:text-white border border-slate-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors"
                                 >
-                                  <ExternalLink className="w-3.5 h-3.5" />
-                                  <span>新窗口打开文档预览</span>
+                                  {isDocNewWin ? (
+                                    <ExternalLink className="w-3 h-3" />
+                                  ) : (
+                                    <Eye className="w-3 h-3" />
+                                  )}
+                                  <span>预览</span>
                                 </button>
-                              </div>
-                            );
-                          }
-                          return (
-                            <div className="bg-white rounded-xl border border-slate-200 p-6 text-center space-y-2 w-full max-w-sm shadow-2xs">
-                              <FileText className="w-10 h-10 text-slate-400 mx-auto" />
-                              <div className="text-xs font-bold text-slate-800 break-all">
-                                {activeAtt.name}
-                              </div>
-                              <div className="text-[11px] text-slate-500">
-                                压缩包/专有格式附件（{(activeAtt.fileType || 'FILE').toUpperCase()} ·{' '}
-                                {activeAtt.size}），请核验文件名与归档信息
-                              </div>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => handleDownloadExpertAttachment(previewMeta)}
+                                className="px-2 py-0.5 rounded bg-sky-50 hover:bg-[#0284C7] text-[#0284C7] hover:text-white border border-sky-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                              >
+                                <Download className="w-3 h-3" />
+                                <span>下载</span>
+                              </button>
                             </div>
-                          );
-                        })()}
-                      </div>
+                          </div>
+                        );
+                      })}
                     </div>
                   ) : (
                     <div className="text-xs text-slate-400">暂无附件</div>
@@ -1536,66 +1607,6 @@ export const AdminExpertCertificationManagement: React.FC<
                     </div>
                     {inspectingRecord.reviewComment && (
                       <div>审核意见：{inspectingRecord.reviewComment}</div>
-                    )}
-                  </div>
-                )}
-              </div>
-
-              {/* -------------------------------------------------------------
-                  历史快照溯源（正偏离）：底部折叠面板“历史评审使用快照”
-                 ------------------------------------------------------------- */}
-              <div className="rounded-xl border border-slate-200 overflow-hidden">
-                <button
-                  type="button"
-                  onClick={() => setSnapshotExpanded((v) => !v)}
-                  className="w-full px-4 py-3 bg-slate-50 hover:bg-slate-100/80 flex items-center justify-between text-xs font-bold text-slate-800 cursor-pointer transition-colors"
-                >
-                  <span className="flex items-center gap-2">
-                    <History className="w-4 h-4 text-[#0284C7]" />
-                    <span>历史评审使用快照（共 {inspectingRecord.historicalSnapshots.length} 条）</span>
-                  </span>
-                  {snapshotExpanded ? (
-                    <ChevronUp className="w-4 h-4 text-slate-500" />
-                  ) : (
-                    <ChevronDown className="w-4 h-4 text-slate-500" />
-                  )}
-                </button>
-
-                {snapshotExpanded && (
-                  <div className="p-4 bg-white border-t border-slate-200 overflow-x-auto">
-                    {inspectingRecord.historicalSnapshots.length > 0 ? (
-                      <table className="w-full text-left border-collapse text-xs">
-                        <thead>
-                          <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold">
-                            <th className="py-2.5 px-3">赛事名称</th>
-                            <th className="py-2.5 px-3">评审轮次</th>
-                            <th className="py-2.5 px-3">使用的学校 / 单位（快照）</th>
-                            <th className="py-2.5 px-3">使用的专业领域（快照）</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-100">
-                          {inspectingRecord.historicalSnapshots.map((snap) => (
-                            <tr key={snap.id}>
-                              <td className="py-2.5 px-3 font-semibold text-slate-800">
-                                {snap.competitionName}
-                              </td>
-                              <td className="py-2.5 px-3">
-                                <span className="px-2 py-0.5 rounded bg-sky-50 text-[#0284C7] font-bold">
-                                  {snap.reviewRound}
-                                </span>
-                              </td>
-                              <td className="py-2.5 px-3 text-slate-700">{snap.snapshotOrg}</td>
-                              <td className="py-2.5 px-3 text-slate-700">
-                                {snap.snapshotSpecialty}
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    ) : (
-                      <div className="py-6 text-center text-xs text-slate-400">
-                        该专家暂无历史评审使用快照记录
-                      </div>
                     )}
                   </div>
                 )}
@@ -1920,53 +1931,13 @@ export const AdminExpertCertificationManagement: React.FC<
                     </span>
                   </div>
 
-                  {/* 姓名 / 手机 / 邮箱 */}
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-                    <div className="space-y-1">
-                      <label className="block text-xs font-bold text-slate-700">
-                        专家姓名 <span className="text-red-500">*</span>
-                      </label>
-                      <input
-                        type="text"
-                        value={formRealName}
-                        onChange={(e) => setFormRealName(e.target.value)}
-                        placeholder="请输入专家真实姓名"
-                        className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs text-slate-900 focus:border-[#0284C7] focus:outline-none"
-                      />
-                    </div>
-                    <div className="space-y-1">
-                      <label className="block text-xs font-bold text-slate-700">
-                        联系手机 <span className="text-red-500">*</span>
-                      </label>
-                      <input
-                        type="text"
-                        value={formPhone}
-                        onChange={(e) => setFormPhone(e.target.value)}
-                        placeholder="请输入联系手机号"
-                        className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs font-mono text-slate-900 focus:border-[#0284C7] focus:outline-none"
-                      />
-                    </div>
-                    <div className="space-y-1">
-                      <label className="block text-xs font-bold text-slate-700">
-                        联系邮箱
-                      </label>
-                      <input
-                        type="email"
-                        value={formEmail}
-                        onChange={(e) => setFormEmail(e.target.value)}
-                        placeholder="请输入联系邮箱"
-                        className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs font-mono text-slate-900 focus:border-[#0284C7] focus:outline-none"
-                      />
-                    </div>
-                  </div>
-
                   {/* 所属院校 + 所在单位 */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                     <div className="space-y-1 relative">
                       <label className="block text-xs font-bold text-slate-700">
                         所属院校 <span className="text-red-500">*</span>
                         <span className="font-normal text-slate-400 ml-1">
-                          （非高校专家请选“其他”）
+                          （可选任职院校或毕业院校）
                         </span>
                       </label>
                       <div className="relative">
@@ -1982,7 +1953,7 @@ export const AdminExpertCertificationManagement: React.FC<
                             setSchoolDropdownOpen(true);
                             if (!e.target.value.trim()) setFormSchoolOption('');
                           }}
-                          placeholder="搜索选择高校，或选“其他（企业/科研院所）”"
+                          placeholder="搜索选择所属院校（任职院校或毕业院校）"
                           className="w-full pl-8 pr-8 py-2 rounded-lg border border-slate-300 text-xs text-slate-900 focus:border-[#0284C7] focus:outline-none disabled:bg-slate-100 disabled:text-slate-600"
                         />
                         {!lockedUniversity && (
@@ -1991,60 +1962,46 @@ export const AdminExpertCertificationManagement: React.FC<
                       </div>
                       {!lockedUniversity && schoolDropdownOpen && (
                         <div className="absolute z-30 left-0 right-0 mt-1 bg-white border border-slate-200 rounded-xl shadow-xl max-h-48 overflow-y-auto divide-y divide-slate-100">
-                          <button
-                            type="button"
-                            onMouseDown={() => {
-                              setFormSchoolOption('其他');
-                              setSchoolSearchKw('其他（企业/科研院所）');
-                              setSchoolDropdownOpen(false);
-                            }}
-                            className={`w-full px-3 py-2 text-left text-xs font-bold flex items-center justify-between hover:bg-amber-50 cursor-pointer ${
-                              formSchoolOption === '其他'
-                                ? 'bg-amber-50 text-amber-800'
-                                : 'text-amber-700'
-                            }`}
-                          >
-                            <span>其他（企业 / 科研院所 / 测评机构）</span>
-                            <span className="text-[10px] font-normal">需必填所在单位</span>
-                          </button>
-                          {filteredSchoolOptions.map((s) => (
-                            <button
-                              key={s}
-                              type="button"
-                              onMouseDown={() => {
-                                setFormSchoolOption(s);
-                                setSchoolSearchKw(s);
-                                setSchoolDropdownOpen(false);
-                              }}
-                              className={`w-full px-3 py-2 text-left text-xs hover:bg-sky-50 cursor-pointer ${
-                                formSchoolOption === s
-                                  ? 'bg-sky-50 text-[#0284C7] font-bold'
-                                  : 'text-slate-700'
-                              }`}
-                            >
-                              {s}
-                            </button>
-                          ))}
+                          {filteredSchoolOptions.length === 0 ? (
+                            <div className="px-3 py-3 text-center text-xs text-slate-400">
+                              未匹配到高校名称，请调整关键字
+                            </div>
+                          ) : (
+                            filteredSchoolOptions.map((s) => (
+                              <button
+                                key={s}
+                                type="button"
+                                onMouseDown={() => {
+                                  setFormSchoolOption(s);
+                                  setSchoolSearchKw(s);
+                                  setSchoolDropdownOpen(false);
+                                }}
+                                className={`w-full px-3 py-2 text-left text-xs hover:bg-sky-50 cursor-pointer ${
+                                  formSchoolOption === s
+                                    ? 'bg-sky-50 text-[#0284C7] font-bold'
+                                    : 'text-slate-700'
+                                }`}
+                              >
+                                {s}
+                              </button>
+                            ))
+                          )}
                         </div>
                       )}
                     </div>
 
                     <div className="space-y-1">
                       <label className="block text-xs font-bold text-slate-700">
-                        所在单位 {formSchoolOption === '其他' && <span className="text-red-500">*</span>}
+                        所在单位 <span className="text-red-500">*</span>
                         <span className="font-normal text-slate-400 ml-1">
-                          {formSchoolOption === '其他' ? '（必填）' : '（院系/实验室，选填）'}
+                          （必填，如院系/实验室/企业/科研院所）
                         </span>
                       </label>
                       <input
                         type="text"
                         value={formOrganization}
                         onChange={(e) => setFormOrganization(e.target.value)}
-                        placeholder={
-                          formSchoolOption === '其他'
-                            ? '请输入企业或科研院所全称'
-                            : '例如：网络空间安全学院 · 系统安全实验室'
-                        }
+                        placeholder="请输入所在单位（如：网络空间安全学院 / 某网络安全企业）"
                         className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs text-slate-900 focus:border-[#0284C7] focus:outline-none"
                       />
                     </div>
@@ -2235,7 +2192,7 @@ export const AdminExpertCertificationManagement: React.FC<
                             <input
                               type="file"
                               multiple
-                              accept=".jpg,.jpeg,.png,.pdf,.doc,.docx,.ppt,.pptx,.zip,.rar"
+                              accept=".jpg,.jpeg,.png,.gif,.webp,.pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.csv,.txt,.md,.mp4,.mov,.mkv,.avi,.webm,.zip,.rar"
                               onChange={handleUploadExpertFormFiles}
                               className="hidden"
                             />
@@ -2307,6 +2264,274 @@ export const AdminExpertCertificationManagement: React.FC<
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* =====================================================================
+          驳回原因弹窗（列表中点击【驳回】触发）
+         ===================================================================== */}
+      {rejectingRecord && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4">
+          <div className="bg-white border border-slate-200 rounded-2xl max-w-md w-full overflow-hidden shadow-2xl">
+            <div className="px-6 py-4 bg-red-600 text-white font-bold text-sm flex items-center justify-between">
+              <span>驳回{isSchoolExpertMode ? '高校专家' : '大赛专家'}认证 — {rejectingRecord.realName}</span>
+              <button
+                type="button"
+                onClick={() => setRejectingRecord(null)}
+                className="text-white/80 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form onSubmit={handleConfirmRejectModal} className="p-6 space-y-4">
+              {rejectModalError && (
+                <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 font-semibold flex items-center gap-1.5">
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  <span>{rejectModalError}</span>
+                </div>
+              )}
+              <div className="space-y-1.5">
+                <label className="block text-xs font-bold text-slate-700">
+                  驳回原因 <span className="text-red-500">*</span>
+                  <span className="font-normal text-slate-400 ml-1">（将同步反馈给申请人）</span>
+                </label>
+                <textarea
+                  rows={3}
+                  value={rejectReasonInput}
+                  onChange={(e) => {
+                    setRejectReasonInput(e.target.value);
+                    setRejectModalError(null);
+                  }}
+                  placeholder="请填写具体的驳回原因（例如：证明材料模糊或缺少公章，请重新上传清晰文件）"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-300 text-xs text-slate-800 focus:bg-white focus:border-red-500 focus:outline-none resize-none"
+                />
+              </div>
+              <div className="flex justify-end gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setRejectingRecord(null)}
+                  className="px-4 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer"
+                >
+                  取消
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-bold cursor-pointer shadow-xs"
+                >
+                  确认驳回
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* =====================================================================
+          删除确认弹窗
+         ===================================================================== */}
+      {deletingRecord && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4">
+          <div className="bg-white border border-slate-200 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-extrabold text-slate-900 flex items-center gap-2">
+                <Trash2 className="w-4 h-4 text-red-600" />
+                <span>确认删除{isSchoolExpertMode ? '高校专家认证' : '大赛专家认证'}记录</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setDeletingRecord(null)}
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              确定要删除专家{' '}
+              <span className="font-bold text-slate-900">{deletingRecord.realName}</span>（
+              {deletingRecord.schoolOption} · {deletingRecord.organization || '—'}）的
+              {isSchoolExpertMode ? '高校专家认证' : '大赛专家认证'}记录吗？删除后该记录将从列表及对应专家库中移除。
+            </p>
+            <div className="flex justify-end gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={() => setDeletingRecord(null)}
+                className="px-4 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmDeleteRecord}
+                className="px-4 py-2 rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs font-bold cursor-pointer shadow-xs"
+              >
+                确认删除
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* =====================================================================
+          图片与视频在线预览弹窗（与作品赛详情弹窗保持一致）
+         ===================================================================== */}
+      {previewModalState && (
+        <div
+          className="fixed inset-0 z-[60] bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setPreviewModalState(null)}
+        >
+          <div
+            className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-3.5 bg-slate-900 text-white flex items-center justify-between gap-3 shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                {previewModalState.kind === 'image' ? (
+                  <ImageIcon className="w-4 h-4 text-sky-400 shrink-0" />
+                ) : (
+                  <Video className="w-4 h-4 text-sky-400 shrink-0" />
+                )}
+                <div className="min-w-0">
+                  <div className="text-xs sm:text-sm font-extrabold truncate">
+                    {previewModalState.meta.name}
+                  </div>
+                  <div className="text-[11px] text-slate-400 flex items-center gap-2">
+                    <span>
+                      {previewModalState.kind === 'image' ? '图片在线预览' : '视频在线播放'}
+                    </span>
+                    {previewModalState.meta.sizeLabel && (
+                      <span className="font-mono">· {previewModalState.meta.sizeLabel}</span>
+                    )}
+                    {previewModalState.meta.slotLabel && (
+                      <span>· {previewModalState.meta.slotLabel}</span>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                {previewModalState.kind === 'image' && (
+                  <div className="flex items-center gap-1 bg-slate-800 rounded-lg px-2 py-1 border border-slate-700">
+                    <button
+                      type="button"
+                      disabled={previewZoom === 75}
+                      onClick={() =>
+                        setPreviewZoom((z) =>
+                          z === 150 ? 125 : z === 125 ? 100 : 75
+                        )
+                      }
+                      className="p-1 rounded hover:bg-slate-700 disabled:opacity-35 text-slate-200 cursor-pointer"
+                      title="缩小"
+                    >
+                      <ZoomOut className="w-3.5 h-3.5" />
+                    </button>
+                    <span className="text-[11px] font-mono text-slate-200 min-w-[38px] text-center">
+                      {previewZoom}%
+                    </span>
+                    <button
+                      type="button"
+                      disabled={previewZoom === 150}
+                      onClick={() =>
+                        setPreviewZoom((z) =>
+                          z === 75 ? 100 : z === 100 ? 125 : 150
+                        )
+                      }
+                      className="p-1 rounded hover:bg-slate-700 disabled:opacity-35 text-slate-200 cursor-pointer"
+                      title="放大"
+                    >
+                      <ZoomIn className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPreviewZoom(100)}
+                      className="p-1 rounded hover:bg-slate-700 text-slate-200 cursor-pointer"
+                      title="重置比例"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => handleDownloadExpertAttachment(previewModalState.meta)}
+                  className="px-3 py-1.5 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>下载</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreviewModalState(null)}
+                  className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-auto bg-slate-100 p-4 sm:p-6 flex items-center justify-center min-h-[340px]">
+              {previewModalState.kind === 'image' ? (
+                <img
+                  src={previewModalState.mediaUrl}
+                  alt={previewModalState.meta.name}
+                  className={`${
+                    previewZoom === 75
+                      ? 'max-h-[42vh] max-w-[65%]'
+                      : previewZoom === 125
+                      ? 'max-h-[68vh] max-w-[100%]'
+                      : previewZoom === 150
+                      ? 'max-h-[76vh] max-w-none'
+                      : 'max-h-[58vh] max-w-[85%]'
+                  } object-contain rounded-xl shadow-lg bg-white border border-slate-200 transition-all`}
+                />
+              ) : previewModalState.mediaUrl ? (
+                <video
+                  src={previewModalState.mediaUrl}
+                  controls
+                  autoPlay
+                  className="w-full max-h-[68vh] rounded-xl bg-black shadow-lg"
+                />
+              ) : (
+                <div className="w-full max-w-2xl rounded-2xl bg-slate-900 text-white p-8 text-center space-y-4 border border-slate-700 shadow-xl">
+                  <div className="w-14 h-14 rounded-full bg-sky-500/20 border border-sky-400/40 flex items-center justify-center mx-auto">
+                    <Video className="w-7 h-7 text-sky-400" />
+                  </div>
+                  <div className="space-y-1">
+                    <div className="text-sm font-extrabold">{previewModalState.meta.name}</div>
+                    <div className="text-xs text-slate-400">
+                      {previewModalState.meta.teamName || '专家认证演示视频'}
+                    </div>
+                  </div>
+                  <p className="text-xs text-slate-300 leading-relaxed max-w-lg mx-auto">
+                    当前为平台示例视频条目，完整视频文件（{previewModalState.meta.sizeLabel || '—'}）支持点击下方按钮下载查看；上传本地视频文件后即可在此直接播放。
+                  </p>
+                  <div className="pt-2">
+                    <button
+                      type="button"
+                      onClick={() => handleDownloadExpertAttachment(previewModalState.meta)}
+                      className="px-4 py-2 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>下载视频附件</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 shrink-0">
+              <span>
+                {previewModalState.meta.university
+                  ? `所属院校/单位：${previewModalState.meta.university} · `
+                  : ''}
+                {previewModalState.meta.teamName || '附件预览弹窗'}
+              </span>
+              <span className="font-mono">
+                {previewModalState.meta.uploadedAt
+                  ? `上传时间：${previewModalState.meta.uploadedAt}`
+                  : '支持点击空白处或右上角关闭'}
+              </span>
+            </div>
           </div>
         </div>
       )}

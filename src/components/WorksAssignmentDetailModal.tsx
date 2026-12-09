@@ -98,7 +98,7 @@ export const WorksAssignmentDetailModal: React.FC<WorksAssignmentDetailModalProp
   const threshold = activeConfig.scoreDiffThreshold || 3;
   const isScoreDiffWarn = summary.scoredCount >= 2 && summary.scoreDiff > threshold;
   const assignedIdSet = new Set(records.map((r) => r.expertId));
-  const isFrozen = isFinalistListPublished;
+  const isFrozen = isFinalistListPublished || team.status === 'finalist' || team.status === 'eliminated';
 
   // 构建可选候选专家列表（自动过滤已分配给该作品的专家；校赛严格限定本校专家）
   const candidateExperts = allPoolExperts
@@ -408,7 +408,7 @@ export const WorksAssignmentDetailModal: React.FC<WorksAssignmentDetailModalProp
             </div>
           )}
 
-          {/* ==================== 第一部分：顶部概况与预警区 ==================== */}
+          {/* ==================== 第一部分：顶部概况与提醒区 ==================== */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
             {/* 基本信息卡片 */}
             <div className="lg:col-span-7 p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
@@ -532,14 +532,14 @@ export const WorksAssignmentDetailModal: React.FC<WorksAssignmentDetailModalProp
                     {summary.scoredCount >= 2 ? `${summary.scoreDiff} 分` : '-'}
                   </div>
                   <div className="text-[10px] text-slate-500 mt-0.5">
-                    预警阈值 &gt; {threshold} 分
+                    提醒阈值 &gt; {threshold} 分
                   </div>
                 </div>
               </div>
             </div>
           </div>
 
-          {/* 分差预警条（如触发分差预警则展示） */}
+          {/* 分差提醒条（如触发分差提醒则展示） */}
           {isScoreDiffWarn && (
             <div className="p-4 rounded-2xl bg-red-50 border-2 border-red-300 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-start gap-2.5 text-red-800">
@@ -550,7 +550,7 @@ export const WorksAssignmentDetailModal: React.FC<WorksAssignmentDetailModalProp
                     {summary.minScore} 分），建议增派专家进行仲裁或复核。
                   </div>
                   <div className="text-[11px] text-red-700/90 mt-0.5">
-                    当前极差 {summary.scoreDiff} 分（超出预警阈值 {threshold} 分）。当增派专家达到 4 人及以上已评时，系统将自动去掉 1 个最高分和 1 个最低分重新计算最终得分。
+                    当前极差 {summary.scoreDiff} 分（超出提醒阈值 {threshold} 分）。当增派专家达到 4 人及以上已评时，系统将自动去掉 1 个最高分和 1 个最低分重新计算最终得分。
                   </div>
                 </div>
               </div>
@@ -1194,13 +1194,6 @@ export const WorksAssignmentDetailModal: React.FC<WorksAssignmentDetailModalProp
                         <span className="font-semibold text-slate-900">{v.workTitle}</span>
                       </div>
                     )}
-
-                    <div className="text-[11px] text-slate-600 leading-relaxed">
-                      <span className="text-slate-400">变更说明：</span>
-                      {v.changeDetails && v.changeDetails.length > 0
-                        ? v.changeDetails.join('；')
-                        : v.summary}
-                    </div>
 
                     {v.attachmentNames && v.attachmentNames.length > 0 && (
                       <div className="text-[11px] text-slate-500 flex flex-wrap gap-1.5 pt-0.5">

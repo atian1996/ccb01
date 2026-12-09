@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import type { BackendAdminRoleType } from './AdminRegistrationManagement';
 import type { AuditLogEntry } from './AuthAndUserCenter';
+import { SearchableSchoolSelect } from './SearchableSchoolSelect';
 import {
   EXPERT_KEYWORD_TAXONOMY,
   type ExpertCertApplicationRecord,
@@ -61,6 +62,19 @@ interface WorksExpertAssignDrawerProps {
   onSendSystemNotification?: (title: string, desc: string) => void;
 }
 
+function derivePresetOrganization(title: string, university: string): string {
+  const clean = title.split(/[\/｜|]/)[0]?.trim() || '';
+  const match = clean.match(/^(.+?(?:学院|研究院|研究所|实验室|中心|系))/);
+  if (match && match[1]) return match[1].trim();
+  const stripped = clean
+    .replace(
+      /(教授|副教授|研究员|副研究员|高级工程师|工程师|主任|副主任|所长|副所长|博导|硕导|院长|副院长)+$/g,
+      ''
+    )
+    .trim();
+  return stripped || `${university}相关教研单位`;
+}
+
 /** 构造统一专家池（融合预设专家库 + 后台专家认证已通过/变更复核中的专家） */
 export function buildUnifiedExpertPool(
   expertCertRecords: ExpertCertApplicationRecord[],
@@ -89,7 +103,7 @@ export function buildUnifiedExpertPool(
       id: exp.id,
       name: exp.name,
       university: exp.university,
-      organization: exp.university,
+      organization: derivePresetOrganization(exp.title, exp.university),
       title: exp.title,
       keywords: kwList.length > 0 ? kwList : [...exp.directions],
       keywordRows: rows.map((r) => ({ ...r })),
@@ -108,7 +122,8 @@ export function buildUnifiedExpertPool(
       const univ =
         rec.schoolOption && rec.schoolOption !== '其他'
           ? rec.schoolOption
-          : rec.organization || '外部科研机构';
+          : rec.organization || '院校专家';
+      const org = rec.organization?.trim() || `${univ}专家组`;
       const kwSet = new Set<string>();
       const validRows = rec.keywordRows
         .filter((r) => r.primary.trim() || r.secondary.trim())
@@ -127,6 +142,9 @@ export function buildUnifiedExpertPool(
       if (existingSame) {
         const mergedKw = Array.from(new Set([...Array.from(kwSet), ...existingSame.keywords]));
         existingSame.keywords = mergedKw;
+        if (rec.organization?.trim()) {
+          existingSame.organization = rec.organization.trim();
+        }
         const rowSeen = new Set(
           existingSame.keywordRows.map((r) => `${r.primary}::${r.secondary}`)
         );
@@ -142,10 +160,7 @@ export function buildUnifiedExpertPool(
           id: rec.id,
           name: rec.realName,
           university: univ,
-          organization:
-            rec.organization && rec.organization !== univ
-              ? `${univ} · ${rec.organization}`
-              : univ,
+          organization: org,
           title: rec.position || '认证评审专家',
           keywords: Array.from(kwSet),
           keywordRows: validRows,
@@ -160,10 +175,10 @@ export function buildUnifiedExpertPool(
 
 /**
  * 作品赛专家精准匹配算法：
- * 1) 按所在赛道/命题方向读取后台配置的 3 组关键词（含自由作品赛）；
- * 2) 严格按第 1 组 → 第 2 组 → 第 3 组顺序匹配；
- * 3) 每组关键词内优先匹配二级关键词，二级未命中时再回退匹配一级关键词；
- * 4) 若为自由作品赛且学生填写了作品领域关键词，同步按“先二级后一级”加权优先。
+ * 1) 若为自由作品赛且学生填写了作品领域关键词，按“先二级后一级”加权匹配；
+ * 2) 若为命题挑战赛，按命题方向读取后台配置的 2 组关键词；
+ * 3) 严格按第 1 组 → 第 2 组顺序匹配；
+ * 4) 每组关键词内优先匹配二级关键词，二级未命中时再回退匹配一级关键词。
  */
 export function calcWorksExpertMatchDetail(
   expert: UnifiedPoolExpert,
@@ -187,42 +202,39 @@ export function calcWorksExpertMatchDetail(
     else expertSecondaries.add(low);
   });
 
-  const dirKey =
-    team.trackType === '自由作品赛'
-      ? '自由作品赛'
-      : team.propositionDirection || '自由作品赛';
-  const tuple =
-    activeConfig?.directionExpertKeywords?.[dirKey] ||
-    DEFAULT_DIRECTION_KEYWORD_MAP[dirKey] ||
-    createFallbackDirectionKeywordTuple();
-
   let score = 0;
   let bestLabel = '';
 
-  // 自由作品赛：优先参考学生填写的作品所属 1 组关键词（先二级，后一级）
-  if (team.trackType === '自由作品赛' && team.freeTrackKeyword?.primary) {
-    const fSec = (team.freeTrackKeyword.secondary || '').trim().toLowerCase();
-    const fPri = team.freeTrackKeyword.primary.trim().toLowerCase();
-    if (fSec && expertSecondaries.has(fSec)) {
-      score += 30000;
-      bestLabel = '作品关键词二级命中';
-    } else if (fPri && expertPrimaries.has(fPri)) {
-      score += 15000;
-      bestLabel = '作品关键词一级命中';
+  if (team.trackType === '自由作品赛') {
+    if (team.freeTrackKeyword?.primary) {
+      const fSec = (team.freeTrackKeyword.secondary || '').trim().toLowerCase();
+      const fPri = team.freeTrackKeyword.primary.trim().toLowerCase();
+      if (fSec && expertSecondaries.has(fSec)) {
+        score += 30000;
+        bestLabel = '作品关键词二级命中';
+      } else if (fPri && expertPrimaries.has(fPri)) {
+        score += 15000;
+        bestLabel = '作品关键词一级命中';
+      }
     }
+    return { score, label: bestLabel };
   }
 
-  // 按第 1 -> 第 2 -> 第 3 组顺序匹配；组内先二级，未命中再匹配一级
+  const dirKey = team.propositionDirection || '';
+  const tuple =
+    (dirKey && activeConfig?.directionExpertKeywords?.[dirKey]) ||
+    (dirKey && DEFAULT_DIRECTION_KEYWORD_MAP[dirKey]) ||
+    createFallbackDirectionKeywordTuple();
+
   const groupWeights: Array<[number, number]> = [
     [10000, 5000],
     [2000, 1000],
-    [400, 200],
   ];
 
-  tuple.forEach((group, idx) => {
+  tuple.slice(0, 2).forEach((group, idx) => {
     const pri = (group?.primary || '').trim().toLowerCase();
     const sec = (group?.secondary || '').trim().toLowerCase();
-    const [secW, priW] = groupWeights[idx] || [400, 200];
+    const [secW, priW] = groupWeights[idx] || [2000, 1000];
 
     if (sec && expertSecondaries.has(sec)) {
       score += secW;
@@ -248,6 +260,26 @@ function formatStdToDatetimeLocal(val?: string): string {
   return cleaned.length >= 19 ? cleaned.slice(0, 19) : cleaned.slice(0, 16);
 }
 
+function matchesTwoLevelKeyword(
+  exp: UnifiedPoolExpert,
+  primaryKw: string,
+  secondaryKw: string
+): boolean {
+  if (secondaryKw !== 'all') {
+    const hitRow = (exp.keywordRows || []).some((r) => r.secondary === secondaryKw);
+    const hitFlat = exp.keywords.some((k) => k === secondaryKw);
+    return hitRow || hitFlat;
+  }
+  if (primaryKw !== 'all') {
+    const hitRow = (exp.keywordRows || []).some((r) => r.primary === primaryKw);
+    const hitFlat = exp.keywords.some((k) => k === primaryKw);
+    const cat = EXPERT_KEYWORD_TAXONOMY.find((c) => c.primary === primaryKw);
+    const hitSub = cat ? cat.secondaries.some((s) => exp.keywords.includes(s)) : false;
+    return hitRow || hitFlat || hitSub;
+  }
+  return true;
+}
+
 export const WorksExpertAssignDrawer: React.FC<WorksExpertAssignDrawerProps> = ({
   isOpen,
   stage,
@@ -261,23 +293,37 @@ export const WorksExpertAssignDrawer: React.FC<WorksExpertAssignDrawerProps> = (
   onClose,
   onCommitAssignments,
 }) => {
-  const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [step, setStep] = useState<1 | 2>(1);
 
-  // Step 1 参数状态
+  // 回避规则为系统内置刚性约束（不再提供前台可取消开关）
+  const avoidSameSchool = stage === 'prelim';
+
+  // Step 1 参数与筛选状态
   const [keywordSearch, setKeywordSearch] = useState('');
-  const [selectedKeywordTag, setSelectedKeywordTag] = useState<string>('all');
-  const [unitSearch, setUnitSearch] = useState<string>('');
+  const [poolSchoolFilter, setPoolSchoolFilter] = useState<string>('all');
+  const [poolOrgFilter, setPoolOrgFilter] = useState<string>('');
+  const [poolPrimaryKw, setPoolPrimaryKw] = useState<string>('all');
+  const [poolSecondaryKw, setPoolSecondaryKw] = useState<string>('all');
   const [step1Page, setStep1Page] = useState<number>(1);
   const [step2Page, setStep2Page] = useState<number>(1);
-  const [step3Page, setStep3Page] = useState<number>(1);
   const [deadlineInput, setDeadlineInput] = useState<string>(() =>
     stage === 'prelim'
       ? formatStdToDatetimeLocal(activeConfig.prelimReviewDeadline || '2026-11-18 23:59:59')
-      : formatStdToDatetimeLocal(activeConfig.schoolReviewDeadline || '')
+      : formatStdToDatetimeLocal(activeConfig.schoolReviewDeadline || '2026-11-05 23:59:59')
   );
   const [expertsPerWork, setExpertsPerWork] = useState<number>(3);
-  const [avoidSameSchool, setAvoidSameSchool] = useState<boolean>(stage === 'prelim');
   const [step1Error, setStep1Error] = useState<string | null>(null);
+
+  // Step 2 手动添加二次弹窗状态
+  const [draftAssignments, setDraftAssignments] = useState<Record<string, string[]>>({});
+  const [activeTeamId, setActiveTeamId] = useState<string>(targetTeams[0]?.id || '');
+  const [showManualAddModal, setShowManualAddModal] = useState(false);
+  const [manualSearch, setManualSearch] = useState('');
+  const [manualSchoolFilter, setManualSchoolFilter] = useState<string>('all');
+  const [manualOrgFilter, setManualOrgFilter] = useState<string>('');
+  const [manualPrimaryKw, setManualPrimaryKw] = useState<string>('all');
+  const [manualSecondaryKw, setManualSecondaryKw] = useState<string>('all');
+  const [manualAddError, setManualAddError] = useState<string | null>(null);
 
   // 全部统一专家库
   const allPoolExperts = useMemo(
@@ -303,57 +349,83 @@ export const WorksExpertAssignDrawer: React.FC<WorksExpertAssignDrawerProps> = (
   );
 
   useEffect(() => {
+    if (!isOpen) return;
     setSelectedPoolIds(baseStageExperts.map((e) => e.id));
     setStep(1);
     setStep1Error(null);
-  }, [isOpen, stage, adminRole, adminInstitutionName, baseStageExperts]);
+    setKeywordSearch('');
+    setPoolSchoolFilter('all');
+    setPoolOrgFilter('');
+    setPoolPrimaryKw('all');
+    setPoolSecondaryKw('all');
+    setStep1Page(1);
+    setStep2Page(1);
+    setShowManualAddModal(false);
+    setManualAddError(null);
+    setDeadlineInput(
+      stage === 'prelim'
+        ? formatStdToDatetimeLocal(activeConfig.prelimReviewDeadline || '2026-11-18 23:59:59')
+        : formatStdToDatetimeLocal(activeConfig.schoolReviewDeadline || '2026-11-05 23:59:59')
+    );
+  }, [
+    isOpen,
+    stage,
+    adminRole,
+    adminInstitutionName,
+    baseStageExperts,
+    activeConfig.prelimReviewDeadline,
+    activeConfig.schoolReviewDeadline,
+  ]);
 
-  // 可筛选关键词选项（一级 + 二级专家关键词体系）
-  const keywordOptions = useMemo(() => {
-    const set = new Set<string>();
-    EXPERT_KEYWORD_TAXONOMY.forEach((cat) => {
-      set.add(cat.primary);
-      cat.secondaries.forEach((s) => set.add(s));
-    });
-    baseStageExperts.forEach((e) => e.keywords.forEach((k) => set.add(k)));
-    return Array.from(set);
-  }, [baseStageExperts]);
+  // 专家池可选所属高校列表
+  const poolSchoolOptions = useMemo(
+    () => Array.from(new Set(baseStageExperts.map((e) => e.university).filter(Boolean))),
+    [baseStageExperts]
+  );
+
+  // Step 1 二级关键词选项
+  const step1SecondaryOptions = useMemo(() => {
+    if (poolPrimaryKw === 'all') return [];
+    return EXPERT_KEYWORD_TAXONOMY.find((c) => c.primary === poolPrimaryKw)?.secondaries || [];
+  }, [poolPrimaryKw]);
+
+  // Step 2 手动添加二次弹窗二级关键词选项
+  const manualSecondaryOptions = useMemo(() => {
+    if (manualPrimaryKw === 'all') return [];
+    return EXPERT_KEYWORD_TAXONOMY.find((c) => c.primary === manualPrimaryKw)?.secondaries || [];
+  }, [manualPrimaryKw]);
 
   // 经过 Step 1 筛选框过滤后的专家列表
   const filteredStep1Experts = useMemo(() => {
-    const unitQ = unitSearch.trim().toLowerCase();
+    const orgQ = poolOrgFilter.trim().toLowerCase();
+    const kwQ = keywordSearch.trim().toLowerCase();
     return baseStageExperts.filter((exp) => {
-      if (
-        unitQ &&
-        !exp.university.toLowerCase().includes(unitQ) &&
-        !exp.organization.toLowerCase().includes(unitQ)
-      ) {
+      if (poolSchoolFilter !== 'all' && exp.university !== poolSchoolFilter) {
         return false;
       }
-      if (
-        selectedKeywordTag !== 'all' &&
-        !exp.keywords.some(
-          (k) =>
-            k === selectedKeywordTag ||
-            k.includes(selectedKeywordTag) ||
-            selectedKeywordTag.includes(k)
-        )
-      ) {
+      if (orgQ && !exp.organization.toLowerCase().includes(orgQ)) {
         return false;
       }
-      if (keywordSearch.trim()) {
-        const q = keywordSearch.trim().toLowerCase();
+      if (!matchesTwoLevelKeyword(exp, poolPrimaryKw, poolSecondaryKw)) {
+        return false;
+      }
+      if (kwQ) {
         const hit =
-          exp.name.toLowerCase().includes(q) ||
-          exp.university.toLowerCase().includes(q) ||
-          exp.organization.toLowerCase().includes(q) ||
-          exp.title.toLowerCase().includes(q) ||
-          exp.keywords.some((k) => k.toLowerCase().includes(q));
+          exp.name.toLowerCase().includes(kwQ) ||
+          exp.title.toLowerCase().includes(kwQ) ||
+          exp.keywords.some((k) => k.toLowerCase().includes(kwQ));
         if (!hit) return false;
       }
       return true;
     });
-  }, [baseStageExperts, unitSearch, selectedKeywordTag, keywordSearch]);
+  }, [
+    baseStageExperts,
+    poolSchoolFilter,
+    poolOrgFilter,
+    poolPrimaryKw,
+    poolSecondaryKw,
+    keywordSearch,
+  ]);
 
   const PAGE_SIZE = 10;
   const step1TotalPages = Math.max(1, Math.ceil(filteredStep1Experts.length / PAGE_SIZE));
@@ -379,16 +451,14 @@ export const WorksExpertAssignDrawer: React.FC<WorksExpertAssignDrawerProps> = (
     filteredStep1Experts.length > 0 &&
     filteredStep1Experts.every((e) => selectedPoolIds.includes(e.id));
 
-  // Step 2：智能分配草稿结果（teamId -> expertIds[]）
-  const [draftAssignments, setDraftAssignments] = useState<Record<string, string[]>>({});
-  const [activeTeamId, setActiveTeamId] = useState<string>(targetTeams[0]?.id || '');
-  const [showManualAddBox, setShowManualAddBox] = useState(false);
-  const [manualSearch, setManualSearch] = useState('');
-  const [manualAddError, setManualAddError] = useState<string | null>(null);
-
   const selectedPoolExperts = useMemo(
     () => baseStageExperts.filter((e) => selectedPoolIds.includes(e.id)),
     [baseStageExperts, selectedPoolIds]
+  );
+
+  const manualPoolSchoolOptions = useMemo(
+    () => Array.from(new Set(selectedPoolExperts.map((e) => e.university).filter(Boolean))),
+    [selectedPoolExperts]
   );
 
   // 实时计算每位专家在本次草稿 + 已有任务中的总任务数
@@ -411,82 +481,68 @@ export const WorksExpertAssignDrawer: React.FC<WorksExpertAssignDrawerProps> = (
     return map;
   }, [allPoolExperts, draftAssignments, targetTeams, stage]);
 
-  // Step 3 统计汇总
+  // Step 2 实时统计摘要
   const summaryStats = useMemo(() => {
     let totalSlots = 0;
     let underTargetWorks = 0;
-    const expertBatchMap = new Map<
-      string,
-      { expert: UnifiedPoolExpert; newCount: number; totalCount: number; teamNames: string[] }
-    >();
-
     targetTeams.forEach((team) => {
       const ids = draftAssignments[team.id] || [];
       totalSlots += ids.length;
       if (ids.length < expertsPerWork) underTargetWorks += 1;
-
-      const existingIds = new Set(
-        (stage === 'school' ? team.schoolAssignedExperts : team.prelimAssignedExperts).map(
-          (r) => r.expertId
-        )
-      );
-
-      ids.forEach((eid) => {
-        const exp = allPoolExperts.find((e) => e.id === eid);
-        if (!exp) return;
-        const entry = expertBatchMap.get(eid) || {
-          expert: exp,
-          newCount: 0,
-          totalCount: 0,
-          teamNames: [],
-        };
-        entry.totalCount += 1;
-        if (!existingIds.has(eid)) {
-          entry.newCount += 1;
-          entry.teamNames.push(team.teamName);
-        }
-        expertBatchMap.set(eid, entry);
-      });
     });
+    return { totalSlots, underTargetWorks };
+  }, [targetTeams, draftAssignments, expertsPerWork]);
 
-    return {
-      totalSlots,
-      underTargetWorks,
-      expertRows: Array.from(expertBatchMap.values()).sort(
-        (a, b) => b.newCount - a.newCount || b.totalCount - a.totalCount
-      ),
-    };
-  }, [targetTeams, draftAssignments, expertsPerWork, allPoolExperts, stage]);
-
-  // Step 2 手动添加搜索结果（从 Step 1 勾选的专家池里搜索）
+  // Step 2 手动添加二次弹窗筛选候选列表
   const manualSearchCandidates = useMemo(() => {
     const q = manualSearch.trim().toLowerCase();
+    const orgQ = manualOrgFilter.trim().toLowerCase();
     return selectedPoolExperts.filter((exp) => {
-      if (!q) return true;
-      return (
-        exp.name.toLowerCase().includes(q) ||
-        exp.university.toLowerCase().includes(q) ||
-        exp.organization.toLowerCase().includes(q) ||
-        exp.keywords.some((k) => k.toLowerCase().includes(q))
-      );
+      if (stage === 'prelim' && manualSchoolFilter !== 'all' && exp.university !== manualSchoolFilter) {
+        return false;
+      }
+      if (orgQ && !exp.organization.toLowerCase().includes(orgQ)) {
+        return false;
+      }
+      if (!matchesTwoLevelKeyword(exp, manualPrimaryKw, manualSecondaryKw)) {
+        return false;
+      }
+      if (q) {
+        const hit =
+          exp.name.toLowerCase().includes(q) ||
+          exp.title.toLowerCase().includes(q) ||
+          exp.university.toLowerCase().includes(q) ||
+          exp.organization.toLowerCase().includes(q) ||
+          exp.keywords.some((k) => k.toLowerCase().includes(q));
+        if (!hit) return false;
+      }
+      return true;
     });
-  }, [selectedPoolExperts, manualSearch]);
+  }, [
+    selectedPoolExperts,
+    stage,
+    manualSchoolFilter,
+    manualOrgFilter,
+    manualPrimaryKw,
+    manualSecondaryKw,
+    manualSearch,
+  ]);
 
   if (!isOpen) return null;
 
-  // Step 1 -> Step 2：执行智能分配算法（方向匹配 + 负载均衡 + 同校回避）
+  // Step 1 -> Step 2：执行智能分配算法（方向匹配 + 负载均衡 + 内置同校回避规则）
   const handleStartSmartAllocation = () => {
     setStep1Error(null);
     if (targetTeams.length === 0) {
       setStep1Error('当前没有可分配评审专家的参赛作品，请先返回列表确认作品状态。');
       return;
     }
-    if (selectedPoolIds.length === 0) {
-      setStep1Error('请至少从专家池中勾选 1 位评审专家。');
+    if (!deadlineInput.trim()) {
+      setStep1Error('请设置评审截止时间（精确到秒）。');
       return;
     }
-    if (stage === 'prelim' && !deadlineInput.trim()) {
-      setStep1Error('初赛评审必须设置评审截止时间（精确到秒）。');
+    if (selectedPoolIds.length === 0) {
+      setStep1Error('请至少从专家池中勾选 1 位评审专家。');
       return;
     }
     if (!Number.isFinite(expertsPerWork) || expertsPerWork < 1 || expertsPerWork > 10) {
@@ -542,8 +598,7 @@ export const WorksExpertAssignDrawer: React.FC<WorksExpertAssignDrawerProps> = (
     setDraftAssignments(nextDraft);
     setActiveTeamId(targetTeams[0]?.id || '');
     setStep2Page(1);
-    setStep3Page(1);
-    setShowManualAddBox(false);
+    setShowManualAddModal(false);
     setManualSearch('');
     setManualAddError(null);
     setStep(2);
@@ -576,6 +631,16 @@ export const WorksExpertAssignDrawer: React.FC<WorksExpertAssignDrawerProps> = (
     }));
   };
 
+  const handleOpenManualAddModal = () => {
+    setManualSearch('');
+    setManualSchoolFilter('all');
+    setManualOrgFilter('');
+    setManualPrimaryKw('all');
+    setManualSecondaryKw('all');
+    setManualAddError(null);
+    setShowManualAddModal(true);
+  };
+
   const handleManualAddExpert = (team: WorksTeamRecord, expert: UnifiedPoolExpert) => {
     setManualAddError(null);
     const currentIds = draftAssignments[team.id] || [];
@@ -596,7 +661,7 @@ export const WorksExpertAssignDrawer: React.FC<WorksExpertAssignDrawerProps> = (
 
     if (avoidSameSchool && expert.university === team.university) {
       setManualAddError(
-        `冲突拦截：专家【${expert.name}（${expert.university}）】与参赛队伍【${team.teamName}】同属「${team.university}」，违反同校/同单位回避规则，已禁止添加！`
+        `冲突拦截：专家【${expert.name}（${expert.university}）】与参赛队伍【${team.teamName}】同属「${team.university}」，违反初赛同校回避规则，已禁止添加！`
       );
       return;
     }
@@ -617,7 +682,6 @@ export const WorksExpertAssignDrawer: React.FC<WorksExpertAssignDrawerProps> = (
       ...prev,
       [team.id]: [...(prev[team.id] || []), expert.id],
     }));
-    setManualSearch('');
   };
 
   const handleFinalConfirm = () => {
@@ -631,15 +695,11 @@ export const WorksExpertAssignDrawer: React.FC<WorksExpertAssignDrawerProps> = (
 
     onCommitAssignments({
       assignmentsByTeamId,
-      deadline: deadlineInput.trim() ? formatDatetimeLocalToStd(deadlineInput) : undefined,
+      deadline: formatDatetimeLocalToStd(deadlineInput),
       avoidSameSchool,
       expertsPerWork,
     });
   };
-
-  const formattedDeadlineDisplay = deadlineInput.trim()
-    ? formatDatetimeLocalToStd(deadlineInput)
-    : '不限时（直至管理员手动关闭）';
 
   const poolScopeLabel =
     stage === 'school'
@@ -649,936 +709,939 @@ export const WorksExpertAssignDrawer: React.FC<WorksExpertAssignDrawerProps> = (
       : '全国公共已认证专家库';
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-xs flex justify-end">
-      <div className="bg-white w-full max-w-[1280px] h-full flex flex-col shadow-2xl border-l border-slate-200 overflow-hidden">
-        {/* 顶部标题栏（简洁清爽政务风） */}
-        <div className="px-6 py-4 bg-white border-b border-slate-200 flex items-center justify-between gap-4 shrink-0">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2 text-xs">
-              <span className="px-2 py-0.5 rounded bg-sky-50 text-[#0284C7] border border-sky-200 font-bold">
-                {stage === 'school' ? '校内评审' : '全国初赛评审'}
-              </span>
-              <span className="text-slate-500 truncate">{competitionTitle}</span>
+    <>
+      {/* 居中大弹窗主体 */}
+      <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="bg-white w-full max-w-6xl max-h-[92vh] rounded-2xl flex flex-col shadow-2xl border border-slate-200 overflow-hidden">
+          {/* 顶部标题栏 */}
+          <div className="px-6 py-4 bg-white border-b border-slate-200 flex items-center justify-between gap-4 shrink-0">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 text-xs">
+                <span className="px-2 py-0.5 rounded bg-sky-50 text-[#0284C7] border border-sky-200 font-bold">
+                  {stage === 'school' ? '校内评审' : '全国初赛评审'}
+                </span>
+                <span className="text-slate-500 truncate">{competitionTitle}</span>
+              </div>
+              <h2 className="text-base font-extrabold text-slate-900 mt-1 flex items-center gap-2">
+                <span>分配评审专家</span>
+                <span className="text-xs font-semibold text-slate-500">
+                  （待分配作品 {targetTeams.length} 件）
+                </span>
+              </h2>
             </div>
-            <h2 className="text-base font-extrabold text-slate-900 mt-1 flex items-center gap-2">
-              <span>分配评审专家</span>
-              <span className="text-xs font-semibold text-slate-500">
-                （待分配作品 {targetTeams.length} 件）
-              </span>
-            </h2>
+
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-2 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+              aria-label="关闭分配弹窗"
+            >
+              <X className="w-5 h-5" />
+            </button>
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-2 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
-            aria-label="关闭分配抽屉"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        {/* 简洁水平 3 步导航条 */}
-        <div className="px-6 py-3 bg-slate-50 border-b border-slate-200 shrink-0">
-          <div className="max-w-3xl flex items-center gap-3 text-xs">
-            {[
-              { n: 1 as const, label: '基础规则与专家池' },
-              { n: 2 as const, label: '智能分配结果与调整' },
-              { n: 3 as const, label: '确认发布与通知' },
-            ].map((s, idx) => {
-              const isCurrent = step === s.n;
-              const isDone = step > s.n;
-              return (
-                <React.Fragment key={s.n}>
-                  <div className="flex items-center gap-2 shrink-0">
-                    {isDone ? (
-                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                    ) : (
+          {/* 简洁水平 2 步导航条 */}
+          <div className="px-6 py-3 bg-slate-50 border-b border-slate-200 shrink-0">
+            <div className="max-w-xl flex items-center gap-3 text-xs">
+              {[
+                { n: 1 as const, label: '基础规则与专家池' },
+                { n: 2 as const, label: '智能分配结果与调整' },
+              ].map((s, idx) => {
+                const isCurrent = step === s.n;
+                const isDone = step > s.n;
+                return (
+                  <React.Fragment key={s.n}>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {isDone ? (
+                        <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                      ) : (
+                        <span
+                          className={`w-5 h-5 rounded-full inline-flex items-center justify-center text-[11px] font-mono-num font-bold ${
+                            isCurrent
+                              ? 'bg-[#0284C7] text-white'
+                              : 'bg-slate-200 text-slate-500'
+                          }`}
+                        >
+                          {s.n}
+                        </span>
+                      )}
                       <span
-                        className={`w-5 h-5 rounded-full inline-flex items-center justify-center text-[11px] font-mono-num font-bold ${
+                        className={
                           isCurrent
-                            ? 'bg-[#0284C7] text-white'
-                            : 'bg-slate-200 text-slate-500'
-                        }`}
+                            ? 'font-extrabold text-slate-900'
+                            : isDone
+                            ? 'font-bold text-emerald-700'
+                            : 'font-medium text-slate-400'
+                        }
                       >
-                        {s.n}
+                        {s.label}
                       </span>
+                    </div>
+                    {idx < 1 && (
+                      <div
+                        className={`flex-1 h-px ${
+                          step > s.n ? 'bg-emerald-300' : 'bg-slate-200'
+                        }`}
+                      />
                     )}
-                    <span
-                      className={
-                        isCurrent
-                          ? 'font-extrabold text-slate-900'
-                          : isDone
-                          ? 'font-bold text-emerald-700'
-                          : 'font-medium text-slate-400'
-                      }
-                    >
-                      {s.label}
+                  </React.Fragment>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 主体内容区 */}
+          <div className="flex-1 overflow-y-auto bg-slate-50/70 p-6">
+            {/* ===================== STEP 1：基础规则设定 + 专家池表格 ===================== */}
+            {step === 1 && (
+              <div className="space-y-5">
+                {step1Error && (
+                  <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs font-bold text-red-700 flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0 text-red-600" />
+                    <span>{step1Error}</span>
+                  </div>
+                )}
+
+                {/* 1. 基础规则设置 */}
+                <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+                  <div className="px-5 py-3 bg-slate-50/70 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-sm font-extrabold text-slate-900">1. 基础规则设置</h3>
+                    <span className="text-xs text-slate-500">
+                      {stage === 'prelim'
+                        ? '初赛分配默认强制避开同校专家与指导教师'
+                        : '校内评审默认从本校已认证高校专家库指派'}
+                      <span className="mx-2 text-slate-300">|</span>
+                      待分配作品{' '}
+                      <strong className="text-slate-900 font-mono-num">{targetTeams.length}</strong>{' '}
+                      件
                     </span>
                   </div>
-                  {idx < 2 && (
-                    <div
-                      className={`flex-1 h-px ${
-                        step > s.n ? 'bg-emerald-300' : 'bg-slate-200'
-                      }`}
-                    />
-                  )}
-                </React.Fragment>
-              );
-            })}
-          </div>
-        </div>
 
-        {/* 主体内容区 */}
-        <div className="flex-1 overflow-y-auto bg-slate-50/70 p-6">
-          {/* ===================== STEP 1：基础规则设定 + 专家池表格 ===================== */}
-          {step === 1 && (
-            <div className="space-y-5">
-              {step1Error && (
-                <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs font-bold text-red-700 flex items-center gap-2">
-                  <AlertTriangle className="w-4 h-4 shrink-0 text-red-600" />
-                  <span>{step1Error}</span>
-                </div>
-              )}
-
-              {/* 1. 分配规则设置 */}
-              <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
-                <div className="px-5 py-3 bg-slate-50/70 border-b border-slate-200 flex items-center justify-between">
-                  <h3 className="text-sm font-extrabold text-slate-900">1. 基础规则设置</h3>
-                  <span className="text-xs text-slate-500">
-                    待分配作品 <strong className="text-slate-900 font-mono-num">{targetTeams.length}</strong> 件
-                  </span>
-                </div>
-
-                <div className="p-5 grid grid-cols-1 md:grid-cols-3 gap-5 text-xs">
-                  {/* 评审截止时间 */}
-                  <div className="space-y-1.5">
-                    <label className="block font-bold text-slate-700">
-                      评审截止时间
-                      {stage === 'prelim' ? (
-                        <span className="text-red-500 ml-1">*</span>
-                      ) : (
-                        <span className="text-slate-400 font-normal ml-1">（选填）</span>
-                      )}
-                    </label>
-                    <div className="flex items-center gap-2">
+                  <div className="p-5 grid grid-cols-1 md:grid-cols-2 gap-6 text-xs">
+                    {/* 评审截止时间（两阶段均必填） */}
+                    <div className="space-y-1.5">
+                      <label className="block font-bold text-slate-700">
+                        评审截止时间 <span className="text-red-500">*</span>
+                      </label>
                       <input
                         type="datetime-local"
                         step="1"
                         value={deadlineInput}
-                        onChange={(e) => setDeadlineInput(e.target.value)}
-                        className="flex-1 h-9 px-3 rounded-lg border border-slate-300 bg-white font-mono-num text-xs focus:border-[#0284C7] focus:outline-none"
+                        onChange={(e) => {
+                          setDeadlineInput(e.target.value);
+                          if (step1Error) setStep1Error(null);
+                        }}
+                        className="w-full h-9 px-3 rounded-lg border border-slate-300 bg-white font-mono-num text-xs focus:border-[#0284C7] focus:outline-none"
                       />
-                      {stage === 'school' && deadlineInput && (
+                      <p className="text-[11px] text-slate-400">
+                        精确到秒，截止时间后专家工作台将自动锁定，无法继续打分或提交。
+                      </p>
+                    </div>
+
+                    {/* 每件作品分配专家数 */}
+                    <div className="space-y-1.5">
+                      <label className="block font-bold text-slate-700">
+                        每件作品分配专家数 <span className="text-red-500">*</span>
+                      </label>
+                      <div className="flex items-center gap-2.5">
+                        <input
+                          type="number"
+                          min={1}
+                          max={10}
+                          value={expertsPerWork}
+                          onChange={(e) =>
+                            setExpertsPerWork(
+                              Math.max(1, Math.min(10, Number(e.target.value) || 1))
+                            )
+                          }
+                          className="w-28 h-9 px-3 rounded-lg border border-slate-300 bg-white font-mono-num font-bold text-slate-900 focus:border-[#0284C7] focus:outline-none"
+                        />
+                        <span className="text-slate-600">位专家 / 作品（默认 3）</span>
+                      </div>
+                      <p className="text-[11px] text-slate-400">
+                        系统将优先按赛道/作品关键词匹配，并自动均衡每位专家的任务负荷。
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                {/* 2. 选择专家池 */}
+                <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+                  <div className="px-5 py-3.5 bg-slate-50/70 border-b border-slate-200 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-center gap-2.5">
+                        <h3 className="text-sm font-extrabold text-slate-900">2. 选择专家池</h3>
+                        <span className="text-xs text-slate-500">（{poolScopeLabel}）</span>
+                        <span className="px-2 py-0.5 rounded bg-sky-50 text-[#0284C7] border border-sky-200 text-xs font-bold font-mono-num">
+                          已选 {selectedPoolIds.length} / {baseStageExperts.length}
+                        </span>
+                      </div>
+
+                      {selectedPoolIds.length > 0 && (
                         <button
                           type="button"
-                          onClick={() => setDeadlineInput('')}
-                          className="h-9 px-2.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-600 font-semibold cursor-pointer"
+                          onClick={() => setSelectedPoolIds([])}
+                          className="h-7 px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-red-50 text-xs text-slate-600 hover:text-red-600 font-semibold cursor-pointer"
                         >
-                          清空
+                          清空已选
                         </button>
                       )}
                     </div>
-                    <p className="text-[11px] text-slate-400">
-                      {stage === 'prelim'
-                        ? '精确到秒，逾期后专家端将锁定无法打分。'
-                        : '留空表示不限时，直至管理员手动关闭。'}
-                    </p>
-                  </div>
 
-                  {/* 每件作品分配专家数 */}
-                  <div className="space-y-1.5">
-                    <label className="block font-bold text-slate-700">
-                      每件作品分配专家数 <span className="text-red-500">*</span>
-                    </label>
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="number"
-                        min={1}
-                        max={10}
-                        value={expertsPerWork}
-                        onChange={(e) =>
-                          setExpertsPerWork(Math.max(1, Math.min(10, Number(e.target.value) || 1)))
-                        }
-                        className="w-24 h-9 px-3 rounded-lg border border-slate-300 bg-white font-mono-num font-bold text-slate-900 focus:border-[#0284C7] focus:outline-none"
-                      />
-                      <span className="text-slate-600">位专家 / 作品（默认 3）</span>
-                    </div>
-                    <p className="text-[11px] text-slate-400">
-                      按擅长方向自动匹配，并均衡每位专家的任务负荷。
-                    </p>
-                  </div>
+                    {/* 拆分后的专家筛选栏：姓名/职位 + 所属高校带搜索下拉 + 所在单位 + 一二级关键词联动 */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 text-xs">
+                      <div className="relative">
+                        <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="text"
+                          value={keywordSearch}
+                          onChange={(e) => {
+                            setKeywordSearch(e.target.value);
+                            setStep1Page(1);
+                          }}
+                          placeholder="搜索专家姓名或职位..."
+                          className="w-full h-8 pl-8 pr-3 rounded-lg border border-slate-300 bg-white focus:border-[#0284C7] focus:outline-none"
+                        />
+                      </div>
 
-                  {/* 回避规则 */}
-                  <div className="space-y-1.5">
-                    <label className="block font-bold text-slate-700">回避规则</label>
-                    <label className="h-9 px-3 rounded-lg border border-slate-200 bg-slate-50/70 flex items-center gap-2 cursor-pointer hover:bg-slate-100/70 transition-colors">
-                      <input
-                        type="checkbox"
-                        checked={avoidSameSchool}
-                        onChange={(e) => setAvoidSameSchool(e.target.checked)}
-                        className="rounded accent-[#0284C7]"
-                      />
-                      <span className="font-bold text-slate-800">强制避开同校/同单位专家</span>
-                    </label>
-                    <p className="text-[11px] text-slate-400">
-                      {stage === 'prelim'
-                        ? '初赛默认开启：自动分配与人工加人均拦截同校专家。'
-                        : '校内评审默认不开启，如需外审回避可手动勾选。'}
-                    </p>
-                  </div>
-                </div>
-              </div>
-
-              {/* 2. 选择专家池（传统表格列表） */}
-              <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
-                <div className="px-5 py-3.5 bg-slate-50/70 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-2.5">
-                    <h3 className="text-sm font-extrabold text-slate-900">2. 选择专家池</h3>
-                    <span className="text-xs text-slate-500">（{poolScopeLabel}）</span>
-                    <span className="px-2 py-0.5 rounded bg-sky-50 text-[#0284C7] border border-sky-200 text-xs font-bold font-mono-num">
-                      已选 {selectedPoolIds.length} / {baseStageExperts.length}
-                    </span>
-                  </div>
-
-                  {/* 简洁单行筛选栏 */}
-                  <div className="flex flex-wrap items-center gap-2 text-xs">
-                    <div className="relative">
-                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-                      <input
-                        type="text"
-                        value={keywordSearch}
-                        onChange={(e) => {
-                          setKeywordSearch(e.target.value);
+                      <SearchableSchoolSelect
+                        value={poolSchoolFilter}
+                        onChange={(val) => {
+                          setPoolSchoolFilter(val);
                           setStep1Page(1);
                         }}
-                        placeholder="搜索姓名、职位或关键词..."
-                        className="w-48 h-8 pl-8 pr-3 rounded-lg border border-slate-300 bg-white focus:border-[#0284C7] focus:outline-none"
+                        options={poolSchoolOptions}
+                        allLabel="全部所属高校"
+                        placeholder="搜索所属高校..."
+                        compact
                       />
-                    </div>
 
-                    <input
-                      type="text"
-                      value={unitSearch}
-                      onChange={(e) => {
-                        setUnitSearch(e.target.value);
-                        setStep1Page(1);
-                      }}
-                      placeholder="所属高校 / 单位..."
-                      className="w-40 h-8 px-2.5 rounded-lg border border-slate-300 bg-white focus:border-[#0284C7] focus:outline-none"
-                    />
+                      <input
+                        type="text"
+                        value={poolOrgFilter}
+                        onChange={(e) => {
+                          setPoolOrgFilter(e.target.value);
+                          setStep1Page(1);
+                        }}
+                        placeholder="搜索所在单位..."
+                        className="w-full h-8 px-2.5 rounded-lg border border-slate-300 bg-white focus:border-[#0284C7] focus:outline-none"
+                      />
 
-                    <select
-                      value={selectedKeywordTag}
-                      onChange={(e) => {
-                        setSelectedKeywordTag(e.target.value);
-                        setStep1Page(1);
-                      }}
-                      className="h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-slate-700 focus:border-[#0284C7] focus:outline-none cursor-pointer max-w-[180px]"
-                    >
-                      <option value="all">全部擅长关键词</option>
-                      {keywordOptions.map((kw) => (
-                        <option key={kw} value={kw}>
-                          {kw}
-                        </option>
-                      ))}
-                    </select>
-
-                    {selectedPoolIds.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => setSelectedPoolIds([])}
-                        className="h-8 px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-red-50 text-slate-600 hover:text-red-600 font-semibold cursor-pointer"
+                      <select
+                        value={poolPrimaryKw}
+                        onChange={(e) => {
+                          setPoolPrimaryKw(e.target.value);
+                          setPoolSecondaryKw('all');
+                          setStep1Page(1);
+                        }}
+                        className="w-full h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-slate-700 focus:border-[#0284C7] focus:outline-none cursor-pointer"
                       >
-                        清空已选
-                      </button>
-                    )}
-                  </div>
-                </div>
+                        <option value="all">全部一级关键词</option>
+                        {EXPERT_KEYWORD_TAXONOMY.map((cat) => (
+                          <option key={cat.primary} value={cat.primary}>
+                            {cat.primary}
+                          </option>
+                        ))}
+                      </select>
 
-                {/* 传统专家池表格（每页 10 条） */}
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse text-xs">
-                    <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold">
-                      <tr>
-                        <th className="py-2.5 px-4 w-11 text-center">
-                          <input
-                            type="checkbox"
-                            checked={allFilteredChecked}
-                            onChange={handleToggleSelectAllFiltered}
-                            aria-label="全选当前筛选专家"
-                            className="rounded accent-[#0284C7] cursor-pointer"
-                          />
-                        </th>
-                        <th className="py-2.5 px-3 w-[130px]">专家姓名</th>
-                        <th className="py-2.5 px-3 w-[210px]">所属高校 / 单位</th>
-                        <th className="py-2.5 px-3 w-[150px]">职位</th>
-                        <th className="py-2.5 px-3">擅长关键词 / 研究方向</th>
-                        <th className="py-2.5 px-4 w-[110px] text-right">当前任务数</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {paginatedStep1Experts.length === 0 ? (
-                        <tr>
-                          <td colSpan={6} className="py-12 text-center text-slate-400">
-                            当前筛选条件下暂无匹配的已认证专家，请调整搜索关键词或单位条件。
-                          </td>
-                        </tr>
-                      ) : (
-                        paginatedStep1Experts.map((exp) => {
-                          const checked = selectedPoolIds.includes(exp.id);
-                          return (
-                            <tr
-                              key={exp.id}
-                              onClick={() => handleToggleSingleExpert(exp.id)}
-                              className={`cursor-pointer transition-colors ${
-                                checked ? 'bg-sky-50/45 hover:bg-sky-50/75' : 'hover:bg-slate-50'
-                              }`}
-                            >
-                              <td
-                                className="py-2.5 px-4 text-center"
-                                onClick={(e) => e.stopPropagation()}
-                              >
-                                <input
-                                  type="checkbox"
-                                  checked={checked}
-                                  onChange={() => handleToggleSingleExpert(exp.id)}
-                                  aria-label={`选择专家 ${exp.name}`}
-                                  className="rounded accent-[#0284C7] cursor-pointer"
-                                />
-                              </td>
-                              <td className="py-2.5 px-3 font-extrabold text-slate-900 whitespace-nowrap">
-                                {exp.name}
-                              </td>
-                              <td className="py-2.5 px-3 font-semibold text-[#0369A1] whitespace-nowrap">
-                                {exp.university}
-                              </td>
-                              <td className="py-2.5 px-3 text-slate-600 whitespace-nowrap">
-                                {exp.title}
-                              </td>
-                              <td className="py-2.5 px-3 text-slate-600">
-                                {exp.keywords.length > 0 ? exp.keywords.join(' / ') : '—'}
-                              </td>
-                              <td className="py-2.5 px-4 text-right font-mono-num text-slate-700 whitespace-nowrap">
-                                {exp.existingTaskCount} 件
-                              </td>
-                            </tr>
-                          );
-                        })
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-
-                {/* Step 1 专家池分页条 */}
-                <div className="px-5 py-2.5 bg-slate-50/70 border-t border-slate-200 flex items-center justify-between text-xs text-slate-500">
-                  <span>
-                    共 <strong className="text-slate-800 font-mono-num">{filteredStep1Experts.length}</strong> 位专家（每页 10 条 · 跨页保留勾选）
-                  </span>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={safeStep1Page <= 1}
-                      onClick={() => setStep1Page((p) => Math.max(1, p - 1))}
-                      className="px-2.5 py-1 rounded border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed text-slate-700 font-semibold cursor-pointer"
-                    >
-                      上一页
-                    </button>
-                    <span className="font-mono-num font-bold text-slate-700">
-                      {safeStep1Page} / {step1TotalPages}
-                    </span>
-                    <button
-                      type="button"
-                      disabled={safeStep1Page >= step1TotalPages}
-                      onClick={() => setStep1Page((p) => Math.min(step1TotalPages, p + 1))}
-                      className="px-2.5 py-1 rounded border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed text-slate-700 font-semibold cursor-pointer"
-                    >
-                      下一页
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* ===================== STEP 2：智能分配与结果预览与调整 ===================== */}
-          {step === 2 && (
-            <div className="space-y-4">
-              {/* 顶部摘要条 */}
-              <div className="bg-white rounded-xl border border-slate-200 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
-                <div className="flex flex-wrap items-center gap-3 text-slate-600">
-                  <span className="font-bold text-emerald-700">智能分配已预填</span>
-                  <span className="text-slate-300">|</span>
-                  <span>
-                    每件目标 <strong className="text-slate-900">{expertsPerWork}</strong> 人
-                  </span>
-                  <span className="text-slate-300">|</span>
-                  <span>
-                    同校回避：
-                    <strong className={avoidSameSchool ? 'text-amber-700' : 'text-slate-600'}>
-                      {avoidSameSchool ? '已开启' : '未开启'}
-                    </strong>
-                  </span>
-                  {summaryStats.underTargetWorks > 0 && (
-                    <>
-                      <span className="text-slate-300">|</span>
-                      <span className="text-amber-700 font-bold inline-flex items-center gap-1">
-                        <AlertTriangle className="w-3.5 h-3.5" />
-                        有 {summaryStats.underTargetWorks} 件作品不足 {expertsPerWork} 位专家
-                      </span>
-                    </>
-                  )}
-                </div>
-                <span className="text-slate-400">
-                  点击左侧切换作品，右侧可调整已分配专家
-                </span>
-              </div>
-
-              {/* 左右分栏 */}
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-                {/* 左侧：待分配作品列表（每页 10 条） */}
-                <div className="lg:col-span-5 bg-white rounded-xl border border-slate-200 overflow-hidden">
-                  <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between text-xs">
-                    <span className="font-extrabold text-slate-800">
-                      待分配作品（{targetTeams.length}）
-                    </span>
-                    <span className="text-slate-500 font-mono-num">
-                      共 {summaryStats.totalSlots} 人次
-                    </span>
-                  </div>
-                  <div className="divide-y divide-slate-100">
-                    {paginatedStep2Teams.map((team) => {
-                      const assignedCount = (draftAssignments[team.id] || []).length;
-                      const isActive = activeTeam?.id === team.id;
-                      const isMet = assignedCount >= expertsPerWork;
-                      return (
-                        <button
-                          key={team.id}
-                          type="button"
-                          onClick={() => {
-                            setActiveTeamId(team.id);
-                            setShowManualAddBox(false);
-                            setManualAddError(null);
-                          }}
-                          className={`w-full text-left px-4 py-3 transition-colors cursor-pointer ${
-                            isActive
-                              ? 'bg-sky-50/70 border-l-4 border-l-[#0284C7]'
-                              : 'hover:bg-slate-50 border-l-4 border-l-transparent'
-                          }`}
-                        >
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-2 text-xs">
-                                <span className="font-extrabold text-slate-900 truncate">
-                                  {team.teamName}
-                                </span>
-                                <span className="text-[11px] text-slate-500 shrink-0">
-                                  {team.university}
-                                </span>
-                              </div>
-                              <div className="text-xs text-slate-700 mt-1 truncate">
-                                {team.workTitle}
-                              </div>
-                              <div className="text-[11px] text-slate-400 mt-0.5 truncate">
-                                方向：{team.propositionDirection || '自由作品赛'}
-                              </div>
-                            </div>
-
-                            <span
-                              className={`px-2 py-0.5 rounded text-[11px] font-mono-num font-bold shrink-0 ${
-                                isMet
-                                  ? 'bg-emerald-50 text-emerald-700'
-                                  : 'bg-amber-50 text-amber-700'
-                              }`}
-                            >
-                              {assignedCount}/{expertsPerWork}
-                            </span>
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                  {targetTeams.length > 0 && (
-                    <div className="px-4 py-2 bg-slate-50/70 border-t border-slate-200 flex items-center justify-between text-[11px] text-slate-500">
-                      <span>第 {safeStep2Page} / {step2TotalPages} 页</span>
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          disabled={safeStep2Page <= 1}
-                          onClick={() => setStep2Page((p) => Math.max(1, p - 1))}
-                          className="px-2 py-0.5 rounded border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed text-slate-700 font-semibold cursor-pointer"
-                        >
-                          上一页
-                        </button>
-                        <button
-                          type="button"
-                          disabled={safeStep2Page >= step2TotalPages}
-                          onClick={() => setStep2Page((p) => Math.min(step2TotalPages, p + 1))}
-                          className="px-2 py-0.5 rounded border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed text-slate-700 font-semibold cursor-pointer"
-                        >
-                          下一页
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                {/* 右侧：当前选中作品的已分配专家 */}
-                <div className="lg:col-span-7 bg-white rounded-xl border border-slate-200 overflow-hidden">
-                  {activeTeam ? (
-                    <>
-                      <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-3">
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-2 text-xs">
-                            <span className="font-extrabold text-slate-900">
-                              {activeTeam.teamName}
-                            </span>
-                            <span className="text-slate-400">·</span>
-                            <span className="text-[#0369A1] font-semibold">
-                              {activeTeam.university}
-                            </span>
-                            <span className="text-slate-400">·</span>
-                            <span className="text-slate-500">
-                              {activeTeam.trackType === '自由作品赛'
-                                ? activeTeam.freeTrackKeyword?.primary
-                                  ? `自由作品赛（${activeTeam.freeTrackKeyword.primary}/${activeTeam.freeTrackKeyword.secondary}）`
-                                  : '自由作品赛'
-                                : activeTeam.propositionDirection}
-                            </span>
-                          </div>
-                          <div className="text-xs text-slate-600 mt-1 truncate">
-                            作品名称：{activeTeam.workTitle}
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-3 shrink-0">
-                          <span className="text-xs font-mono-num font-bold text-slate-700">
-                            {activeAssignedIds.length}/{expertsPerWork} 位
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setShowManualAddBox((v) => !v);
-                              setManualAddError(null);
-                            }}
-                            className="px-3 py-1.5 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
-                          >
-                            <Plus className="w-3.5 h-3.5" />
-                            <span>{showManualAddBox ? '收起添加' : '手动添加'}</span>
-                          </button>
-                        </div>
-                      </div>
-
-                      <div className="p-5 space-y-4">
-                        {manualAddError && (
-                          <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs font-bold text-red-700 flex items-start gap-2">
-                            <ShieldAlert className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
-                            <span>{manualAddError}</span>
-                          </div>
-                        )}
-
-                        {/* 手动添加面板（展开时置顶显示便于操作） */}
-                        {showManualAddBox && (
-                          <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 space-y-2.5">
-                            <div className="relative">
-                              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                              <input
-                                type="text"
-                                value={manualSearch}
-                                onChange={(e) => {
-                                  setManualSearch(e.target.value);
-                                  setManualAddError(null);
-                                }}
-                                placeholder="从已选专家池中检索姓名、单位或关键词..."
-                                className="w-full h-8 pl-8 pr-3 text-xs rounded-lg border border-slate-300 bg-white focus:border-[#0284C7] focus:outline-none"
-                              />
-                            </div>
-
-                            <div className="max-h-48 overflow-y-auto rounded-lg border border-slate-200 bg-white">
-                              <table className="w-full text-left border-collapse text-xs">
-                                <tbody className="divide-y divide-slate-100">
-                                  {manualSearchCandidates.length === 0 ? (
-                                    <tr>
-                                      <td className="py-5 text-center text-slate-400">
-                                        已选专家池中无匹配专家
-                                      </td>
-                                    </tr>
-                                  ) : (
-                                    manualSearchCandidates.map((exp) => {
-                                      const alreadyIn = activeAssignedIds.includes(exp.id);
-                                      const isSameSchoolConflict =
-                                        avoidSameSchool &&
-                                        exp.university === activeTeam.university;
-                                      const liveCount = liveTaskCountMap.get(exp.id) || 0;
-
-                                      return (
-                                        <tr
-                                          key={exp.id}
-                                          className={
-                                            isSameSchoolConflict
-                                              ? 'bg-red-50/40'
-                                              : alreadyIn
-                                              ? 'bg-slate-50 text-slate-400'
-                                              : 'hover:bg-sky-50/40'
-                                          }
-                                        >
-                                          <td className="py-2 px-3 font-bold text-slate-900 whitespace-nowrap">
-                                            {exp.name}
-                                          </td>
-                                          <td className="py-2 px-3 text-slate-600 whitespace-nowrap">
-                                            {exp.university}
-                                          </td>
-                                          <td className="py-2 px-3 text-slate-500 truncate max-w-[180px]">
-                                            {exp.keywords.slice(0, 2).join(' / ') || exp.title}
-                                          </td>
-                                          <td className="py-2 px-3 font-mono-num text-slate-500 whitespace-nowrap text-right">
-                                            {liveCount} 件
-                                          </td>
-                                          <td className="py-2 px-3 text-right whitespace-nowrap">
-                                            <button
-                                              type="button"
-                                              onClick={() => handleManualAddExpert(activeTeam, exp)}
-                                              className={`px-2.5 py-1 rounded text-[11px] font-bold cursor-pointer ${
-                                                isSameSchoolConflict
-                                                  ? 'bg-red-100 text-red-700'
-                                                  : alreadyIn
-                                                  ? 'bg-slate-200 text-slate-500'
-                                                  : 'bg-[#0284C7] hover:bg-[#0369A1] text-white'
-                                              }`}
-                                            >
-                                              {isSameSchoolConflict
-                                                ? '同校冲突'
-                                                : alreadyIn
-                                                ? '已分配'
-                                                : '添加'}
-                                            </button>
-                                          </td>
-                                        </tr>
-                                      );
-                                    })
-                                  )}
-                                </tbody>
-                              </table>
-                            </div>
-                          </div>
-                        )}
-
-                        {/* 当前作品已分配专家列表（整洁卡片） */}
-                        {activeAssignedIds.length === 0 ? (
-                          <div className="py-10 text-center text-xs text-slate-400 border border-dashed border-slate-200 rounded-lg">
-                            当前作品暂未分配专家，请点击右上角【+ 手动添加】指派专家。
-                          </div>
-                        ) : (
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                            {activeAssignedIds.map((eid) => {
-                              const exp = allPoolExperts.find((e) => e.id === eid);
-                              if (!exp) return null;
-                              const liveCount = liveTaskCountMap.get(eid) || 0;
-                              const existingRec = (
-                                stage === 'school'
-                                  ? activeTeam.schoolAssignedExperts
-                                  : activeTeam.prelimAssignedExperts
-                              ).find((r) => r.expertId === eid);
-                              const isAlreadyScored = existingRec?.status === 'scored';
-                              const matchDetail = calcWorksExpertMatchDetail(
-                                exp,
-                                activeTeam,
-                                activeConfig
-                              );
-
-                              return (
-                                <div
-                                  key={eid}
-                                  className="p-3.5 rounded-lg border border-slate-200 bg-white hover:border-slate-300 transition-colors flex flex-col justify-between gap-2.5"
-                                >
-                                  <div className="flex items-start justify-between gap-2">
-                                    <div className="min-w-0">
-                                      <div className="flex items-center gap-1.5">
-                                        <span className="text-sm font-extrabold text-slate-900 truncate">
-                                          {exp.name}
-                                        </span>
-                                        {isAlreadyScored && (
-                                          <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 text-[10px] font-bold shrink-0">
-                                            已评分
-                                          </span>
-                                        )}
-                                        {matchDetail.score > 0 && (
-                                          <span className="px-1.5 py-0.5 rounded bg-sky-50 text-[#0284C7] text-[10px] font-bold shrink-0">
-                                            {matchDetail.label || '高匹配'}
-                                          </span>
-                                        )}
-                                      </div>
-                                      <div className="text-xs text-slate-600 truncate mt-0.5">
-                                        {exp.organization} · {exp.title}
-                                      </div>
-                                    </div>
-
-                                    <button
-                                      type="button"
-                                      disabled={isAlreadyScored}
-                                      title={
-                                        isAlreadyScored
-                                          ? '该专家已完成评分，请在分配详情中更换'
-                                          : '移除该专家'
-                                      }
-                                      onClick={() =>
-                                        handleRemoveExpertFromWork(activeTeam.id, eid)
-                                      }
-                                      className="p-1 rounded text-slate-400 hover:text-red-600 hover:bg-red-50 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer shrink-0"
-                                    >
-                                      <X className="w-3.5 h-3.5" />
-                                    </button>
-                                  </div>
-
-                                  <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
-                                    <span className="truncate max-w-[180px]">
-                                      {exp.keywords.slice(0, 2).join(' / ') || '通用评审'}
-                                    </span>
-                                    <span className="font-mono-num shrink-0">
-                                      当前任务{' '}
-                                      <strong className="text-[#0284C7]">{liveCount}</strong> 件
-                                    </span>
-                                  </div>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        )}
-                      </div>
-                    </>
-                  ) : null}
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* ===================== STEP 3：确认发布生效 ===================== */}
-          {step === 3 && (
-            <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
-              <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-4">
-                <div>
-                  <h3 className="text-sm font-extrabold text-slate-900">分配方案最终核对</h3>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    确认发布后将立即生效，并向下列专家发送评审任务站内通知。
-                  </p>
-                </div>
-                <span className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-bold shrink-0">
-                  {targetTeams.length} 件作品 / {summaryStats.totalSlots} 评审人次
-                </span>
-              </div>
-
-              <div className="p-5 space-y-5">
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
-                  <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200">
-                    <div className="text-slate-500">评审阶段与截止时间</div>
-                    <div className="font-extrabold text-slate-900 mt-1">
-                      {stage === 'school' ? '校内评审' : '全国初赛评审'}
-                    </div>
-                    <div className="text-[11px] font-mono-num text-[#0284C7] mt-0.5">
-                      截止：{formattedDeadlineDisplay}
+                      <select
+                        value={poolSecondaryKw}
+                        disabled={poolPrimaryKw === 'all'}
+                        onChange={(e) => {
+                          setPoolSecondaryKw(e.target.value);
+                          setStep1Page(1);
+                        }}
+                        className="w-full h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-slate-700 focus:border-[#0284C7] focus:outline-none cursor-pointer disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
+                      >
+                        <option value="all">
+                          {poolPrimaryKw === 'all' ? '请先选一级关键词' : '全部二级关键词'}
+                        </option>
+                        {step1SecondaryOptions.map((sec) => (
+                          <option key={sec} value={sec}>
+                            {sec}
+                          </option>
+                        ))}
+                      </select>
                     </div>
                   </div>
-                  <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200">
-                    <div className="text-slate-500">每件作品目标专家数</div>
-                    <div className="font-extrabold text-slate-900 mt-1 font-mono-num">
-                      {expertsPerWork} 位专家 / 作品
-                    </div>
-                    <div className="text-[11px] text-slate-500 mt-0.5">
-                      {summaryStats.underTargetWorks === 0
-                        ? '全部作品均已达到目标人数'
-                        : `其中 ${summaryStats.underTargetWorks} 件作品低于目标人数`}
-                    </div>
-                  </div>
-                  <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200">
-                    <div className="text-slate-500">通知内容预览</div>
-                    <div className="font-bold text-slate-900 mt-1 flex items-center gap-1.5">
-                      <Bell className="w-3.5 h-3.5 text-[#0284C7] shrink-0" />
-                      <span className="truncate">您有新的作品评审任务，请及时处理</span>
-                    </div>
-                    <div className="text-[11px] text-slate-500 mt-0.5">
-                      自动推送给下方全部涉及专家
-                    </div>
-                  </div>
-                </div>
 
-                <div className="rounded-lg border border-slate-200 overflow-hidden">
-                  <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between text-xs">
-                    <span className="font-extrabold text-slate-700">
-                      专家任务通知清单（共 {summaryStats.expertRows.length} 位专家）
-                    </span>
-                    <span className="text-slate-500">每页 10 条</span>
-                  </div>
+                  {/* 传统专家池表格（每页 10 条） */}
                   <div className="overflow-x-auto">
                     <table className="w-full text-left border-collapse text-xs">
                       <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold">
                         <tr>
-                          <th className="py-2.5 px-4">专家姓名</th>
-                          <th className="py-2.5 px-4">所属高校 / 单位</th>
-                          <th className="py-2.5 px-4">本次新增任务</th>
-                          <th className="py-2.5 px-4">总负责作品数</th>
-                          <th className="py-2.5 px-4">新增分配队伍</th>
+                          <th className="py-2.5 px-4 w-11 text-center">
+                            <input
+                              type="checkbox"
+                              checked={allFilteredChecked}
+                              onChange={handleToggleSelectAllFiltered}
+                              aria-label="全选当前筛选专家"
+                              className="rounded accent-[#0284C7] cursor-pointer"
+                            />
+                          </th>
+                          <th className="py-2.5 px-3 whitespace-nowrap">专家姓名</th>
+                          <th className="py-2.5 px-3 whitespace-nowrap">所属高校</th>
+                          <th className="py-2.5 px-3 whitespace-nowrap">所在单位</th>
+                          <th className="py-2.5 px-3 whitespace-nowrap">职位</th>
+                          <th className="py-2.5 px-3">擅长关键词 / 研究方向</th>
+                          <th className="py-2.5 px-4 text-right whitespace-nowrap">当前任务数</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
-                        {(() => {
-                          const totalP3 = Math.max(
-                            1,
-                            Math.ceil(summaryStats.expertRows.length / PAGE_SIZE)
-                          );
-                          const safeP3 = Math.min(step3Page, totalP3);
-                          const pageRows = summaryStats.expertRows.slice(
-                            (safeP3 - 1) * PAGE_SIZE,
-                            safeP3 * PAGE_SIZE
-                          );
-                          return pageRows.map((row) => (
-                            <tr key={row.expert.id} className="hover:bg-slate-50">
-                              <td className="py-2.5 px-4 font-extrabold text-slate-900 whitespace-nowrap">
-                                {row.expert.name}
-                              </td>
-                              <td className="py-2.5 px-4 text-[#0369A1] font-semibold whitespace-nowrap">
-                                {row.expert.university}
-                              </td>
-                              <td className="py-2.5 px-4 font-mono-num font-bold text-emerald-700 whitespace-nowrap">
-                                +{row.newCount} 件
-                              </td>
-                              <td className="py-2.5 px-4 font-mono-num font-bold text-slate-700 whitespace-nowrap">
-                                {row.totalCount} 件
-                              </td>
-                              <td className="py-2.5 px-4 text-slate-600">
-                                {row.teamNames.length > 0
-                                  ? row.teamNames.join('、')
-                                  : '沿用已有任务（无新增）'}
-                              </td>
-                            </tr>
-                          ));
-                        })()}
+                        {paginatedStep1Experts.length === 0 ? (
+                          <tr>
+                            <td colSpan={7} className="py-12 text-center text-slate-400">
+                              当前筛选条件下暂无匹配的已认证专家，请调整搜索关键词、高校或单位条件。
+                            </td>
+                          </tr>
+                        ) : (
+                          paginatedStep1Experts.map((exp) => {
+                            const checked = selectedPoolIds.includes(exp.id);
+                            return (
+                              <tr
+                                key={exp.id}
+                                onClick={() => handleToggleSingleExpert(exp.id)}
+                                className={`cursor-pointer transition-colors ${
+                                  checked
+                                    ? 'bg-sky-50/45 hover:bg-sky-50/75'
+                                    : 'hover:bg-slate-50'
+                                }`}
+                              >
+                                <td
+                                  className="py-2.5 px-4 text-center"
+                                  onClick={(e) => e.stopPropagation()}
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={() => handleToggleSingleExpert(exp.id)}
+                                    aria-label={`选择专家 ${exp.name}`}
+                                    className="rounded accent-[#0284C7] cursor-pointer"
+                                  />
+                                </td>
+                                <td className="py-2.5 px-3 font-extrabold text-slate-900 whitespace-nowrap">
+                                  {exp.name}
+                                </td>
+                                <td className="py-2.5 px-3 font-semibold text-[#0369A1] whitespace-nowrap">
+                                  {exp.university}
+                                </td>
+                                <td className="py-2.5 px-3 text-slate-700 whitespace-nowrap">
+                                  {exp.organization}
+                                </td>
+                                <td className="py-2.5 px-3 text-slate-600 whitespace-nowrap">
+                                  {exp.title}
+                                </td>
+                                <td className="py-2.5 px-3 text-slate-600">
+                                  {exp.keywords.length > 0 ? exp.keywords.join(' / ') : '—'}
+                                </td>
+                                <td className="py-2.5 px-4 text-right font-mono-num text-slate-700 whitespace-nowrap">
+                                  {exp.existingTaskCount} 件
+                                </td>
+                              </tr>
+                            );
+                          })
+                        )}
                       </tbody>
                     </table>
                   </div>
-                  {summaryStats.expertRows.length > 0 && (() => {
-                    const totalP3 = Math.max(
-                      1,
-                      Math.ceil(summaryStats.expertRows.length / PAGE_SIZE)
-                    );
-                    const safeP3 = Math.min(step3Page, totalP3);
-                    return (
-                      <div className="px-4 py-2.5 bg-slate-50/70 border-t border-slate-200 flex items-center justify-between text-xs text-slate-500">
-                        <span>
-                          共 <strong className="text-slate-800 font-mono-num">{summaryStats.expertRows.length}</strong> 位专家
+
+                  {/* Step 1 专家池分页条 */}
+                  <div className="px-5 py-2.5 bg-slate-50/70 border-t border-slate-200 flex items-center justify-between text-xs text-slate-500">
+                    <span>
+                      共{' '}
+                      <strong className="text-slate-800 font-mono-num">
+                        {filteredStep1Experts.length}
+                      </strong>{' '}
+                      位专家（每页 10 条 · 跨页保留勾选）
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={safeStep1Page <= 1}
+                        onClick={() => setStep1Page((p) => Math.max(1, p - 1))}
+                        className="px-2.5 py-1 rounded border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed text-slate-700 font-semibold cursor-pointer"
+                      >
+                        上一页
+                      </button>
+                      <span className="font-mono-num font-bold text-slate-700">
+                        {safeStep1Page} / {step1TotalPages}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={safeStep1Page >= step1TotalPages}
+                        onClick={() => setStep1Page((p) => Math.min(step1TotalPages, p + 1))}
+                        className="px-2.5 py-1 rounded border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed text-slate-700 font-semibold cursor-pointer"
+                      >
+                        下一页
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* ===================== STEP 2：智能分配结果与调整 ===================== */}
+            {step === 2 && (
+              <div className="space-y-4">
+                {/* 顶部摘要条 */}
+                <div className="bg-white rounded-xl border border-slate-200 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+                  <div className="flex flex-wrap items-center gap-3 text-slate-600">
+                    <span className="font-bold text-emerald-700">智能分配已预填</span>
+                    <span className="text-slate-300">|</span>
+                    <span>
+                      评审截止：
+                      <strong className="text-slate-900 font-mono-num ml-1">
+                        {formatDatetimeLocalToStd(deadlineInput)}
+                      </strong>
+                    </span>
+                    <span className="text-slate-300">|</span>
+                    <span>
+                      每件目标 <strong className="text-slate-900">{expertsPerWork}</strong> 人
+                    </span>
+                    <span className="text-slate-300">|</span>
+                    <span>
+                      回避规则：
+                      <strong className="text-slate-800">
+                        {avoidSameSchool ? '强制避开同校专家' : '仅选派本校专家'}
+                      </strong>
+                    </span>
+                    {summaryStats.underTargetWorks > 0 && (
+                      <>
+                        <span className="text-slate-300">|</span>
+                        <span className="text-amber-700 font-bold inline-flex items-center gap-1">
+                          <AlertTriangle className="w-3.5 h-3.5" />
+                          有 {summaryStats.underTargetWorks} 件作品不足 {expertsPerWork} 位专家
                         </span>
-                        <div className="flex items-center gap-2">
+                      </>
+                    )}
+                  </div>
+                  <span className="text-slate-400">
+                    点击左侧作品行切换，右侧调整已分配专家并发布通知
+                  </span>
+                </div>
+
+                {/* 左右分栏：左侧加宽为水平表格，右侧适度收窄 */}
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+                  {/* 左侧：待分配作品传统水平表格 */}
+                  <div className="lg:col-span-7 bg-white rounded-xl border border-slate-200 overflow-hidden">
+                    <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between text-xs">
+                      <span className="font-extrabold text-slate-800">
+                        待分配作品列表（{targetTeams.length}）
+                      </span>
+                      <span className="text-slate-500 font-mono-num">
+                        共 {summaryStats.totalSlots} 评审人次
+                      </span>
+                    </div>
+
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead className="bg-slate-50/80 border-b border-slate-200 text-slate-500 font-bold">
+                          <tr>
+                            <th className="py-2.5 px-3 whitespace-nowrap">队伍名称</th>
+                            <th className="py-2.5 px-3 whitespace-nowrap">所属院校</th>
+                            <th className="py-2.5 px-3 whitespace-nowrap">作品名称</th>
+                            <th className="py-2.5 px-3 whitespace-nowrap">命题方向 / 赛道</th>
+                            <th className="py-2.5 px-3 text-right whitespace-nowrap">已分配</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {paginatedStep2Teams.map((team) => {
+                            const assignedCount = (draftAssignments[team.id] || []).length;
+                            const isActive = activeTeam?.id === team.id;
+                            const isMet = assignedCount >= expertsPerWork;
+                            return (
+                              <tr
+                                key={team.id}
+                                onClick={() => {
+                                  setActiveTeamId(team.id);
+                                  setManualAddError(null);
+                                }}
+                                className={`cursor-pointer transition-colors ${
+                                  isActive
+                                    ? 'bg-sky-50/80'
+                                    : 'hover:bg-slate-50'
+                                }`}
+                              >
+                                <td
+                                  className={`py-2.5 px-3 font-extrabold whitespace-nowrap border-l-4 ${
+                                    isActive
+                                      ? 'border-l-[#0284C7] text-[#0369A1]'
+                                      : 'border-l-transparent text-slate-900'
+                                  }`}
+                                >
+                                  {team.teamName}
+                                </td>
+                                <td className="py-2.5 px-3 text-slate-600 whitespace-nowrap">
+                                  {team.university}
+                                </td>
+                                <td className="py-2.5 px-3 text-slate-700 max-w-[190px] truncate" title={team.workTitle}>
+                                  {team.workTitle}
+                                </td>
+                                <td className="py-2.5 px-3 text-slate-500 whitespace-nowrap">
+                                  {team.propositionDirection || '自由作品赛'}
+                                </td>
+                                <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                                  <span
+                                    className={`px-2 py-0.5 rounded text-[11px] font-mono-num font-bold ${
+                                      isMet
+                                        ? 'bg-emerald-50 text-emerald-700'
+                                        : 'bg-amber-50 text-amber-700'
+                                    }`}
+                                  >
+                                    {assignedCount}/{expertsPerWork}
+                                  </span>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    {targetTeams.length > 0 && (
+                      <div className="px-4 py-2 bg-slate-50/70 border-t border-slate-200 flex items-center justify-between text-[11px] text-slate-500">
+                        <span>
+                          第 {safeStep2Page} / {step2TotalPages} 页
+                        </span>
+                        <div className="flex items-center gap-1.5">
                           <button
                             type="button"
-                            disabled={safeP3 <= 1}
-                            onClick={() => setStep3Page((p) => Math.max(1, p - 1))}
-                            className="px-2.5 py-1 rounded border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed text-slate-700 font-semibold cursor-pointer"
+                            disabled={safeStep2Page <= 1}
+                            onClick={() => setStep2Page((p) => Math.max(1, p - 1))}
+                            className="px-2 py-0.5 rounded border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed text-slate-700 font-semibold cursor-pointer"
                           >
                             上一页
                           </button>
-                          <span className="font-mono-num font-bold text-slate-700">
-                            {safeP3} / {totalP3}
-                          </span>
                           <button
                             type="button"
-                            disabled={safeP3 >= totalP3}
-                            onClick={() => setStep3Page((p) => Math.min(totalP3, p + 1))}
-                            className="px-2.5 py-1 rounded border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed text-slate-700 font-semibold cursor-pointer"
+                            disabled={safeStep2Page >= step2TotalPages}
+                            onClick={() => setStep2Page((p) => Math.min(step2TotalPages, p + 1))}
+                            className="px-2 py-0.5 rounded border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed text-slate-700 font-semibold cursor-pointer"
                           >
                             下一页
                           </button>
                         </div>
                       </div>
-                    );
-                  })()}
+                    )}
+                  </div>
+
+                  {/* 右侧：当前选中作品的已分配专家 */}
+                  <div className="lg:col-span-5 bg-white rounded-xl border border-slate-200 overflow-hidden">
+                    {activeTeam ? (
+                      <>
+                        <div className="px-4 py-3.5 bg-slate-50 border-b border-slate-200 flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                              <span className="font-extrabold text-slate-900">
+                                {activeTeam.teamName}
+                              </span>
+                              <span className="text-slate-400">·</span>
+                              <span className="text-[#0369A1] font-semibold">
+                                {activeTeam.university}
+                              </span>
+                            </div>
+                            <div className="text-xs text-slate-700 mt-1 truncate" title={activeTeam.workTitle}>
+                              {activeTeam.workTitle}
+                            </div>
+                            <div className="text-[11px] text-slate-500 mt-0.5">
+                              {activeTeam.trackType === '自由作品赛'
+                                ? activeTeam.freeTrackKeyword?.primary
+                                  ? `自由作品赛（${activeTeam.freeTrackKeyword.primary}/${activeTeam.freeTrackKeyword.secondary}）`
+                                  : '自由作品赛'
+                                : activeTeam.propositionDirection}
+                            </div>
+                          </div>
+
+                          <div className="flex flex-col items-end gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={handleOpenManualAddModal}
+                              className="px-3 py-1.5 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                              <span>手动添加</span>
+                            </button>
+                            <span className="text-[11px] font-mono-num font-bold text-slate-500">
+                              已配 {activeAssignedIds.length}/{expertsPerWork} 位
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="p-4 space-y-2.5">
+                          {activeAssignedIds.length === 0 ? (
+                            <div className="py-10 text-center text-xs text-slate-400 border border-dashed border-slate-200 rounded-lg">
+                              当前作品暂未分配专家，请点击右上角【+ 手动添加】指派专家。
+                            </div>
+                          ) : (
+                            <div className="space-y-2.5">
+                              {activeAssignedIds.map((eid) => {
+                                const exp = allPoolExperts.find((e) => e.id === eid);
+                                if (!exp) return null;
+                                const liveCount = liveTaskCountMap.get(eid) || 0;
+                                const existingRec = (
+                                  stage === 'school'
+                                    ? activeTeam.schoolAssignedExperts
+                                    : activeTeam.prelimAssignedExperts
+                                ).find((r) => r.expertId === eid);
+                                const isAlreadyScored = existingRec?.status === 'scored';
+                                const matchDetail = calcWorksExpertMatchDetail(
+                                  exp,
+                                  activeTeam,
+                                  activeConfig
+                                );
+
+                                return (
+                                  <div
+                                    key={eid}
+                                    className="p-3 rounded-lg border border-slate-200 bg-white hover:border-slate-300 transition-colors flex flex-col justify-between gap-2"
+                                  >
+                                    <div className="flex items-start justify-between gap-2">
+                                      <div className="min-w-0">
+                                        <div className="flex flex-wrap items-center gap-1.5">
+                                          <span className="text-xs font-extrabold text-slate-900">
+                                            {exp.name}
+                                          </span>
+                                          {isAlreadyScored && (
+                                            <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 text-[10px] font-bold shrink-0">
+                                              已评分
+                                            </span>
+                                          )}
+                                          {matchDetail.score > 0 && (
+                                            <span className="px-1.5 py-0.5 rounded bg-sky-50 text-[#0284C7] text-[10px] font-bold shrink-0">
+                                              {matchDetail.label || '高匹配'}
+                                            </span>
+                                          )}
+                                        </div>
+                                        <div className="text-[11px] text-slate-600 truncate mt-0.5">
+                                          {exp.university} · {exp.organization} · {exp.title}
+                                        </div>
+                                      </div>
+
+                                      <button
+                                        type="button"
+                                        disabled={isAlreadyScored}
+                                        title={
+                                          isAlreadyScored
+                                            ? '该专家已完成评分，请在分配详情中更换'
+                                            : '移除该专家'
+                                        }
+                                        onClick={() =>
+                                          handleRemoveExpertFromWork(activeTeam.id, eid)
+                                        }
+                                        className="p-1 rounded text-slate-400 hover:text-red-600 hover:bg-red-50 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer shrink-0"
+                                      >
+                                        <X className="w-3.5 h-3.5" />
+                                      </button>
+                                    </div>
+
+                                    <div className="pt-1.5 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
+                                      <span className="truncate max-w-[200px]">
+                                        {exp.keywords.slice(0, 2).join(' / ') || '通用评审'}
+                                      </span>
+                                      <span className="font-mono-num shrink-0">
+                                        总任务{' '}
+                                        <strong className="text-[#0284C7]">{liveCount}</strong> 件
+                                      </span>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      </>
+                    ) : null}
+                  </div>
                 </div>
               </div>
-            </div>
-          )}
-        </div>
-
-        {/* 底部操作栏 */}
-        <div className="px-6 py-3.5 bg-white border-t border-slate-200 flex items-center justify-between gap-4 shrink-0">
-          <div className="text-xs text-slate-500">
-            {step === 1 && (
-              <span>
-                已选专家池 <strong className="text-[#0284C7]">{selectedPoolIds.length}</strong> 位 ·
-                待分配作品 <strong className="text-slate-900">{targetTeams.length}</strong> 件
-              </span>
-            )}
-            {step === 2 && (
-              <span>可点击专家卡片右上角移除按钮或【手动添加】进行微调</span>
-            )}
-            {step === 3 && (
-              <span>确认发布后将同步至专家评审任务列表并写入操作日志</span>
             )}
           </div>
 
-          <div className="flex items-center gap-2.5">
-            {step === 1 && (
-              <>
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="px-4 py-2 rounded-lg border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-50 cursor-pointer"
-                >
-                  取消
-                </button>
-                <button
-                  type="button"
-                  onClick={handleStartSmartAllocation}
-                  className="px-5 py-2 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Sparkles className="w-3.5 h-3.5" />
-                  <span>开始智能分配</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
-              </>
-            )}
+          {/* 底部操作栏 */}
+          <div className="px-6 py-3.5 bg-white border-t border-slate-200 flex items-center justify-between gap-4 shrink-0">
+            <div className="text-xs text-slate-500">
+              {step === 1 ? (
+                <span>
+                  已选专家池 <strong className="text-[#0284C7]">{selectedPoolIds.length}</strong> 位 ·
+                  待分配作品 <strong className="text-slate-900">{targetTeams.length}</strong> 件
+                </span>
+              ) : (
+                <span>
+                  可点击专家卡片右上角移除按钮或【手动添加】进行微调，确认后将立即发布并通知涉及专家
+                </span>
+              )}
+            </div>
 
-            {step === 2 && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => setStep(1)}
-                  className="px-4 py-2 rounded-lg border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                  <span>返回修改规则</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setStep(3)}
-                  className="px-5 py-2 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <span>下一步：核对确认</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
-              </>
-            )}
+            <div className="flex items-center gap-2.5">
+              {step === 1 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="px-4 py-2 rounded-lg border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleStartSmartAllocation}
+                    className="px-5 py-2 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>开始智能分配</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </>
+              )}
 
-            {step === 3 && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => setStep(2)}
-                  className="px-4 py-2 rounded-lg border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                  <span>返回调整分配</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleFinalConfirm}
-                  className="px-5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Bell className="w-3.5 h-3.5" />
-                  <span>确认发布并通知专家</span>
-                </button>
-              </>
-            )}
+              {step === 2 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setStep(1)}
+                    className="px-4 py-2 rounded-lg border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    <span>返回修改规则</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleFinalConfirm}
+                    className="px-5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Bell className="w-3.5 h-3.5" />
+                    <span>确认发布并通知专家</span>
+                  </button>
+                </>
+              )}
+            </div>
           </div>
         </div>
       </div>
-    </div>
+
+      {/* Step 2 二次弹窗：手动添加专家 */}
+      {showManualAddModal && activeTeam && (
+        <div className="fixed inset-0 z-[70] bg-slate-950/55 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white w-full max-w-4xl max-h-[85vh] rounded-2xl border border-slate-200 shadow-2xl flex flex-col overflow-hidden">
+            <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-4 shrink-0">
+              <div className="min-w-0">
+                <h3 className="text-sm font-extrabold text-slate-900">
+                  手动添加评审专家（从已选专家池选择）
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5 truncate">
+                  当前作品：<strong className="text-slate-800">{activeTeam.teamName}</strong>（
+                  {activeTeam.university}） · {activeTeam.workTitle} · 已配{' '}
+                  <strong className="text-[#0284C7] font-mono-num">
+                    {activeAssignedIds.length}/{expertsPerWork}
+                  </strong>{' '}
+                  位
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowManualAddModal(false);
+                  setManualAddError(null);
+                }}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 cursor-pointer"
+                aria-label="关闭手动添加弹窗"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-4 border-b border-slate-200 bg-white space-y-3 shrink-0">
+              {manualAddError && (
+                <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs font-bold text-red-700 flex items-start gap-2">
+                  <ShieldAlert className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                  <span>{manualAddError}</span>
+                </div>
+              )}
+
+              {/* 弹窗筛选条件：初赛支持所属高校带搜索下拉，校赛隐藏所属高校 */}
+              <div
+                className={`grid grid-cols-1 sm:grid-cols-2 ${
+                  stage === 'prelim' ? 'lg:grid-cols-5' : 'lg:grid-cols-4'
+                } gap-2.5 text-xs`}
+              >
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={manualSearch}
+                    onChange={(e) => {
+                      setManualSearch(e.target.value);
+                      setManualAddError(null);
+                    }}
+                    placeholder="关键字（姓名/职位）..."
+                    className="w-full h-8 pl-8 pr-3 rounded-lg border border-slate-300 bg-white focus:border-[#0284C7] focus:outline-none"
+                  />
+                </div>
+
+                {stage === 'prelim' && (
+                  <SearchableSchoolSelect
+                    value={manualSchoolFilter}
+                    onChange={(val) => {
+                      setManualSchoolFilter(val);
+                      setManualAddError(null);
+                    }}
+                    options={manualPoolSchoolOptions}
+                    allLabel="全部所属高校"
+                    placeholder="搜索所属高校..."
+                    compact
+                  />
+                )}
+
+                <input
+                  type="text"
+                  value={manualOrgFilter}
+                  onChange={(e) => {
+                    setManualOrgFilter(e.target.value);
+                    setManualAddError(null);
+                  }}
+                  placeholder="搜索所在单位..."
+                  className="w-full h-8 px-2.5 rounded-lg border border-slate-300 bg-white focus:border-[#0284C7] focus:outline-none"
+                />
+
+                <select
+                  value={manualPrimaryKw}
+                  onChange={(e) => {
+                    setManualPrimaryKw(e.target.value);
+                    setManualSecondaryKw('all');
+                    setManualAddError(null);
+                  }}
+                  className="w-full h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-slate-700 focus:border-[#0284C7] focus:outline-none cursor-pointer"
+                >
+                  <option value="all">全部一级关键词</option>
+                  {EXPERT_KEYWORD_TAXONOMY.map((cat) => (
+                    <option key={cat.primary} value={cat.primary}>
+                      {cat.primary}
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  value={manualSecondaryKw}
+                  disabled={manualPrimaryKw === 'all'}
+                  onChange={(e) => {
+                    setManualSecondaryKw(e.target.value);
+                    setManualAddError(null);
+                  }}
+                  className="w-full h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-slate-700 focus:border-[#0284C7] focus:outline-none cursor-pointer disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
+                >
+                  <option value="all">
+                    {manualPrimaryKw === 'all' ? '请先选一级关键词' : '全部二级关键词'}
+                  </option>
+                  {manualSecondaryOptions.map((sec) => (
+                    <option key={sec} value={sec}>
+                      {sec}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold sticky top-0 z-10">
+                  <tr>
+                    <th className="py-2.5 px-4 whitespace-nowrap">专家姓名</th>
+                    <th className="py-2.5 px-3 whitespace-nowrap">所属高校</th>
+                    <th className="py-2.5 px-3 whitespace-nowrap">所在单位</th>
+                    <th className="py-2.5 px-3">擅长关键词</th>
+                    <th className="py-2.5 px-3 text-right whitespace-nowrap">当前任务</th>
+                    <th className="py-2.5 px-4 text-right whitespace-nowrap">操作</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {manualSearchCandidates.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="py-10 text-center text-slate-400">
+                        已选专家池中无符合筛选条件的专家
+                      </td>
+                    </tr>
+                  ) : (
+                    manualSearchCandidates.map((exp) => {
+                      const alreadyIn = activeAssignedIds.includes(exp.id);
+                      const isSameSchoolConflict =
+                        avoidSameSchool && exp.university === activeTeam.university;
+                      const liveCount = liveTaskCountMap.get(exp.id) || 0;
+
+                      return (
+                        <tr
+                          key={exp.id}
+                          className={
+                            isSameSchoolConflict
+                              ? 'bg-red-50/40'
+                              : alreadyIn
+                              ? 'bg-slate-50 text-slate-400'
+                              : 'hover:bg-sky-50/40'
+                          }
+                        >
+                          <td className="py-2.5 px-4 font-bold text-slate-900 whitespace-nowrap">
+                            {exp.name}
+                          </td>
+                          <td className="py-2.5 px-3 text-[#0369A1] font-semibold whitespace-nowrap">
+                            {exp.university}
+                          </td>
+                          <td className="py-2.5 px-3 text-slate-600 whitespace-nowrap">
+                            {exp.organization}
+                          </td>
+                          <td className="py-2.5 px-3 text-slate-500 max-w-[220px] truncate">
+                            {exp.keywords.slice(0, 3).join(' / ') || exp.title}
+                          </td>
+                          <td className="py-2.5 px-3 font-mono-num text-slate-600 whitespace-nowrap text-right">
+                            {liveCount} 件
+                          </td>
+                          <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => handleManualAddExpert(activeTeam, exp)}
+                              className={`px-3 py-1 rounded text-[11px] font-bold cursor-pointer ${
+                                isSameSchoolConflict
+                                  ? 'bg-red-100 text-red-700'
+                                  : alreadyIn
+                                  ? 'bg-slate-200 text-slate-500'
+                                  : 'bg-[#0284C7] hover:bg-[#0369A1] text-white'
+                              }`}
+                            >
+                              {isSameSchoolConflict
+                                ? '同校冲突'
+                                : alreadyIn
+                                ? '已分配'
+                                : '添加'}
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-between text-xs shrink-0">
+              <span className="text-slate-500">
+                共匹配{' '}
+                <strong className="text-slate-800 font-mono-num">
+                  {manualSearchCandidates.length}
+                </strong>{' '}
+                位专家（支持查重、同校回避及指导教师利益冲突自动拦截）
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowManualAddModal(false);
+                  setManualAddError(null);
+                }}
+                className="px-4 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white font-bold cursor-pointer"
+              >
+                完成并返回
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
   );
 };

@@ -22,6 +22,7 @@ import {
   Save,
   ShieldCheck,
   ExternalLink,
+  LayoutDashboard,
 } from 'lucide-react';
 import {
   EXPERT_KEYWORD_TAXONOMY,
@@ -59,6 +60,7 @@ interface FrontendExpertCertificationTabProps {
     customKeywords: string[]
   ) => void;
   onJumpToTab: (tab: 'profile' | 'certification') => void;
+  onEnterExpertReviewBackend?: (expertType: ExpertCertCategory) => void;
 }
 
 export const FrontendExpertCertificationTab: React.FC<FrontendExpertCertificationTabProps> = ({
@@ -72,6 +74,7 @@ export const FrontendExpertCertificationTab: React.FC<FrontendExpertCertificatio
   onSubmitExpertApplication,
   onSaveExpertKeywords,
   onJumpToTab,
+  onEnterExpertReviewBackend,
 }) => {
   const [activeExpertTab, setActiveExpertTab] = useState<ExpertCertCategory>('school');
   const isSchoolExpertTab = activeExpertTab === 'school';
@@ -213,9 +216,11 @@ export const FrontendExpertCertificationTab: React.FC<FrontendExpertCertificatio
       // 回显上次填写/当前已认证数据（高校专家固定关联教师认证院校）
       const nextUni = isSchoolExpertTab
         ? boundTeacherUniversity
+        : expertState.schoolOption === '其他'
+        ? ''
         : expertState.schoolOption || '';
       setSchoolOption(nextUni);
-      setSchoolSearchKw(nextUni === '其他' ? '其他（企业/科研院所）' : nextUni);
+      setSchoolSearchKw(nextUni);
       setOrganization(expertState.organization || '');
       setPosition(expertState.position || '');
       setSpecialty(expertState.specialty || '');
@@ -307,12 +312,12 @@ export const FrontendExpertCertificationTab: React.FC<FrontendExpertCertificatio
   const handleSubmitForm = (e: React.FormEvent) => {
     e.preventDefault();
     const resolvedSchool = isSchoolExpertTab ? boundTeacherUniversity : schoolOption.trim();
-    if (!isSchoolExpertTab && !resolvedSchool) {
-      setFormError('请选择所属院校（企业或科研院所专家请选择“其他”）。');
+    if (!isSchoolExpertTab && (!resolvedSchool || resolvedSchool === '其他')) {
+      setFormError('请选择所属院校（可选择当前所在院校或毕业院校）。');
       return;
     }
-    if (!isSchoolExpertTab && resolvedSchool === '其他' && !organization.trim()) {
-      setFormError('所属院校选择“其他”时，必须填写所在单位名称。');
+    if (!organization.trim()) {
+      setFormError('请填写所在单位名称。');
       return;
     }
     if (!position.trim()) {
@@ -338,7 +343,7 @@ export const FrontendExpertCertificationTab: React.FC<FrontendExpertCertificatio
 
     const payload: ExpertProfilePayload = {
       schoolOption: resolvedSchool,
-      organization: organization.trim() || (resolvedSchool === '其他' ? '' : resolvedSchool),
+      organization: organization.trim(),
       position: position.trim(),
       specialty: specialty.trim(),
       bio: bio.trim(),
@@ -731,36 +736,48 @@ export const FrontendExpertCertificationTab: React.FC<FrontendExpertCertificatio
           </div>
 
           {/* 右侧操作按钮 */}
-          {isPrereqMet && expertState.status === 'unverified' && (
-            <button
-              type="button"
-              onClick={() => handleOpenFormModal('new')}
-              className="px-5 py-2 bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold rounded-lg shadow-xs cursor-pointer transition-colors"
-            >
-              去认证
-            </button>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {onEnterExpertReviewBackend && (
+              <button
+                type="button"
+                onClick={() => onEnterExpertReviewBackend(activeExpertTab)}
+                className="px-4 py-1.5 bg-sky-50 hover:bg-sky-100 border border-sky-200 text-[#0284C7] text-xs font-bold rounded-lg inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+              >
+                <LayoutDashboard className="w-3.5 h-3.5" />
+                <span>进入评审后台</span>
+              </button>
+            )}
+            {isPrereqMet && expertState.status === 'unverified' && (
+              <button
+                type="button"
+                onClick={() => handleOpenFormModal('new')}
+                className="px-5 py-2 bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold rounded-lg shadow-xs cursor-pointer transition-colors"
+              >
+                去认证
+              </button>
+            )}
 
-          {isPrereqMet && expertState.status === 'rejected' && (
-            <button
-              type="button"
-              onClick={() => handleOpenFormModal('retry')}
-              className="px-5 py-2 bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold rounded-lg shadow-xs cursor-pointer transition-colors"
-            >
-              重新认证
-            </button>
-          )}
+            {isPrereqMet && expertState.status === 'rejected' && (
+              <button
+                type="button"
+                onClick={() => handleOpenFormModal('retry')}
+                className="px-5 py-2 bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold rounded-lg shadow-xs cursor-pointer transition-colors"
+              >
+                重新认证
+              </button>
+            )}
 
-          {isPrereqMet && expertState.status === 'verified' && (
-            <button
-              type="button"
-              onClick={() => handleOpenFormModal('modify')}
-              className="px-4 py-1.5 bg-slate-100 hover:bg-sky-50 hover:text-[#0284C7] border border-slate-200 text-slate-700 text-xs font-bold rounded-lg cursor-pointer transition-colors"
-            >
-              修改认证信息
-            </button>
-          )}
-          {/* 状态 B（审核中）：右侧无按钮 */}
+            {isPrereqMet && expertState.status === 'verified' && (
+              <button
+                type="button"
+                onClick={() => handleOpenFormModal('modify')}
+                className="px-4 py-1.5 bg-slate-100 hover:bg-sky-50 hover:text-[#0284C7] border border-slate-200 text-slate-700 text-xs font-bold rounded-lg cursor-pointer transition-colors"
+              >
+                修改认证信息
+              </button>
+            )}
+          </div>
+          {/* 状态 B（审核中）：右侧无修改/认证按钮 */}
         </div>
 
         {/* 前置校验提示条 */}
@@ -1311,7 +1328,7 @@ export const FrontendExpertCertificationTab: React.FC<FrontendExpertCertificatio
                   <label className="block text-xs font-bold text-slate-700">
                     所属院校 <span className="text-red-500">*</span>
                     <span className="font-normal text-slate-400 ml-2">
-                      （企业/科研院所专家请选择“其他”，并强制填写下方所在单位）
+                      （请选择当前工作院校或毕业院校）
                     </span>
                   </label>
                   <div className="relative">
@@ -1325,27 +1342,13 @@ export const FrontendExpertCertificationTab: React.FC<FrontendExpertCertificatio
                         setSchoolDropdownOpen(true);
                         if (!e.target.value.trim()) setSchoolOption('');
                       }}
-                      placeholder="搜索并选择所属院校，或选择“其他（企业/科研院所）”"
+                      placeholder="搜索并选择所属院校（工作院校或毕业院校）"
                       className="w-full pl-9 pr-9 py-2.5 rounded-lg border border-slate-300 text-sm text-slate-900 focus:border-[#0284C7] focus:outline-none"
                     />
                     <ChevronDown className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
 
                     {schoolDropdownOpen && (
                       <div className="absolute z-30 left-0 right-0 mt-1 bg-white border border-slate-200 rounded-xl shadow-lg max-h-56 overflow-y-auto divide-y divide-slate-100">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSchoolOption('其他');
-                            setSchoolSearchKw('其他（企业/科研院所）');
-                            setSchoolDropdownOpen(false);
-                          }}
-                          className={`w-full px-3.5 py-2.5 text-left text-xs font-bold flex items-center justify-between hover:bg-amber-50 cursor-pointer ${
-                            schoolOption === '其他' ? 'bg-amber-50 text-amber-800' : 'text-amber-700'
-                          }`}
-                        >
-                          <span>其他（企业 / 科研院所 / 测评机构专家）</span>
-                          <span className="text-[11px] font-normal">需必填下方单位</span>
-                        </button>
                         {filteredSchools.length > 0 ? (
                           filteredSchools.map((s) => (
                             <button
@@ -1367,7 +1370,7 @@ export const FrontendExpertCertificationTab: React.FC<FrontendExpertCertificatio
                           ))
                         ) : (
                           <div className="px-3.5 py-3 text-xs text-slate-400 text-center">
-                            未匹配到高校名称，若为非高校专家请选择上方“其他”
+                            未匹配到高校名称，请调整关键词搜索
                           </div>
                         )}
                       </div>
@@ -1379,22 +1382,16 @@ export const FrontendExpertCertificationTab: React.FC<FrontendExpertCertificatio
               {/* 2. 所在单位 */}
               <div className="space-y-1.5">
                 <label className="block text-xs font-bold text-slate-700">
-                  所在单位 {!isSchoolExpertTab && schoolOption === '其他' && <span className="text-red-500">*</span>}
+                  所在单位 <span className="text-red-500">*</span>
                   <span className="font-normal text-slate-400 ml-2">
-                    {!isSchoolExpertTab && schoolOption === '其他'
-                      ? '（必填：请填写企业或科研院所全称）'
-                      : '（选填：可填写所属学院/实验室名称）'}
+                    （必填：请填写所在院系、实验室、企业或科研院所全称）
                   </span>
                 </label>
                 <input
                   type="text"
                   value={organization}
                   onChange={(e) => setOrganization(e.target.value)}
-                  placeholder={
-                    !isSchoolExpertTab && schoolOption === '其他'
-                      ? '请输入企业/科研院所完整名称'
-                      : '例如：网络空间安全学院 · 系统安全实验室'
-                  }
+                  placeholder="例如：网络空间安全学院 / 某网络安全实验室 / 企业研究院"
                   className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 text-sm text-slate-900 focus:border-[#0284C7] focus:outline-none"
                 />
               </div>

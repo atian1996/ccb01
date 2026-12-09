@@ -65,7 +65,12 @@ import {
 } from './TeamRegistrationSystem';
 import type { AuditLogEntry } from './AuthAndUserCenter';
 
-export type BackendAdminRoleType = 'super_admin' | 'school_admin' | 'secretariat_admin';
+export type BackendAdminRoleType =
+  | 'super_admin'
+  | 'school_admin'
+  | 'secretariat_admin'
+  | 'school_expert'
+  | 'competition_expert';
 
 // ============================================================================
 // 一、报名管理核心数据结构与状态计算函数
@@ -73,6 +78,7 @@ export type BackendAdminRoleType = 'super_admin' | 'school_admin' | 'secretariat
 export type RegistrationConfigCalculatedStatus =
   | 'not_started' // 未开始
   | 'open' // 开启中
+  | 'early_closed' // 提前关闭
   | 'ended' // 已截止
   | 'disabled'; // 已停用
 
@@ -388,11 +394,12 @@ export function createDefaultRegistrationConfig(eventId: string): EventRegistrat
 // 计算报名配置的实时状态（基准时间：2026-10-28 12:00:00）
 export function computeRegistrationConfigStatus(
   config: EventRegistrationConfig | undefined,
-  referenceDateTime = '2026-10-28 12:00:00'
+  referenceDateTime = '2026-10-28 12:00:00',
+  isRelatedCompDeleted = false
 ): RegistrationConfigCalculatedStatus {
   if (!config) return 'not_started';
-  if (config.isDisabled) return 'disabled';
-  if (config.earlyClosed) return 'ended';
+  if (config.isDisabled || isRelatedCompDeleted) return 'disabled';
+  if (config.earlyClosed) return 'early_closed';
 
   const normStart = config.regStartTime.replace('T', ' ').trim();
   const normEnd = config.regEndTime.replace('T', ' ').trim();
@@ -403,7 +410,7 @@ export function computeRegistrationConfigStatus(
 
 export function getRegistrationStatusMeta(
   status: RegistrationConfigCalculatedStatus,
-  earlyClosed?: boolean
+  _earlyClosed?: boolean
 ): {
   label: string;
   badgeClass: string;
@@ -422,9 +429,15 @@ export function getRegistrationStatusMeta(
         badgeClass: 'text-emerald-700 bg-emerald-50 border-emerald-200',
         dotClass: 'bg-emerald-500 animate-pulse',
       };
+    case 'early_closed':
+      return {
+        label: '提前关闭',
+        badgeClass: 'text-orange-700 bg-orange-50 border-orange-200',
+        dotClass: 'bg-orange-500',
+      };
     case 'ended':
       return {
-        label: earlyClosed ? '已关闭' : '已截止',
+        label: '已截止',
         badgeClass: 'text-slate-600 bg-slate-100 border-slate-200',
         dotClass: 'bg-slate-400',
       };
@@ -732,7 +745,7 @@ export const AdminRegistrationManagement: React.FC<AdminRegistrationManagementPr
     return registrationConfigs.filter((cfg) => {
       const comp = getCompById(cfg.eventId);
       const title = comp?.title || cfg.eventId;
-      const calcStatus = computeRegistrationConfigStatus(cfg);
+      const calcStatus = computeRegistrationConfigStatus(cfg, '2026-10-28 12:00:00', !comp);
 
       if (listStatusFilter !== 'all' && calcStatus !== listStatusFilter) {
         return false;
@@ -2384,7 +2397,7 @@ export const AdminRegistrationManagement: React.FC<AdminRegistrationManagementPr
       status: editTeamDraft.status,
     });
 
-    // 状态保持：编辑保存后，队伍状态不变（若已报名成功或含快照则同步按最新顺位更新快照）
+    // 状态保持：编辑保存后，队伍状态不变（若已报名成功或含快照则同步按最新顺序更新快照）
     const editStages = resolveTeamAuditStages(editTeamDraft);
     const shouldRebuildSnapshot =
       editTeamDraft.status === 'approved' ||
@@ -3040,14 +3053,14 @@ export const AdminRegistrationManagement: React.FC<AdminRegistrationManagementPr
             </div>
           </section>
 
-          {/* 2. 成员修改（队长固定首位不参与排序，队员支持[上移/下移]顺位排序、移除队长强制指定新队长、点击【编辑】增删角色标签、添加成员直接分配角色与 [√] 强行特批加入后门） */}
+          {/* 2. 成员修改（队长固定第 1 位不参与排序，队员支持[上移/下移]排序、移除队长强制指定新队长、点击【编辑】增删角色标签、添加成员直接分配角色与 [√] 强行特批加入后门） */}
           <section className="space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
               <h3 className="text-base font-bold text-slate-900">
-                二、成员、顺位排序与队内角色修改（队长固定第 1 顺位 · 队员支持【上移/下移】排序 · 点击【编辑】增删角色标签）
+                二、成员、顺序排序与队内角色修改（队长固定第 1 位 · 队员支持【上移/下移】排序 · 点击【编辑】增删角色标签）
               </h3>
               <span className="text-xs text-slate-500">
-                管理员可在此直接调整已锁定队伍的队员顺位、成员名单及队内 CTF 角色（队长始终排在第一位）
+                管理员可在此直接调整已锁定队伍的队员顺序、成员名单及队内 CTF 角色（队长始终排在第一位）
               </span>
             </div>
 
@@ -3056,7 +3069,7 @@ export const AdminRegistrationManagement: React.FC<AdminRegistrationManagementPr
               <Award className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
               <div className="leading-relaxed">
                 <span className="font-bold">获奖证书打印顺序提醒：</span>
-                <strong>队长固定排在第 1 顺位，不参与排序</strong>；管理员可通过队员卡片右侧【上移 / 下移】自由调整其余参赛队员的顺位（第 2 顺位、第 3 顺位……），
+                <strong>队长固定排在第 1 位，不参与排序</strong>；管理员可通过队员卡片右侧【上移 / 下移】自由调整其余参赛队员的顺序（2、3……），
                 <strong className="text-amber-800 underline underline-offset-2">
                   该报名人员顺序即为最终获奖证书上的姓名打印顺序
                 </strong>
@@ -3064,14 +3077,14 @@ export const AdminRegistrationManagement: React.FC<AdminRegistrationManagementPr
               </div>
             </div>
 
-            {/* 1. 参赛队员名单与证书打印顺位（队长固定第 1 顺位，不参与排序；其余队员支持上移/下移排序） */}
+            {/* 1. 参赛队员名单与证书打印顺序（队长固定第 1 位，不参与排序；其余队员支持上移/下移排序） */}
             <div className="space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h4 className="text-sm font-bold text-slate-900">
-                  参赛队员名单与证书打印顺位（含队长共 {1 + editTeamDraft.members.length} 人，其中队员 {editTeamDraft.members.length} 人）
+                  参赛队员名单与证书打印顺序（含队长共 {1 + editTeamDraft.members.length} 人，其中队员 {editTeamDraft.members.length} 人）
                 </h4>
                 <span className="text-xs text-slate-500">
-                  队长固定第 1 顺位不参与排序；点击队员右侧【上移 / 下移】调整其余队员先后顺位
+                  队长固定第 1 位不参与排序；点击队员右侧【上移 / 下移】调整其余队员先后顺序
                 </span>
               </div>
 
@@ -3105,7 +3118,7 @@ export const AdminRegistrationManagement: React.FC<AdminRegistrationManagementPr
                             <div className="flex items-start gap-3">
                               <div className="flex flex-col items-center gap-1 shrink-0 mt-0.5">
                                 <span className="px-2 py-0.5 rounded-md bg-[#0284C7] text-white text-[11px] font-mono-num font-bold">
-                                  第 1 顺位
+                                  1
                                 </span>
                                 <span className="px-1.5 py-0.5 rounded bg-sky-100 text-[#0369A1] text-[10px] font-bold">
                                   队长
@@ -3114,9 +3127,6 @@ export const AdminRegistrationManagement: React.FC<AdminRegistrationManagementPr
                               <div className="space-y-1.5">
                                 <div className="text-sm font-bold text-slate-900 flex flex-wrap items-center gap-2">
                                   <span>{editTeamDraft.captainName}</span>
-                                  <span className="px-2 py-0.5 rounded bg-[#0284C7]/10 text-[#0369A1] text-[11px] font-bold">
-                                    当前队长 · 固定首位
-                                  </span>
                                   <span className="text-xs text-slate-500">
                                     （{editTeamDraft.captainUniversity}）
                                   </span>
@@ -3137,10 +3147,6 @@ export const AdminRegistrationManagement: React.FC<AdminRegistrationManagementPr
                             </div>
 
                             <div className="flex flex-wrap items-center gap-2.5 self-end sm:self-center shrink-0">
-                              <span className="px-2.5 py-1 rounded-lg bg-white border border-sky-200 text-[11px] font-bold text-[#0369A1]">
-                                固定首序 · 不参与排序
-                              </span>
-
                               <CtfRoleSelectorDropdown
                                 selectedRoles={editTeamDraft.captainCtfRoles || []}
                                 onChange={(nextRoles) =>
@@ -3190,7 +3196,7 @@ export const AdminRegistrationManagement: React.FC<AdminRegistrationManagementPr
                           <div className="flex items-start gap-3">
                             <div className="flex flex-col items-center gap-1 shrink-0 mt-0.5">
                               <span className="px-2 py-0.5 rounded-md bg-slate-200 text-slate-700 text-[11px] font-mono-num font-bold">
-                                第 {idx + 1} 顺位
+                                {idx + 1}
                               </span>
                               <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-bold">
                                 队员
@@ -3245,10 +3251,10 @@ export const AdminRegistrationManagement: React.FC<AdminRegistrationManagementPr
                                       captainOrderIndex: nextCaptainOrderIndex,
                                     });
                                     setBackdoorFeedback(
-                                      `已上移队员「${person.name}」的顺位！当前的报名人员顺序即为最终获奖证书的打印顺序。`
+                                      `已上移队员「${person.name}」的排序！当前的报名人员顺序即为最终获奖证书的打印顺序。`
                                     );
                                   }}
-                                  title="上移顺位（调整获奖证书打印顺序）"
+                                  title="上移排序（调整获奖证书打印顺序）"
                                   className={`px-2 py-1 rounded-lg border text-xs font-bold inline-flex items-center gap-1 transition-colors ${
                                     !canMoveUp
                                       ? 'border-slate-200 bg-slate-100 text-slate-300 cursor-not-allowed'
@@ -3277,10 +3283,10 @@ export const AdminRegistrationManagement: React.FC<AdminRegistrationManagementPr
                                       captainOrderIndex: nextCaptainOrderIndex,
                                     });
                                     setBackdoorFeedback(
-                                      `已下移队员「${person.name}」的顺位！当前的报名人员顺序即为最终获奖证书的打印顺序。`
+                                      `已下移队员「${person.name}」的排序！当前的报名人员顺序即为最终获奖证书的打印顺序。`
                                     );
                                   }}
-                                  title="下移顺位（调整获奖证书打印顺序）"
+                                  title="下移排序（调整获奖证书打印顺序）"
                                   className={`px-2 py-1 rounded-lg border text-xs font-bold inline-flex items-center gap-1 transition-colors ${
                                     !canMoveDown
                                       ? 'border-slate-200 bg-slate-100 text-slate-300 cursor-not-allowed'
@@ -3350,11 +3356,11 @@ export const AdminRegistrationManagement: React.FC<AdminRegistrationManagementPr
               })()}
             </div>
 
-            {/* 2. 指导教师列表（指导教师不参与参赛队员顺位排序） */}
+            {/* 2. 指导教师列表（指导教师不参与参赛队员排序） */}
             <div className="space-y-2.5 pt-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h4 className="text-sm font-bold text-slate-900">
-                  指导教师名单（共 {editTeamDraft.advisors.length} 人，不参与参赛队员顺位排序与 CTF 角色分配）
+                  指导教师名单（共 {editTeamDraft.advisors.length} 人，不参与参赛队员排序与 CTF 角色分配）
                 </h4>
               </div>
 
@@ -6608,6 +6614,7 @@ export const AdminRegistrationManagement: React.FC<AdminRegistrationManagementPr
               <option value="all">全部报名状态 ({registrationConfigs.length})</option>
               <option value="not_started">未开始</option>
               <option value="open">开启中</option>
+              <option value="early_closed">提前关闭</option>
               <option value="ended">已截止</option>
               <option value="disabled">已停用</option>
             </select>
@@ -6668,7 +6675,7 @@ export const AdminRegistrationManagement: React.FC<AdminRegistrationManagementPr
               ) : (
                 filteredRegConfigs.map((cfg) => {
                   const comp = getCompById(cfg.eventId);
-                  const calcStatus = computeRegistrationConfigStatus(cfg);
+                  const calcStatus = computeRegistrationConfigStatus(cfg, '2026-10-28 12:00:00', !comp);
                   const statusMeta = getRegistrationStatusMeta(calcStatus, cfg.earlyClosed);
                   const stats = getEventTeamStats(cfg.eventId);
                   const canDelete = calcStatus === 'disabled';

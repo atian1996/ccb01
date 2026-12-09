@@ -98,9 +98,9 @@ export interface ExpertKeywordRow {
 }
 
 export interface ExpertProfilePayload {
-  /** 所属院校（若为企业/科研院所专家，选“其他”） */
+  /** 所属院校（必须选择所属或毕业高校） */
   schoolOption: string;
-  /** 所在单位（选“其他”时必填，选具体高校时可填院系/实验室或与院校一致） */
+  /** 所在单位（必填，填写所属学院/实验室或当前供职企事业单位全称） */
   organization: string;
   /** 职位 */
   position: string;
@@ -159,7 +159,7 @@ export interface ExpertCertApplicationRecord {
   reviewedAt?: string;
   reviewer?: string;
   reviewComment?: string;
-  /** 正偏离：未完成的评审任务（用于前台锁定关键词 & 后台审核红字预警） */
+  /** 正偏离：未完成的评审任务（用于前台锁定关键词 & 后台审核红字提醒） */
   activeTasks: ExpertActiveReviewTask[];
   /** 正偏离：历史评审使用快照（用于后台详情页底部折叠面板溯源） */
   historicalSnapshots: ExpertHistoricalSnapshot[];
@@ -290,7 +290,7 @@ export function formatExpertAffiliation(schoolOption: string, organization: stri
 }
 
 // ============================================================================
-// 三、后台【认证管理 -> 专家认证】预置多态演示数据（覆盖 4 大 Tab + 变更对比 + 预警 + 历史快照）
+// 三、后台【认证管理 -> 专家认证】预置多态演示数据（覆盖 3 大 Tab + 变更对比 + 提醒 + 历史快照）
 // ============================================================================
 
 export const INITIAL_EXPERT_CERT_RECORDS: ExpertCertApplicationRecord[] = [
@@ -336,7 +336,7 @@ export const INITIAL_EXPERT_CERT_RECORDS: ExpertCertApplicationRecord[] = [
     activeTasks: [],
     historicalSnapshots: [],
   },
-  // 2. 待审核（企业/科研院所专家 —— 所属院校选“其他”）
+  // 2. 待审核（科研院所专家 —— 所属院校选毕业高校，所在单位填现供职机构）
   {
     id: 'exp-cert-pending-2',
     expertType: 'competition',
@@ -345,8 +345,8 @@ export const INITIAL_EXPERT_CERT_RECORDS: ExpertCertApplicationRecord[] = [
     phone: '13811926704',
     email: 'zhouqf@sec-research.cn',
     status: 'pending',
-    schoolOption: '其他',
-    organization: '中科网安前沿攻防研究院（企业/科研院所）',
+    schoolOption: '清华大学',
+    organization: '中科网安前沿攻防研究院',
     position: '首席安全科学家 / 副院长',
     specialty: '工业互联网与车联网安全',
     bio: '长期深耕车联网 CAN/以太网总线安全、智能网联汽车 OTA 验签安全与工业控制系统 PLC 固件逆向分析，主导编写 4 项汽车信息安全行业标准，拥有 20 余项发明专利与十余年实战评审经验。',
@@ -709,7 +709,7 @@ export const INITIAL_EXPERT_CERT_RECORDS: ExpertCertApplicationRecord[] = [
     phone: '13718829910',
     email: 'zhenghao@sec-corp.com',
     status: 'rejected',
-    schoolOption: '其他',
+    schoolOption: '北京邮电大学',
     organization: '星盾安全科技有限公司',
     position: '安全研究员',
     specialty: 'Web渗透与漏洞应急',
@@ -1218,7 +1218,7 @@ export const INITIAL_EXPERT_CERT_RECORDS: ExpertCertApplicationRecord[] = [
     historicalSnapshots: [],
   },
 
-  // 18. 已通过（大赛专家库 - 外部国家级安全测评机构专家，所属院校选“其他”）
+  // 18. 已通过（大赛专家库 - 外部国家级安全测评机构专家，所属院校选毕业高校）
   {
     id: 'exp-cert-approved-10',
     expertType: 'competition',
@@ -1227,7 +1227,7 @@ export const INITIAL_EXPERT_CERT_RECORDS: ExpertCertApplicationRecord[] = [
     phone: '13810779923',
     email: 'shenwj@cert-sec.org.cn',
     status: 'approved',
-    schoolOption: '其他',
+    schoolOption: '中国科学技术大学',
     organization: '国家关键信息基础设施安全测评中心',
     position: '正高级工程师 / 总工程师',
     specialty: '关键基础设施与云原生合规评测',
@@ -1401,3 +1401,79 @@ export const INITIAL_EXPERT_CERT_RECORDS: ExpertCertApplicationRecord[] = [
     historicalSnapshots: [],
   },
 ];
+
+export function validateExpertPortalAccess(params: {
+  expertType: ExpertCertCategory;
+  username?: string;
+  phone?: string;
+  schoolExpertCertState?: UserExpertCertState;
+  competitionExpertCertState?: UserExpertCertState;
+  expertCertRecords?: ExpertCertApplicationRecord[];
+}): {
+  ok: boolean;
+  reason?: string;
+  expertName?: string;
+  schoolName?: string;
+} {
+  const {
+    expertType,
+    username = '',
+    phone = '',
+    schoolExpertCertState,
+    competitionExpertCertState,
+    expertCertRecords = [],
+  } = params;
+  const label = expertType === 'school' ? '高校专家' : '大赛专家';
+  const targetState =
+    expertType === 'school' ? schoolExpertCertState : competitionExpertCertState;
+  const matchedRecord = expertCertRecords.find(
+    (r) =>
+      (r.expertType || 'competition') === expertType &&
+      ((username && r.username.toLowerCase() === username.toLowerCase()) ||
+        (phone && r.phone === phone))
+  );
+
+  const isStateApproved = targetState?.status === 'verified';
+  const isRecordApproved = matchedRecord?.status === 'approved';
+  const isApproved = Boolean(isStateApproved || isRecordApproved);
+
+  if (!isApproved) {
+    const currentStatus = targetState?.status || matchedRecord?.status || 'unverified';
+    const statusHint =
+      currentStatus === 'pending'
+        ? '当前认证申请仍在审核中'
+        : currentStatus === 'rejected'
+        ? '当前认证申请已被驳回，请修改后重新提交'
+        : '尚未完成认证申请与审核';
+    return {
+      ok: false,
+      reason: `无法进入【${label}】评审视角：${statusHint}。请先在前台【个人中心 → 专家认证 → ${label}认证】通过审核并填写至少一组完整的专家关键词。`,
+    };
+  }
+
+  const effectiveKeywords =
+    isStateApproved && targetState?.keywordRows && targetState.keywordRows.length > 0
+      ? targetState.keywordRows
+      : matchedRecord?.keywordRows || targetState?.keywordRows || [];
+
+  const hasValidKeywordGroup = effectiveKeywords.some(
+    (row) => Boolean(row.primary?.trim() && row.secondary?.trim())
+  );
+
+  if (!hasValidKeywordGroup) {
+    return {
+      ok: false,
+      reason: `无法进入【${label}】评审视角：您的【${label}】认证已通过，但尚未填写至少一组完整的二级专家关键词。请先前往前台【个人中心 → 专家认证 → 专家关键词】完善并保存后再进入。`,
+    };
+  }
+
+  return {
+    ok: true,
+    expertName: matchedRecord?.realName,
+    schoolName:
+      (isStateApproved ? targetState?.schoolOption : undefined) ||
+      matchedRecord?.schoolOption ||
+      targetState?.schoolOption,
+  };
+}
+

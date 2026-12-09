@@ -227,7 +227,7 @@ export const INITIAL_PLATFORM_MESSAGES: PlatformMessageItem[] = [
     id: 'msg-cap-submitted',
     title: '队伍已正式提交高校资格审核',
     shortTitle: '队伍已提交高校资格审核',
-    desc: '您的队伍【北航猎鹰固件逆向组】已全员确认并正式提交报名，当前报名状态更新为【已提交】，请等待本校高校管理员进行【高校资格审核】，审核期间队伍信息与成员顺位已锁定。',
+    desc: '您的队伍【北航猎鹰固件逆向组】已全员确认并正式提交报名，当前报名状态更新为【已提交】，请等待本校高校管理员进行【高校资格审核】，审核期间队伍信息与成员排序已锁定。',
     time: '1小时前',
     unread: false,
     category: 'review',
@@ -453,7 +453,7 @@ export const INITIAL_PLATFORM_MESSAGES: PlatformMessageItem[] = [
     id: 'msg-mem-team-submitted',
     title: '所在队伍已提交高校资格审核',
     shortTitle: '所在队伍已提交高校审核',
-    desc: '您作为参赛队员加入的队伍【北航电网智巡防御突击队】已由队长【陆浩然】正式提交报名，当前状态已更新为【已提交（待高校审核）】，队伍信息与成员顺位已锁定。',
+    desc: '您作为参赛队员加入的队伍【北航电网智巡防御突击队】已由队长【陆浩然】正式提交报名，当前状态已更新为【已提交（待高校审核）】，队伍信息与成员排序已锁定。',
     time: '昨天 16:50',
     unread: false,
     category: 'review',
@@ -3865,6 +3865,7 @@ export const StandaloneUserCenterPage: React.FC<{
   onAcceptInviteMessage?: (msg: PlatformMessageItem) => void;
   onRejectInviteMessage?: (msg: PlatformMessageItem) => void;
   onGoToAdminBackend?: () => void;
+  onEnterExpertReviewBackend?: (expertType: ExpertCertCategory) => void;
   onDisbandTeamNotify?: (team: CaptainTeamRecord) => void;
   worksTeams?: WorksTeamRecord[];
   worksConfigs?: WorksRegistrationConfig[];
@@ -3902,6 +3903,7 @@ export const StandaloneUserCenterPage: React.FC<{
   onAcceptInviteMessage,
   onRejectInviteMessage,
   onGoToAdminBackend,
+  onEnterExpertReviewBackend,
   onDisbandTeamNotify,
   worksTeams = [],
   worksConfigs = [],
@@ -6079,6 +6081,7 @@ export const StandaloneUserCenterPage: React.FC<{
               onSubmitExpertApplication={onSubmitExpertCertApplication}
               onSaveExpertKeywords={onSaveExpertKeywords}
               onJumpToTab={(tab) => setActiveTab(tab)}
+              onEnterExpertReviewBackend={onEnterExpertReviewBackend}
             />
           )}
 

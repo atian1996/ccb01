@@ -534,7 +534,7 @@ export function resolvePersonContactByName(
   };
 }
 
-// 将队长固定排在第 1 顺位（索引 0），生成包含队长在内的完整参赛队员排序列表（即最终获奖证书打印顺序）
+// 将队长固定排在第 1 位（索引 0），生成包含队长在内的完整参赛队员排序列表（即最终获奖证书打印顺序）
 export function insertCaptainAtOrderIndex<C, M = C>(
   captainItem: C,
   memberItems: M[],
@@ -550,7 +550,7 @@ export function reorderContestantsWithCaptain(
   combinedFromIndex: number,
   direction: -1 | 1
 ): { nextMembers: InvitedTeamPerson[]; nextCaptainOrderIndex: number } {
-  // 索引 0 为队长，固定首位且不参与排序；仅允许索引 1..members.length 之间的队员互换顺位
+  // 索引 0 为队长，固定排在第一位且不参与排序；仅允许索引 1..members.length 之间的队员互换顺序
   if (combinedFromIndex <= 0) {
     return { nextMembers: members, nextCaptainOrderIndex: 0 };
   }
@@ -4107,7 +4107,7 @@ export const TeamRegistrationFormPage: React.FC<TeamRegistrationFormPageProps> =
   const [captainCtfRoles, setCaptainCtfRoles] = useState<CtfRoleType[]>(
     editingDraftTeam?.captainCtfRoles || []
   );
-  // 队长固定排在第 1 顺位（索引 0），不参与成员排序
+  // 队长固定排在第 1 位（索引 0），不参与成员排序
   const [captainOrderIndex, setCaptainOrderIndex] = useState<number>(0);
   // 当前打开“设置角色”下拉多选框的成员 ID（或 'captain'）
   const [openRolePopoverId, setOpenRolePopoverId] = useState<string | null>(null);
@@ -4680,7 +4680,7 @@ export const TeamRegistrationFormPage: React.FC<TeamRegistrationFormPageProps> =
               <Award className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
               <div className="leading-relaxed">
                 <span className="font-bold">获奖证书打印顺序提醒：</span>
-                <strong>队长固定排在第 1 顺位，不参与排序</strong>；其余参赛队员可通过卡片右侧的【上移】/【下移】按钮自由调整先后顺位，
+                <strong>队长固定排在第 1 位，不参与排序</strong>；其余参赛队员可通过卡片右侧的【上移】/【下移】按钮自由调整先后顺序，
                 <strong className="text-amber-800 underline underline-offset-2">
                   当前的报名人员顺序即为最终获奖证书上的姓名打印顺序
                 </strong>
@@ -4688,15 +4688,15 @@ export const TeamRegistrationFormPage: React.FC<TeamRegistrationFormPageProps> =
               </div>
             </div>
 
-            {/* 1. 参赛队员名单与排序（队长固定首位，不参与排序；其余队员支持上下移动调整顺位） */}
+            {/* 1. 参赛队员名单与排序（队长固定第 1 位，不参与排序；其余队员支持上下移动调整排序） */}
             <div className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="text-xs font-bold text-slate-700">
-                  1. 参赛队员名单与证书打印顺位（含队长共 {1 + (maxTeamSize === 1 ? 0 : members.length)}/
+                  1. 参赛队员名单与证书打印顺序（含队长共 {1 + (maxTeamSize === 1 ? 0 : members.length)}/
                   {maxTeamSize} 人，最少需 {minTeamSize} 人）
                 </div>
                 <span className="text-xs text-slate-500">
-                  赛事报名要求：队伍总人数 {minTeamSize}~{maxTeamSize} 人（含队长，队长固定第 1 顺位）
+                  赛事报名要求：队伍总人数 {minTeamSize}~{maxTeamSize} 人（含队长，队长固定第 1 位）
                 </span>
               </div>
 
@@ -4736,7 +4736,7 @@ export const TeamRegistrationFormPage: React.FC<TeamRegistrationFormPageProps> =
                             <div className="flex items-start gap-3">
                               <div className="flex flex-col items-center gap-1 shrink-0 mt-0.5">
                                 <span className="px-2 py-0.5 rounded-md bg-[#0284C7] text-white text-[11px] font-mono-num font-bold">
-                                  第 1 顺位
+                                  1
                                 </span>
                                 <span className="px-1.5 py-0.5 rounded bg-sky-100 text-[#0369A1] text-[10px] font-bold">
                                   队长
@@ -4745,9 +4745,6 @@ export const TeamRegistrationFormPage: React.FC<TeamRegistrationFormPageProps> =
                               <div className="space-y-1">
                                 <div className="text-sm font-bold text-slate-900 flex flex-wrap items-center gap-2">
                                   <span>{currentUser.name || currentUser.username}</span>
-                                  <span className="px-2 py-0.5 rounded bg-[#0284C7]/10 text-[#0369A1] text-[11px] font-bold">
-                                    队长本人 · 固定首位
-                                  </span>
                                   <span className="text-xs font-normal text-slate-500">·</span>
                                   <span className="text-xs font-semibold text-[#0369A1]">
                                     {captainSchool}
@@ -4773,9 +4770,6 @@ export const TeamRegistrationFormPage: React.FC<TeamRegistrationFormPageProps> =
                               </div>
                             </div>
                             <div className="flex flex-wrap items-center gap-2.5 self-end sm:self-center shrink-0">
-                              <span className="px-2.5 py-1 rounded-lg bg-white border border-sky-200 text-[11px] font-bold text-[#0369A1]">
-                                固定首序 · 不参与排序
-                              </span>
                               <CtfRoleSelectorDropdown
                                 selectedRoles={captainCtfRoles}
                                 onChange={(nextRoles) => setCaptainCtfRoles(nextRoles)}
@@ -4806,7 +4800,7 @@ export const TeamRegistrationFormPage: React.FC<TeamRegistrationFormPageProps> =
                           <div className="flex items-start gap-3">
                             <div className="flex flex-col items-center gap-1 shrink-0 mt-0.5">
                               <span className="px-2 py-0.5 rounded-md bg-slate-200 text-slate-700 text-[11px] font-mono-num font-bold">
-                                第 {idx + 1} 顺位
+                                {idx + 1}
                               </span>
                               <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-bold">
                                 队员
@@ -4839,7 +4833,7 @@ export const TeamRegistrationFormPage: React.FC<TeamRegistrationFormPageProps> =
                                   type="button"
                                   disabled={!canMoveUp}
                                   onClick={() => handleMoveFormContestant(idx, -1)}
-                                  title="上移顺位（调整获奖证书打印顺序）"
+                                  title="上移排序（调整获奖证书打印顺序）"
                                   className={`px-2 py-1 rounded-lg border text-xs font-bold inline-flex items-center gap-1 transition-colors ${
                                     !canMoveUp
                                       ? 'border-slate-200 bg-slate-100 text-slate-300 cursor-not-allowed'
@@ -4853,7 +4847,7 @@ export const TeamRegistrationFormPage: React.FC<TeamRegistrationFormPageProps> =
                                   type="button"
                                   disabled={!canMoveDown}
                                   onClick={() => handleMoveFormContestant(idx, 1)}
-                                  title="下移顺位（调整获奖证书打印顺序）"
+                                  title="下移排序（调整获奖证书打印顺序）"
                                   className={`px-2 py-1 rounded-lg border text-xs font-bold inline-flex items-center gap-1 transition-colors ${
                                     !canMoveDown
                                       ? 'border-slate-200 bg-slate-100 text-slate-300 cursor-not-allowed'
@@ -5621,7 +5615,7 @@ export const MyRegistrationsClosedLoopModule: React.FC<MyRegistrationsClosedLoop
     });
   };
 
-  // 在管理页调整非队长参赛队员的证书打印顺位（队长始终固定第1顺位，不参与排序）
+  // 在管理页调整非队长参赛队员的证书打印顺序（队长始终固定第 1 位，不参与排序）
   const handleManageMoveContestant = (
     teamId: string,
     combinedFromIndex: number,
@@ -5644,7 +5638,7 @@ export const MyRegistrationsClosedLoopModule: React.FC<MyRegistrationsClosedLoop
     });
     setManageFeedback({
       type: 'info',
-      text: '已更新参赛队员报名排序！队长固定排在第 1 顺位，当前顺序即为最终获奖证书的打印顺序。',
+      text: '已更新参赛队员报名排序！队长固定排在第 1 位，当前顺序即为最终获奖证书的打印顺序。',
     });
   };
 
@@ -5974,7 +5968,7 @@ export const MyRegistrationsClosedLoopModule: React.FC<MyRegistrationsClosedLoop
     });
   };
 
-  // 5b. 队长点击【保存以上修改】（仅保存页面中的字段修改、成员顺位调整、队员的移除和邀请，并不提交审核）
+  // 5b. 队长点击【保存以上修改】（仅保存页面中的字段修改、成员排序调整、队员的移除和邀请，并不提交审核）
   const handleSaveManageModifications = (team: CaptainTeamRecord) => {
     if (!team.teamName.trim()) {
       setManageFeedback({
@@ -5991,7 +5985,7 @@ export const MyRegistrationsClosedLoopModule: React.FC<MyRegistrationsClosedLoop
     }));
     setManageFeedback({
       type: 'success',
-      text: '已保存以上修改！当前页面的队伍字段修改、队员顺位调整、成员移除及邀请记录已成功保存（尚未提交高校审核）。',
+      text: '已保存以上修改！当前页面的队伍字段修改、队员排序调整、成员移除及邀请记录已成功保存（尚未提交高校审核）。',
     });
   };
 
@@ -6557,7 +6551,7 @@ export const MyRegistrationsClosedLoopModule: React.FC<MyRegistrationsClosedLoop
               </div>
             )}
 
-            {/* 1. 参赛队员名单与证书打印顺序（队长固定第1顺位，不参与排序；其余队员支持上移/下移，指导教师不参与排序） */}
+            {/* 1. 参赛队员名单与证书打印顺序（队长固定第 1 位，不参与排序；其余队员支持上移/下移，指导教师不参与排序） */}
             <div className="space-y-3">
               {/* 证书打印顺序醒目提醒 */}
               <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200/90 flex items-start gap-2.5 text-xs text-amber-900">
@@ -6565,8 +6559,8 @@ export const MyRegistrationsClosedLoopModule: React.FC<MyRegistrationsClosedLoop
                 <div className="leading-relaxed">
                   <span className="font-bold">获奖证书打印顺序提醒：</span>
                   {!isLocked
-                    ? '队长固定排在第 1 顺位且不参与排序；其余参赛队员可通过卡片右侧【上移 / 下移】自由调整排序，'
-                    : '队长固定排在第 1 顺位，以下参赛队员排列顺位由队长在组队报名时确定，'}
+                    ? '队长固定排在第 1 位且不参与排序；其余参赛队员可通过卡片右侧【上移 / 下移】自由调整排序，'
+                    : '队长固定排在第 1 位，以下参赛队员排列顺序由队长在组队报名时确定，'}
                   <strong className="text-amber-800 underline underline-offset-2">
                     该报名顺序即为最终获奖证书上的姓名打印顺序
                   </strong>
@@ -6576,10 +6570,10 @@ export const MyRegistrationsClosedLoopModule: React.FC<MyRegistrationsClosedLoop
 
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-sm font-bold text-slate-900">
-                  参赛队员名单与证书打印顺位（含队长共 {1 + team.members.length} 人，其中受邀队员 {team.members.length} 人）
+                  参赛队员名单与证书打印顺序（含队长共 {1 + team.members.length} 人，其中受邀队员 {team.members.length} 人）
                 </h3>
                 <span className="text-xs text-slate-500">
-                  赛事报名要求：队伍总人数 {cfgMinTeamSize}~{cfgMaxTeamSize} 人（含队长，队长固定第 1 顺位）
+                  赛事报名要求：队伍总人数 {cfgMinTeamSize}~{cfgMaxTeamSize} 人（含队长，队长固定第 1 位）
                 </span>
               </div>
 
@@ -6606,7 +6600,7 @@ export const MyRegistrationsClosedLoopModule: React.FC<MyRegistrationsClosedLoop
                             <div className="flex items-start gap-3">
                               <div className="flex flex-col items-center gap-1 shrink-0 mt-0.5">
                                 <span className="px-2 py-0.5 rounded-md bg-[#0284C7] text-white text-[11px] font-mono-num font-bold">
-                                  第 1 顺位
+                                  1
                                 </span>
                                 <span className="px-1.5 py-0.5 rounded bg-sky-100 text-[#0369A1] text-[10px] font-bold">
                                   队长
@@ -6615,9 +6609,6 @@ export const MyRegistrationsClosedLoopModule: React.FC<MyRegistrationsClosedLoop
                               <div className="space-y-1.5">
                                 <div className="text-sm font-bold text-slate-900 flex flex-wrap items-center gap-2">
                                   <span>{team.captainName}</span>
-                                  <span className="px-2 py-0.5 rounded bg-[#0284C7]/10 text-[#0369A1] text-[11px] font-bold">
-                                    队长本人 · 固定首位
-                                  </span>
                                 </div>
                                 <div className="flex items-center gap-2">
                                   <span className="text-[11px] text-slate-500 font-semibold">
@@ -6640,9 +6631,6 @@ export const MyRegistrationsClosedLoopModule: React.FC<MyRegistrationsClosedLoop
                               </div>
                             </div>
                             <div className="flex flex-wrap items-center gap-2.5 self-end sm:self-center shrink-0">
-                              <span className="px-2.5 py-1 rounded-lg bg-white border border-sky-200 text-[11px] font-bold text-[#0369A1]">
-                                固定首序 · 不参与排序
-                              </span>
                               {!isLocked && (
                                 <CtfRoleSelectorDropdown
                                   selectedRoles={team.captainCtfRoles || []}
@@ -6682,7 +6670,7 @@ export const MyRegistrationsClosedLoopModule: React.FC<MyRegistrationsClosedLoop
                           <div className="flex items-start gap-3">
                             <div className="flex flex-col items-center gap-1 shrink-0 mt-0.5">
                               <span className="px-2 py-0.5 rounded-md bg-slate-200 text-slate-700 text-[11px] font-mono-num font-bold">
-                                第 {idx + 1} 顺位
+                                {idx + 1}
                               </span>
                               <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-bold">
                                 队员
@@ -6753,7 +6741,7 @@ export const MyRegistrationsClosedLoopModule: React.FC<MyRegistrationsClosedLoop
                                     onClick={() =>
                                       handleManageMoveContestant(team.id, idx, -1)
                                     }
-                                    title="上移顺位（调整获奖证书打印顺序）"
+                                    title="上移排序（调整获奖证书打印顺序）"
                                     className={`px-2 py-1 rounded-lg border text-xs font-bold inline-flex items-center gap-1 transition-colors ${
                                       !canMoveUp
                                         ? 'border-slate-200 bg-slate-100 text-slate-300 cursor-not-allowed'
@@ -6769,7 +6757,7 @@ export const MyRegistrationsClosedLoopModule: React.FC<MyRegistrationsClosedLoop
                                     onClick={() =>
                                       handleManageMoveContestant(team.id, idx, 1)
                                     }
-                                    title="下移顺位（调整获奖证书打印顺序）"
+                                    title="下移排序（调整获奖证书打印顺序）"
                                     className={`px-2 py-1 rounded-lg border text-xs font-bold inline-flex items-center gap-1 transition-colors ${
                                       !canMoveDown
                                         ? 'border-slate-200 bg-slate-100 text-slate-300 cursor-not-allowed'
@@ -7103,7 +7091,7 @@ export const MyRegistrationsClosedLoopModule: React.FC<MyRegistrationsClosedLoop
                       </div>
                     ) : (
                       <div>
-                        点击【保存以上修改】仅保存页面中的字段修改、队员顺位、队员移除与新增邀请，并不提交审核；点击【{auditStages.isRejectedBySchool ? '重新提交审核' : '正式提交高校审核'}】时将校验是否满足提交前置条件（队伍总人数 {cfgMinTeamSize}~{cfgMaxTeamSize} 人，指导教师{' '}
+                        点击【保存以上修改】仅保存页面中的字段修改、队员排序、队员移除与新增邀请，并不提交审核；点击【{auditStages.isRejectedBySchool ? '重新提交审核' : '正式提交高校审核'}】时将校验是否满足提交前置条件（队伍总人数 {cfgMinTeamSize}~{cfgMaxTeamSize} 人，指导教师{' '}
                         {cfgIncludeAdvisor ? `${cfgMinAdvisors}~${cfgMaxAdvisors} 人` : '0 人'}，且所有已邀请人员均须为“已同意”状态）。
                       </div>
                     )}

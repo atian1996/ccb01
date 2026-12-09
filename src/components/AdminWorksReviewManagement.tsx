@@ -282,9 +282,7 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
   // 一级页面：赛事维度汇总行
   const competitionRows = useMemo(() => {
     return worksConfigs
-      .filter((cfg) =>
-        isSchoolStage ? (cfg.hasSchoolReviewStage ?? cfg.enableSchoolReview) : true
-      )
+      .filter(() => true)
       .map((cfg) => {
         const comp = competitions.find((c) => c.id === cfg.eventId);
         if (!comp) return null;
@@ -1604,13 +1602,6 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
                         <span className="font-semibold text-slate-900">{v.workTitle}</span>
                       </div>
                     )}
-
-                    <div className="text-[11px] text-slate-600 leading-relaxed">
-                      <span className="text-slate-400">变更说明：</span>
-                      {v.changeDetails && v.changeDetails.length > 0
-                        ? v.changeDetails.join('；')
-                        : v.summary}
-                    </div>
 
                     {v.attachmentNames && v.attachmentNames.length > 0 && (
                       <div className="text-[11px] text-slate-500 flex flex-wrap gap-1.5 pt-0.5">

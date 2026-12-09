@@ -102,6 +102,7 @@ import {
 import {
   INITIAL_REGISTRATION_CONFIGS,
   type EventRegistrationConfig,
+  type BackendAdminRoleType,
 } from './components/AdminRegistrationManagement';
 import { WorksRegistrationFormPage } from './components/WorksRegistrationFormPage';
 import {
@@ -145,6 +146,7 @@ import {
   DEFAULT_USER_SCHOOL_EXPERT_STATE,
   DEFAULT_USER_COMPETITION_EXPERT_STATE,
   formatExpertAffiliation,
+  validateExpertPortalAccess,
   type ExpertCertCategory,
   type ExpertCertApplicationRecord,
   type UserExpertCertState,
@@ -573,6 +575,13 @@ export default function App() {
     teamLabel: string;
   } | null>(null);
 
+  // 专家进入评审后台时的认证与关键词准入校验拦截弹窗
+  const [expertBackendInterceptModal, setExpertBackendInterceptModal] = useState<{
+    reason: string;
+  } | null>(null);
+  const [initialAdminRoleOverride, setInitialAdminRoleOverride] =
+    useState<BackendAdminRoleType | null>(null);
+
   // 消息快捷操作成功反馈浮层
   const [msgActionToast, setMsgActionToast] = useState<string | null>(null);
 
@@ -581,6 +590,82 @@ export default function App() {
     const t = setTimeout(() => setMsgActionToast(null), 3200);
     return () => clearTimeout(t);
   }, [msgActionToast]);
+
+  const handleEnterBackendFromFrontend = (preferredExpertType?: ExpertCertCategory) => {
+    if (preferredExpertType) {
+      const check = validateExpertPortalAccess({
+        expertType: preferredExpertType,
+        username: currentUser.username,
+        phone: currentUser.phone,
+        schoolExpertCertState: currentUserSchoolExpertState,
+        competitionExpertCertState: currentUserCompetitionExpertState,
+        expertCertRecords,
+      });
+      if (!check.ok) {
+        setExpertBackendInterceptModal({
+          reason:
+            check.reason ||
+            '必须先通过专家认证审核且至少填写一组完整关键词才能进入评审后台。',
+        });
+        return;
+      }
+      setInitialAdminRoleOverride(
+        preferredExpertType === 'school' ? 'school_expert' : 'competition_expert'
+      );
+      setCurrentView('admin');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+
+    const matchedPlatformUser = platformUsers.find(
+      (u) => !u.isDeleted && (u.username || '').toLowerCase() === (currentUser.username || '').toLowerCase()
+    );
+    const hasMgmtRole =
+      currentUser.username === 'admin' ||
+      String(matchedPlatformUser?.baseRole) === '超级管理员' ||
+      matchedPlatformUser?.extendedRoles?.includes('高校管理员') ||
+      matchedPlatformUser?.extendedRoles?.includes('秘书处') ||
+      matchedPlatformUser?.tags?.includes('高校管理员') ||
+      matchedPlatformUser?.tags?.includes('秘书处管理员');
+    const isExpertOnlyUser =
+      !hasMgmtRole &&
+      (matchedPlatformUser?.extendedRoles?.includes('专家') ||
+        matchedPlatformUser?.tags?.includes('专家'));
+
+    if (isExpertOnlyUser) {
+      const schoolCheck = validateExpertPortalAccess({
+        expertType: 'school',
+        username: currentUser.username,
+        phone: currentUser.phone,
+        schoolExpertCertState: currentUserSchoolExpertState,
+        competitionExpertCertState: currentUserCompetitionExpertState,
+        expertCertRecords,
+      });
+      const compCheck = validateExpertPortalAccess({
+        expertType: 'competition',
+        username: currentUser.username,
+        phone: currentUser.phone,
+        schoolExpertCertState: currentUserSchoolExpertState,
+        competitionExpertCertState: currentUserCompetitionExpertState,
+        expertCertRecords,
+      });
+      if (!schoolCheck.ok && !compCheck.ok) {
+        setExpertBackendInterceptModal({
+          reason:
+            '当前账号持有【专家】身份，须先在前台【个人中心 → 专家认证】通过高校专家或大赛专家审核，并至少填写一组完整的专家关键词后方可进入评审后台。',
+        });
+        return;
+      }
+      setInitialAdminRoleOverride(
+        schoolCheck.ok ? 'school_expert' : 'competition_expert'
+      );
+    } else {
+      setInitialAdminRoleOverride(null);
+    }
+
+    setCurrentView('admin');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   // 快捷操作拦截 + 数据状态同步：在消息卡片或铃铛悬浮框中直接点击【同意】加入队伍
   const handleAcceptInviteFromMessage = (msg: PlatformMessageItem) => {
@@ -1384,6 +1469,62 @@ export default function App() {
             )}，专业领域：${record.specialty}`,
           });
         }}
+        onDeleteExpertCertSync={(record) => {
+          const expType: ExpertCertCategory = record.expertType || 'competition';
+          const expLabel = expType === 'school' ? '高校专家' : '大赛专家';
+          const hasOtherApprovedCert = expertCertRecords.some(
+            (r) =>
+              r.id !== record.id &&
+              r.status === 'approved' &&
+              ((r.username || '').toLowerCase() === record.username.toLowerCase() ||
+                (record.phone && r.phone === record.phone))
+          );
+          if (!hasOtherApprovedCert) {
+            setPlatformUsers((prev) =>
+              prev.map((u) => {
+                if (
+                  (u.username || '').toLowerCase() === record.username.toLowerCase() ||
+                  (record.phone && u.phone === record.phone)
+                ) {
+                  return {
+                    ...u,
+                    extendedRoles: (u.extendedRoles || []).filter((r) => r !== '专家'),
+                    tags: (u.tags || []).filter((t) => t !== '专家'),
+                  };
+                }
+                return u;
+              })
+            );
+          }
+          if (
+            (currentUser.username || '').toLowerCase() === record.username.toLowerCase() ||
+            (record.phone && currentUser.phone === record.phone)
+          ) {
+            const updateState =
+              expType === 'school'
+                ? setCurrentUserSchoolExpertState
+                : setCurrentUserCompetitionExpertState;
+            updateState((prev) => ({
+              ...prev,
+              status: 'unverified',
+              pendingChangeData: undefined,
+              rejectReason: undefined,
+              verifiedAt: undefined,
+            }));
+          }
+          handleAddAuditLog({
+            operator: currentUser.username || 'admin',
+            ip: currentUser.currentLoginIp,
+            location: currentUser.currentLoginLocation,
+            device: 'Windows 11 / Chrome 130.0',
+            action: `删除${expLabel}认证记录`,
+            result: '成功',
+            detail: `${expLabel}：${record.realName} (${record.username})，单位：${formatExpertAffiliation(
+              record.schoolOption,
+              record.organization
+            )}`,
+          });
+        }}
         onApproveVerificationSync={(record) => {
           if (record.applicantType === 'univ_admin') {
             setPlatformUsers((prev) =>
@@ -1619,16 +1760,22 @@ export default function App() {
           ]);
         }}
         onBackToFrontend={() => {
+          setInitialAdminRoleOverride(null);
           setCurrentView('directory');
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
         onPreviewCompetitionInFrontend={(comp) => {
+          setInitialAdminRoleOverride(null);
           setSelectedCompetitionId(comp.id);
           setCurrentView('competition-detail');
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
         adminName={currentUser.name || currentUser.username}
         adminUsername={currentUser.username || 'admin'}
+        currentUserPhone={currentUser.phone}
+        schoolExpertCertState={currentUserSchoolExpertState}
+        competitionExpertCertState={currentUserCompetitionExpertState}
+        initialAdminRoleOverride={initialAdminRoleOverride}
         auditLogs={auditLogs}
       />
     );
@@ -2206,8 +2353,7 @@ export default function App() {
                         type="button"
                         onClick={() => {
                           setUserDropdownOpen(false);
-                          setCurrentView('admin');
-                          window.scrollTo({ top: 0, behavior: 'smooth' });
+                          handleEnterBackendFromFrontend();
                         }}
                         className="w-full px-4 py-2 text-left text-xs font-medium text-slate-700 hover:bg-blue-50 hover:text-[#1664FF] flex items-center gap-2.5 cursor-pointer"
                       >
@@ -2445,8 +2591,10 @@ export default function App() {
           onAcceptInviteMessage={handleAcceptInviteFromMessage}
           onRejectInviteMessage={handleRejectInviteFromMessage}
           onGoToAdminBackend={() => {
-            setCurrentView('admin');
-            window.scrollTo({ top: 0, behavior: 'smooth' });
+            handleEnterBackendFromFrontend();
+          }}
+          onEnterExpertReviewBackend={(expertType) => {
+            handleEnterBackendFromFrontend(expertType);
           }}
           onDisbandTeamNotify={(disbandedTeam) => {
             const invitedNames = [
@@ -4263,6 +4411,53 @@ export default function App() {
                   className="px-5 py-2 bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold rounded-lg shadow-xs cursor-pointer"
                 >
                   确定（去认证）
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 专家进入评审后台准入校验拦截弹窗 */}
+      {expertBackendInterceptModal && (
+        <div className="fixed inset-0 z-[75] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 max-w-md w-full overflow-hidden shadow-2xl">
+            <div className="px-6 py-4 bg-gradient-to-r from-red-500 to-amber-500 text-white flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="w-5 h-5" />
+                <span className="font-bold text-sm">暂不可进入专家评审后台</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setExpertBackendInterceptModal(null)}
+                className="text-white/80 hover:text-white cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-6 space-y-4">
+              <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 leading-relaxed">
+                {expertBackendInterceptModal.reason}
+              </div>
+              <div className="pt-2 flex items-center justify-end gap-3">
+                <button
+                  type="button"
+                  onClick={() => setExpertBackendInterceptModal(null)}
+                  className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer"
+                >
+                  我知道了
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setExpertBackendInterceptModal(null);
+                    setUserCenterInitialTab('expert-cert');
+                    setCurrentView('user-center');
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  className="px-5 py-2 bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold rounded-lg shadow-xs cursor-pointer"
+                >
+                  前往【专家认证】
                 </button>
               </div>
             </div>
