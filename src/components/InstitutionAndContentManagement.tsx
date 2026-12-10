@@ -3651,36 +3651,52 @@ interface AdminMomentsManagementProps {
 
 const MOMENT_CATEGORIES: MomentCategory[] = ['进展报道', '专家观点', '团队风采', '赛事花絮'];
 
+const DEFAULT_MOMENT_COVER_SVG = `data:image/svg+xml;utf8,${encodeURIComponent(
+  `<svg xmlns="http://www.w3.org/2000/svg" width="960" height="540" viewBox="0 0 960 540" fill="none">
+    <defs>
+      <linearGradient id="mbg" x1="0" y1="0" x2="960" y2="540" gradientUnits="userSpaceOnUse">
+        <stop offset="0%" stop-color="#071324"/>
+        <stop offset="55%" stop-color="#0F2C59"/>
+        <stop offset="100%" stop-color="#165CCC"/>
+      </linearGradient>
+    </defs>
+    <rect width="960" height="540" fill="url(#mbg)"/>
+    <circle cx="480" cy="270" r="110" stroke="#38BDF8" stroke-opacity="0.35" stroke-width="2"/>
+    <text x="480" y="266" text-anchor="middle" fill="#FFFFFF" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="36" font-weight="800" letter-spacing="6">赛事动态</text>
+    <text x="480" y="308" text-anchor="middle" fill="#BAE6FD" font-family="ui-monospace, Menlo, monospace" font-size="14" letter-spacing="3">COMPETITION MOMENTS</text>
+  </svg>`
+)}`;
+
 export const AdminMomentsManagement: React.FC<AdminMomentsManagementProps> = ({
   momentsList,
   onChangeMomentsList
 }) => {
-  // 筛选条件：标题/名称、分类、媒体类型（图文/视频）、发布状态、发布时间范围
+  // 筛选状态：标题（模糊）、分类、发布状态、发布时间范围（与赛事新闻对齐，仅保留分类筛选项）
   const [searchTitle, setSearchTitle] = useState('');
   const [filterCategory, setFilterCategory] = useState<'ALL' | MomentCategory>('ALL');
-  const [filterMediaType, setFilterMediaType] = useState<'ALL' | MomentMediaType>('ALL');
   const [filterStatus, setFilterStatus] = useState<'ALL' | ContentPublishStatus>('ALL');
   const [dateStart, setDateStart] = useState('');
   const [dateEnd, setDateEnd] = useState('');
 
-  // 新增 / 编辑表单
+  // 新增 / 编辑表单状态
   const [editingItem, setEditingItem] = useState<ManagedMomentItem | null>(null);
   const [isFormOpen, setIsFormOpen] = useState(false);
-  const [deletingItem, setDeletingItem] = useState<ManagedMomentItem | null>(null);
 
+  // 删除确认弹窗与发布确认弹窗
+  const [deletingItem, setDeletingItem] = useState<ManagedMomentItem | null>(null);
+  const [publishingItem, setPublishingItem] = useState<ManagedMomentItem | null>(null);
+
+  // 表单字段（与赛事新闻完全一致，仅多一个分类）
   const [formTitle, setFormTitle] = useState('');
   const [formCategory, setFormCategory] = useState<MomentCategory>('进展报道');
-  const [formMediaType, setFormMediaType] = useState<MomentMediaType>('article');
-  const [formCover, setFormCover] = useState('');
+  const [formCover, setFormCover] = useState(DEFAULT_MOMENT_COVER_SVG);
   const [formSummary, setFormSummary] = useState('');
-  const [formSource, setFormSource] = useState('大赛宣传组');
+  const [formSource, setFormSource] = useState('大赛组委会');
   const [formContent, setFormContent] = useState('');
   const [formVideoUrl, setFormVideoUrl] = useState('');
-  const [formVideoDuration, setFormVideoDuration] = useState('04:30');
   const [formPublishMode, setFormPublishMode] = useState<'immediate' | 'scheduled'>('immediate');
-  const [formScheduleTime, setFormScheduleTime] = useState('2026-04-22T10:00');
+  const [formScheduleTime, setFormScheduleTime] = useState('2026-04-25T09:00');
   const [formIsPinned, setFormIsPinned] = useState(false);
-  const [formPinExpire, setFormPinExpire] = useState('');
 
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const triggerToast = (msg: string) => {
@@ -3696,9 +3712,6 @@ export const AdminMomentsManagement: React.FC<AdminMomentsManagementProps> = ({
       if (filterCategory !== 'ALL' && item.category !== filterCategory) {
         return false;
       }
-      if (filterMediaType !== 'ALL' && item.mediaType !== filterMediaType) {
-        return false;
-      }
       if (filterStatus !== 'ALL' && item.publishStatus !== filterStatus) {
         return false;
       }
@@ -3707,23 +3720,20 @@ export const AdminMomentsManagement: React.FC<AdminMomentsManagementProps> = ({
       if (dateEnd && itemDate > dateEnd) return false;
       return true;
     });
-  }, [momentsList, searchTitle, filterCategory, filterMediaType, filterStatus, dateStart, dateEnd]);
+  }, [momentsList, searchTitle, filterCategory, filterStatus, dateStart, dateEnd]);
 
   const openCreateForm = () => {
     setEditingItem(null);
     setFormTitle('');
     setFormCategory('进展报道');
-    setFormMediaType('article');
-    setFormCover('https://images.unsplash.com/photo-1551288049-bebda4e38f71?auto=format&fit=crop&w=800&q=80');
+    setFormCover(DEFAULT_MOMENT_COVER_SVG);
     setFormSummary('');
-    setFormSource('大赛宣传组');
+    setFormSource('大赛组委会秘书处');
     setFormContent('');
-    setFormVideoUrl('https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4');
-    setFormVideoDuration('04:15');
+    setFormVideoUrl('');
     setFormPublishMode('immediate');
-    setFormScheduleTime('2026-04-22T10:00');
+    setFormScheduleTime('2026-04-25T09:00');
     setFormIsPinned(false);
-    setFormPinExpire('');
     setIsFormOpen(true);
   };
 
@@ -3731,31 +3741,28 @@ export const AdminMomentsManagement: React.FC<AdminMomentsManagementProps> = ({
     setEditingItem(item);
     setFormTitle(item.title);
     setFormCategory(item.category);
-    setFormMediaType(item.mediaType);
-    setFormCover(item.coverImage);
-    setFormSummary(item.summary);
-    setFormSource(item.source);
-    setFormContent(item.content);
+    setFormCover(item.coverImage || DEFAULT_MOMENT_COVER_SVG);
+    setFormSummary(item.summary || '');
+    setFormSource(item.source || '大赛组委会');
+    setFormContent(item.content || '');
     setFormVideoUrl(item.videoUrl || '');
-    setFormVideoDuration(item.videoDuration || '04:00');
     setFormPublishMode(item.publishStatus === 'unpublished' ? 'scheduled' : 'immediate');
     setFormScheduleTime(item.publishTime.replace(' ', 'T').slice(0, 16));
     setFormIsPinned(item.isPinned);
-    setFormPinExpire(item.pinExpireTime ? item.pinExpireTime.replace(' ', 'T').slice(0, 16) : '');
     setIsFormOpen(true);
   };
 
   const handleSaveMoment = (saveAsUnpublished: boolean) => {
     if (!formTitle.trim()) {
-      triggerToast('请填写赛事动态标题');
+      triggerToast('请填写赛事动态标题（限64字以内）');
       return;
     }
-    if (formMediaType === 'video' && !formCover.trim()) {
-      triggerToast('视频类动态必须设置视频封面图（或自动截取首帧）');
+    if (formTitle.trim().length > 64) {
+      triggerToast('动态标题不能超过64个字符');
       return;
     }
-    if (formMediaType === 'video' && !formVideoUrl.trim()) {
-      triggerToast('请上传视频文件或填写外部视频地址');
+    if (!formContent.trim()) {
+      triggerToast('请填写动态正文内容');
       return;
     }
 
@@ -3764,25 +3771,23 @@ export const AdminMomentsManagement: React.FC<AdminMomentsManagementProps> = ({
       saveAsUnpublished || formPublishMode === 'scheduled' ? 'unpublished' : 'published';
     const finalPublishTime =
       formPublishMode === 'scheduled' ? formScheduleTime.replace('T', ' ') : editingItem?.publishTime || nowStr;
+    const hasVideo = Boolean(formVideoUrl.trim());
 
     const newRecord: ManagedMomentItem = {
       id: editingItem ? editingItem.id : `mmom-${Date.now()}`,
       title: formTitle.trim(),
       category: formCategory,
-      mediaType: formMediaType,
-      coverImage:
-        formCover.trim() ||
-        'https://images.unsplash.com/photo-1551288049-bebda4e38f71?auto=format&fit=crop&w=800&q=80',
-      summary: formSummary.trim() || formContent.trim().slice(0, 70),
+      mediaType: hasVideo ? 'video' : 'article',
+      coverImage: formCover.trim() || DEFAULT_MOMENT_COVER_SVG,
+      summary: formSummary.trim() || formContent.trim().slice(0, 80) + '...',
       source: formSource.trim() || '大赛组委会',
-      content: formContent.trim() || formSummary.trim(),
+      content: formContent,
       images: editingItem?.images,
-      videoUrl: formMediaType === 'video' ? formVideoUrl.trim() : undefined,
-      videoDuration: formMediaType === 'video' ? formVideoDuration.trim() || '03:45' : undefined,
+      videoUrl: hasVideo ? formVideoUrl.trim() : undefined,
+      videoDuration: hasVideo ? editingItem?.videoDuration || '03:30' : undefined,
       publishStatus: finalStatus,
       publishTime: finalPublishTime,
       isPinned: formIsPinned,
-      pinExpireTime: formIsPinned && formPinExpire ? formPinExpire.replace('T', ' ') : undefined,
       viewsCount: editingItem ? editingItem.viewsCount : 1
     };
 
@@ -3794,6 +3799,35 @@ export const AdminMomentsManagement: React.FC<AdminMomentsManagementProps> = ({
       triggerToast(finalStatus === 'unpublished' ? `已保存为未发布《${newRecord.title}》` : `已发布赛事动态《${newRecord.title}》`);
     }
     setIsFormOpen(false);
+  };
+
+  const handleTogglePin = (item: ManagedMomentItem) => {
+    onChangeMomentsList((prev) =>
+      prev.map((m) => (m.id === item.id ? { ...m, isPinned: !m.isPinned } : m))
+    );
+    triggerToast(item.isPinned ? `已取消置顶《${item.title}》` : `已置顶《${item.title}》，前台列表将优先展示`);
+  };
+
+  const handleTogglePublishOffline = (item: ManagedMomentItem) => {
+    if (item.publishStatus === 'unpublished') {
+      setPublishingItem(item);
+      return;
+    }
+    const nextStatus: ContentPublishStatus = 'unpublished';
+    onChangeMomentsList((prev) =>
+      prev.map((m) => (m.id === item.id ? { ...m, publishStatus: nextStatus } : m))
+    );
+    triggerToast(`已设为未发布《${item.title}》，前台赛事动态页不再展示`);
+  };
+
+  const confirmPublish = () => {
+    if (!publishingItem) return;
+    const nowStr = new Date().toISOString().replace('T', ' ').slice(0, 16);
+    onChangeMomentsList((prev) =>
+      prev.map((m) => (m.id === publishingItem.id ? { ...m, publishStatus: 'published', publishTime: nowStr } : m))
+    );
+    triggerToast(`已发布《${publishingItem.title}》`);
+    setPublishingItem(null);
   };
 
   if (isFormOpen) {
@@ -3809,20 +3843,24 @@ export const AdminMomentsManagement: React.FC<AdminMomentsManagementProps> = ({
               返回动态列表
             </button>
             <h2 className="text-lg font-extrabold text-slate-900">
-              {editingItem ? '编辑赛事动态' : '新增赛事动态（图文 / 视频）'}
+              {editingItem ? '编辑赛事动态' : '新增赛事动态'}
             </h2>
           </div>
-          <span className="text-xs text-slate-500">支持进展报道、专家观点、团队风采、赛事花絮四大栏目</span>
+          <span className="text-xs text-slate-500">支持图文混排、本地视频上传、定时发布与置顶</span>
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <div className="lg:col-span-2 space-y-4">
             <div>
-              <label className="block text-xs text-slate-700 font-bold mb-1">
-                动态标题 / 名称 <span className="text-red-500">*</span>
-              </label>
+              <div className="flex items-center justify-between mb-1">
+                <label className="text-xs text-slate-700 font-bold">
+                  动态标题 <span className="text-red-500">*</span>（限64字以内）
+                </label>
+                <span className="text-xs font-mono text-slate-400">{formTitle.length} / 64</span>
+              </div>
               <input
                 type="text"
+                maxLength={64}
                 value={formTitle}
                 onChange={(e) => setFormTitle(e.target.value)}
                 placeholder="请输入赛事动态标题..."
@@ -3830,15 +3868,15 @@ export const AdminMomentsManagement: React.FC<AdminMomentsManagementProps> = ({
               />
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs text-slate-700 font-bold mb-1">
-                  所属分类（单选） <span className="text-red-500">*</span>
+                  分类 <span className="text-red-500">*</span>
                 </label>
                 <select
                   value={formCategory}
                   onChange={(e) => setFormCategory(e.target.value as MomentCategory)}
-                  className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-900 focus:bg-white focus:outline-none focus:border-[#0284C7]"
+                  className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-900 focus:bg-white focus:outline-none focus:border-[#0284C7]"
                 >
                   {MOMENT_CATEGORIES.map((c) => (
                     <option key={c} value={c}>
@@ -3849,214 +3887,249 @@ export const AdminMomentsManagement: React.FC<AdminMomentsManagementProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs text-slate-700 font-bold mb-1">
-                  媒体类型（单选） <span className="text-red-500">*</span>
-                </label>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setFormMediaType('article')}
-                    className={`py-2 px-3 rounded-lg text-xs font-bold border flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
-                      formMediaType === 'article'
-                        ? 'bg-sky-50 border-[#0284C7] text-[#0284C7]'
-                        : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-100'
-                    }`}
-                  >
-                    <ImageIcon className="w-3.5 h-3.5" /> 图文动态
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setFormMediaType('video')}
-                    className={`py-2 px-3 rounded-lg text-xs font-bold border flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
-                      formMediaType === 'video'
-                        ? 'bg-indigo-50 border-indigo-400 text-indigo-700'
-                        : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-100'
-                    }`}
-                  >
-                    <Video className="w-3.5 h-3.5" /> 视频动态
-                  </button>
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs text-slate-700 font-bold mb-1">来源</label>
+                <label className="block text-xs text-slate-700 font-bold mb-1">来源（如：大赛组委会、新华网）</label>
                 <input
                   type="text"
                   value={formSource}
                   onChange={(e) => setFormSource(e.target.value)}
-                  className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-900 focus:bg-white focus:outline-none focus:border-[#0284C7]"
+                  className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-900 focus:bg-white focus:outline-none focus:border-[#0284C7]"
                 />
               </div>
-            </div>
-
-            {formMediaType === 'video' && (
-              <div className="bg-indigo-50/70 border border-indigo-200 rounded-xl p-4 space-y-3">
-                <div className="text-xs font-extrabold text-indigo-800 flex items-center gap-1.5">
-                  <Video className="w-4 h-4 text-indigo-600" />
-                  视频媒体配置（支持上传视频文件或填写外部视频地址）
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div className="sm:col-span-2">
-                    <label className="block text-xs font-bold text-slate-600 mb-1">视频文件地址 / 外链 URL *</label>
-                    <input
-                      type="text"
-                      value={formVideoUrl}
-                      onChange={(e) => setFormVideoUrl(e.target.value)}
-                      placeholder="https://.../video.mp4"
-                      className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-[#0284C7]"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold text-slate-600 mb-1">视频时长（选填，如 04:52）</label>
-                    <input
-                      type="text"
-                      value={formVideoDuration}
-                      onChange={(e) => setFormVideoDuration(e.target.value)}
-                      placeholder="04:52"
-                      className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs font-mono text-slate-900 placeholder-slate-400 focus:outline-none focus:border-[#0284C7]"
-                    />
-                  </div>
-                </div>
-              </div>
-            )}
-
-            <div>
-              <label className="block text-xs text-slate-700 font-bold mb-1">简介摘要</label>
-              <textarea
-                rows={2}
-                value={formSummary}
-                onChange={(e) => setFormSummary(e.target.value)}
-                placeholder="简要描述本条赛事动态亮点..."
-                className="w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-900 placeholder-slate-400 focus:bg-white focus:outline-none focus:border-[#0284C7]"
-              />
             </div>
 
             <div>
               <label className="block text-xs text-slate-700 font-bold mb-1">
-                {formMediaType === 'article' ? '图文正文（富文本编辑器 · 支持插入多张高清图片）' : '视频详细说明与看点介绍'}
+                简介 / 摘要（选填，用于前台列表页标题下方展示）
               </label>
               <textarea
-                rows={8}
+                rows={2}
+                value={formSummary}
+                onChange={(e) => setFormSummary(e.target.value)}
+                placeholder="请输入1-2句核心摘要，留空将自动截取正文前80字..."
+                className="w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-900 placeholder-slate-400 focus:bg-white focus:outline-none focus:border-[#0284C7]"
+              />
+            </div>
+
+            {/* 富文本编辑器（支持插入高清图片） */}
+            <div>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                <label className="text-xs text-slate-700 font-bold">
+                  正文内容（富文本编辑器 · 支持插入高清图片） <span className="text-red-500">*</span>
+                </label>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setFormContent(
+                        (prev) =>
+                          prev +
+                          '\n\n![赛事动态现场配图](https://images.unsplash.com/photo-1551288049-bebda4e38f71?auto=format&fit=crop&w=1200&q=80)\n*图注：大赛现场高清实况图片*'
+                      )
+                    }
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-200 text-xs font-bold text-[#0284C7] cursor-pointer transition-colors"
+                  >
+                    <ImageIcon className="w-3.5 h-3.5" />
+                    插入高清图片
+                  </button>
+                </div>
+              </div>
+              <textarea
+                rows={10}
                 value={formContent}
                 onChange={(e) => setFormContent(e.target.value)}
-                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-900 leading-relaxed focus:bg-white focus:outline-none focus:border-[#0284C7]"
+                placeholder="支持段落、小标题（### 标题）、多图混排及视频嵌入..."
+                className="w-full px-3.5 py-3 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-900 placeholder-slate-400 font-mono leading-relaxed focus:bg-white focus:outline-none focus:border-[#0284C7]"
               />
+
+              {/* 本地视频上传（与赛事新闻完全一致） */}
+              <div className="mt-4 p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+                    <Video className="w-4 h-4 text-[#0284C7]" />
+                    <span>正文视频上传（选填，支持上传本地视频文件）</span>
+                  </span>
+                  {formVideoUrl && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFormVideoUrl('');
+                        triggerToast('已移除视频文件');
+                      }}
+                      className="text-xs text-red-500 hover:text-red-700 font-semibold cursor-pointer"
+                    >
+                      删除视频
+                    </button>
+                  )}
+                </div>
+                <div className="flex items-center gap-3">
+                  <label className="inline-flex items-center gap-2 px-4 py-2 bg-white hover:bg-sky-50 text-[#0284C7] border border-sky-200 text-xs font-bold rounded-xl shadow-2xs cursor-pointer transition-colors">
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>点击上传视频</span>
+                    <input
+                      type="file"
+                      accept="video/mp4,video/webm,video/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        const videoBlobUrl = URL.createObjectURL(file);
+                        setFormVideoUrl(videoBlobUrl);
+                        triggerToast(`已成功上传本地视频：${file.name}`);
+                      }}
+                    />
+                  </label>
+                  {formVideoUrl ? (
+                    <span className="text-xs text-emerald-600 font-semibold flex items-center gap-1">
+                      ✓ 已上传本地视频
+                    </span>
+                  ) : (
+                    <span className="text-xs text-slate-400">尚未上传本地视频</span>
+                  )}
+                </div>
+                {formVideoUrl && (
+                  <div className="mt-2 aspect-video max-w-sm rounded-lg overflow-hidden bg-black border border-slate-200">
+                    <video src={formVideoUrl} controls className="w-full h-full object-contain" />
+                  </div>
+                )}
+              </div>
             </div>
           </div>
 
+          {/* 右侧：封面图上传 & 发布设置 */}
           <div className="space-y-4">
             <div className="bg-slate-50/80 border border-slate-200 rounded-xl p-4 space-y-3">
               <label className="block text-xs text-slate-700 font-bold">
-                {formMediaType === 'video' ? '视频封面图（必填，支持自动截取首帧） *' : '图文卡片封面图（推荐 16:9）'}
+                动态封面图（建议16:9，未上传自定义封面时默认使用“赛事动态”官方封面）
               </label>
-              {formCover && (
-                <div className="relative aspect-video rounded-lg overflow-hidden border border-slate-200">
-                  <img src={formCover} alt="cover" className="w-full h-full object-cover" />
-                  {formMediaType === 'video' && (
-                    <div className="absolute inset-0 bg-slate-900/35 flex items-center justify-center">
-                      <div className="w-10 h-10 rounded-full bg-white/95 text-slate-900 flex items-center justify-center shadow-md">
-                        <Play className="w-5 h-5 fill-current ml-0.5" />
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
+              <div className="relative aspect-video rounded-lg overflow-hidden border border-slate-200 bg-slate-100">
+                <img
+                  src={formCover.trim() || DEFAULT_MOMENT_COVER_SVG}
+                  alt="cover"
+                  className="w-full h-full object-cover"
+                />
+                {formCover && formCover !== DEFAULT_MOMENT_COVER_SVG && (
+                  <button
+                    type="button"
+                    onClick={() => setFormCover(DEFAULT_MOMENT_COVER_SVG)}
+                    className="absolute top-2 right-2 px-2 py-1 rounded bg-slate-900/80 text-xs text-white hover:bg-[#0284C7] transition-colors cursor-pointer"
+                  >
+                    恢复默认“赛事动态”封面
+                  </button>
+                )}
+              </div>
               <input
                 type="text"
-                value={formCover}
-                onChange={(e) => setFormCover(e.target.value)}
-                placeholder="输入封面图 URL..."
+                value={formCover === DEFAULT_MOMENT_COVER_SVG ? '' : formCover}
+                onChange={(e) => setFormCover(e.target.value || DEFAULT_MOMENT_COVER_SVG)}
+                placeholder="输入自定义封面图URL，留空自动使用“赛事动态”默认封面..."
                 className="w-full px-3 py-1.5 bg-white border border-slate-200 rounded-lg text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-[#0284C7]"
               />
-              {formMediaType === 'video' && (
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setFormCover(DEFAULT_MOMENT_COVER_SVG)}
+                  className="text-xs px-2.5 py-1 rounded-lg bg-sky-50 border border-sky-200 hover:bg-sky-100 text-[#0284C7] font-bold cursor-pointer"
+                >
+                  默认“赛事动态”封面
+                </button>
                 <button
                   type="button"
                   onClick={() =>
                     setFormCover(
-                      'https://images.unsplash.com/photo-1511578314322-379afb476865?auto=format&fit=crop&w=800&q=80'
+                      'https://images.unsplash.com/photo-1551288049-bebda4e38f71?auto=format&fit=crop&w=960&q=80'
                     )
                   }
-                  className="w-full py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 text-xs font-bold transition-colors cursor-pointer"
+                  className="text-xs px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 font-medium cursor-pointer"
                 >
-                  自动截取视频高清首帧作为封面
+                  使用赛场封面
                 </button>
-              )}
+                <button
+                  type="button"
+                  onClick={() =>
+                    setFormCover(
+                      'https://images.unsplash.com/photo-1522071820081-009f0129c71c?auto=format&fit=crop&w=960&q=80'
+                    )
+                  }
+                  className="text-xs px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 font-medium cursor-pointer"
+                >
+                  使用团队封面
+                </button>
+              </div>
             </div>
 
             <div className="bg-slate-50/80 border border-slate-200 rounded-xl p-4 space-y-4">
               <h4 className="text-xs font-extrabold text-slate-800 uppercase tracking-wider">发布与置顶设置</h4>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setFormPublishMode('immediate')}
-                  className={`py-2 px-3 rounded-lg text-xs font-bold border cursor-pointer transition-colors ${
-                    formPublishMode === 'immediate'
-                      ? 'bg-sky-50 border-[#0284C7] text-[#0284C7]'
-                      : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-100'
-                  }`}
-                >
-                  立即发布
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setFormPublishMode('scheduled')}
-                  className={`py-2 px-3 rounded-lg text-xs font-bold border cursor-pointer transition-colors ${
-                    formPublishMode === 'scheduled'
-                      ? 'bg-amber-50 border-amber-400 text-amber-700'
-                      : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-100'
-                  }`}
-                >
-                  定时发布
-                </button>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1.5">发布方式</label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setFormPublishMode('immediate')}
+                    className={`py-2 px-3 rounded-lg text-xs font-bold border cursor-pointer transition-colors ${
+                      formPublishMode === 'immediate'
+                        ? 'bg-sky-50 border-[#0284C7] text-[#0284C7]'
+                        : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    立即发布
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFormPublishMode('scheduled')}
+                    className={`py-2 px-3 rounded-lg text-xs font-bold border cursor-pointer transition-colors ${
+                      formPublishMode === 'scheduled'
+                        ? 'bg-amber-50 border-amber-400 text-amber-700'
+                        : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    定时发布
+                  </button>
+                </div>
               </div>
 
               {formPublishMode === 'scheduled' && (
-                <input
-                  type="datetime-local"
-                  value={formScheduleTime}
-                  onChange={(e) => setFormScheduleTime(e.target.value)}
-                  className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs text-slate-900 focus:outline-none focus:border-[#0284C7]"
-                />
-              )}
-
-              <label className="flex items-center justify-between pt-2 border-t border-slate-200 cursor-pointer">
-                <span className="text-xs text-slate-700 font-bold">置顶该条赛事动态</span>
-                <input
-                  type="checkbox"
-                  checked={formIsPinned}
-                  onChange={(e) => setFormIsPinned(e.target.checked)}
-                  className="rounded border-slate-300 text-[#0284C7] focus:ring-[#0284C7]"
-                />
-              </label>
-
-              {formIsPinned && (
                 <div>
-                  <label className="block text-xs font-bold text-slate-600 mb-1">置顶有效期（选填）</label>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">预设发布时间</label>
                   <input
                     type="datetime-local"
-                    value={formPinExpire}
-                    onChange={(e) => setFormPinExpire(e.target.value)}
+                    value={formScheduleTime}
+                    onChange={(e) => setFormScheduleTime(e.target.value)}
                     className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs text-slate-900 focus:outline-none focus:border-[#0284C7]"
                   />
                 </div>
               )}
+
+              <div className="pt-2 border-t border-slate-200">
+                <label className="flex items-center justify-between cursor-pointer">
+                  <span className="text-xs text-slate-700 font-bold">是否置顶该条动态</span>
+                  <input
+                    type="checkbox"
+                    checked={formIsPinned}
+                    onChange={(e) => setFormIsPinned(e.target.checked)}
+                    className="rounded border-slate-300 text-[#0284C7] focus:ring-[#0284C7]"
+                  />
+                </label>
+              </div>
             </div>
 
-            <div className="flex flex-col gap-2.5">
+            <div className="flex flex-col gap-2.5 pt-2">
               <button
                 type="button"
                 onClick={() => handleSaveMoment(false)}
                 className="w-full py-2.5 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold transition-colors cursor-pointer shadow-xs"
               >
-                发布赛事动态
+                {formPublishMode === 'scheduled' ? '确认定时发布' : '立即发布上线'}
               </button>
-              <button
-                type="button"
-                onClick={() => handleSaveMoment(true)}
-                className="w-full py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition-colors cursor-pointer"
-              >
-                保存为未发布
-              </button>
+              {formPublishMode !== 'scheduled' && (
+                <button
+                  type="button"
+                  onClick={() => handleSaveMoment(true)}
+                  className="w-full py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition-colors cursor-pointer"
+                >
+                  保存为未发布
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -4073,19 +4146,23 @@ export const AdminMomentsManagement: React.FC<AdminMomentsManagementProps> = ({
         </div>
       )}
 
-      {/* 筛选与操作栏 */}
+      {/* 搜索筛选与操作栏 */}
       <div className="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-2xs flex flex-col xl:flex-row xl:items-end justify-between gap-4">
-        <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
+        <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
           <div>
-            <label className="block text-xs font-bold text-slate-600 mb-1">标题/名称（模糊搜索）</label>
-            <input
-              type="text"
-              value={searchTitle}
-              onChange={(e) => setSearchTitle(e.target.value)}
-              placeholder="搜索动态标题..."
-              className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-900 placeholder-slate-400 focus:bg-white focus:outline-none focus:border-[#0284C7]"
-            />
+            <label className="block text-xs font-bold text-slate-600 mb-1">标题（模糊搜索）</label>
+            <div className="relative">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={searchTitle}
+                onChange={(e) => setSearchTitle(e.target.value)}
+                placeholder="搜索动态标题..."
+                className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-900 placeholder-slate-400 focus:bg-white focus:outline-none focus:border-[#0284C7]"
+              />
+            </div>
           </div>
+
           <div>
             <label className="block text-xs font-bold text-slate-600 mb-1">分类</label>
             <select
@@ -4101,18 +4178,7 @@ export const AdminMomentsManagement: React.FC<AdminMomentsManagementProps> = ({
               ))}
             </select>
           </div>
-          <div>
-            <label className="block text-xs font-bold text-slate-600 mb-1">媒体类型</label>
-            <select
-              value={filterMediaType}
-              onChange={(e) => setFilterMediaType(e.target.value as 'ALL' | MomentMediaType)}
-              className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-900 focus:bg-white focus:outline-none focus:border-[#0284C7]"
-            >
-              <option value="ALL">全部（图文 + 视频）</option>
-              <option value="article">图文</option>
-              <option value="video">视频</option>
-            </select>
-          </div>
+
           <div>
             <label className="block text-xs font-bold text-slate-600 mb-1">发布状态</label>
             <select
@@ -4125,8 +4191,9 @@ export const AdminMomentsManagement: React.FC<AdminMomentsManagementProps> = ({
               <option value="unpublished">未发布</option>
             </select>
           </div>
+
           <div>
-            <label className="block text-xs font-bold text-slate-600 mb-1">开始日期</label>
+            <label className="block text-xs font-bold text-slate-600 mb-1">发布开始日期</label>
             <input
               type="date"
               value={dateStart}
@@ -4134,8 +4201,9 @@ export const AdminMomentsManagement: React.FC<AdminMomentsManagementProps> = ({
               className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-900 focus:bg-white focus:outline-none focus:border-[#0284C7]"
             />
           </div>
+
           <div>
-            <label className="block text-xs font-bold text-slate-600 mb-1">结束日期</label>
+            <label className="block text-xs font-bold text-slate-600 mb-1">发布结束日期</label>
             <input
               type="date"
               value={dateEnd}
@@ -4161,9 +4229,8 @@ export const AdminMomentsManagement: React.FC<AdminMomentsManagementProps> = ({
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
                 <th className="py-3.5 px-4">标题</th>
-                <th className="py-3.5 px-3">封面（视频带播放角标）</th>
+                <th className="py-3.5 px-3">封面（缩略图）</th>
                 <th className="py-3.5 px-3">分类</th>
-                <th className="py-3.5 px-3">媒体类型</th>
                 <th className="py-3.5 px-3">来源</th>
                 <th className="py-3.5 px-3 text-center">发布状态</th>
                 <th className="py-3.5 px-3 text-center">是否置顶</th>
@@ -4174,39 +4241,23 @@ export const AdminMomentsManagement: React.FC<AdminMomentsManagementProps> = ({
             <tbody className="divide-y divide-slate-100 text-xs bg-white">
               {filteredMoments.map((item) => (
                 <tr key={item.id} className="hover:bg-sky-50/40 transition-colors">
-                  <td className="py-3.5 px-4 max-w-sm">
+                  <td className="py-3.5 px-4 max-w-md">
                     <div className="font-bold text-slate-900 line-clamp-1">{item.title}</div>
                     <div className="text-[11px] text-slate-500 line-clamp-1 mt-0.5">{item.summary}</div>
                   </td>
                   <td className="py-3.5 px-3">
-                    <div className="relative w-24 h-13 rounded overflow-hidden border border-slate-200">
-                      <img src={item.coverImage} alt={item.title} className="w-full h-full object-cover" />
-                      {item.mediaType === 'video' && (
-                        <div className="absolute inset-0 bg-slate-900/35 flex items-center justify-center">
-                          <div className="w-6 h-6 rounded-full bg-white/95 text-slate-900 flex items-center justify-center shadow-xs">
-                            <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
-                          </div>
-                        </div>
-                      )}
-                    </div>
+                    <img
+                      src={item.coverImage || DEFAULT_MOMENT_COVER_SVG}
+                      alt={item.title}
+                      className="w-20 h-11 object-cover rounded border border-slate-200"
+                    />
                   </td>
                   <td className="py-3.5 px-3">
                     <span className="px-2.5 py-0.5 rounded text-[11px] font-bold bg-sky-50 text-[#0284C7] border border-sky-200">
                       {item.category}
                     </span>
                   </td>
-                  <td className="py-3.5 px-3">
-                    {item.mediaType === 'video' ? (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
-                        <Video className="w-3 h-3" /> 视频 ({item.videoDuration || '04:00'})
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-bold bg-slate-100 text-slate-700 border border-slate-200">
-                        <ImageIcon className="w-3 h-3" /> 图文
-                      </span>
-                    )}
-                  </td>
-                  <td className="py-3.5 px-3 text-xs text-slate-600">{item.source}</td>
+                  <td className="py-3.5 px-3 text-slate-600 text-xs">{item.source}</td>
                   <td className="py-3.5 px-3 text-center">
                     <span
                       className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
@@ -4221,7 +4272,7 @@ export const AdminMomentsManagement: React.FC<AdminMomentsManagementProps> = ({
                   <td className="py-3.5 px-3 text-center">
                     {item.isPinned ? (
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
-                        <Pin className="w-3 h-3" /> 置顶
+                        <Pin className="w-3 h-3" /> 置顶中
                       </span>
                     ) : (
                       <span className="text-xs text-slate-400">否</span>
@@ -4237,25 +4288,13 @@ export const AdminMomentsManagement: React.FC<AdminMomentsManagementProps> = ({
                         编辑
                       </button>
                       <button
-                        onClick={() =>
-                          onChangeMomentsList((prev) =>
-                            prev.map((m) => (m.id === item.id ? { ...m, isPinned: !m.isPinned } : m))
-                          )
-                        }
+                        onClick={() => handleTogglePin(item)}
                         className="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200/80 text-amber-700 text-xs font-bold transition-colors cursor-pointer"
                       >
                         {item.isPinned ? '取消置顶' : '置顶'}
                       </button>
                       <button
-                        onClick={() =>
-                          onChangeMomentsList((prev) =>
-                            prev.map((m) =>
-                              m.id === item.id
-                                ? { ...m, publishStatus: m.publishStatus === 'published' ? 'unpublished' : 'published' }
-                                : m
-                            )
-                          )
-                        }
+                        onClick={() => handleTogglePublishOffline(item)}
                         className="px-2.5 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-200/80 text-[#0284C7] text-xs font-bold transition-colors cursor-pointer"
                       >
                         {item.publishStatus === 'published' ? '下线' : '发布'}
@@ -4275,12 +4314,13 @@ export const AdminMomentsManagement: React.FC<AdminMomentsManagementProps> = ({
         </div>
       </div>
 
+      {/* 删除二次确认弹窗 */}
       {deletingItem && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4">
           <div className="bg-white border border-slate-200 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
-            <h3 className="text-base font-extrabold text-slate-900">确认删除该条赛事动态？</h3>
+            <h3 className="text-base font-extrabold text-slate-900">确认删除赛事动态？</h3>
             <p className="text-xs text-slate-600 leading-relaxed">
-              即将删除《<span className="text-slate-900 font-bold">{deletingItem.title}</span>》，此操作不可撤销。
+              即将永久删除《<span className="text-slate-900 font-bold">{deletingItem.title}</span>》，删除后不可恢复。
             </p>
             <div className="flex justify-end gap-2.5 pt-2">
               <button
@@ -4298,6 +4338,34 @@ export const AdminMomentsManagement: React.FC<AdminMomentsManagementProps> = ({
                 className="px-4 py-2 rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs font-bold cursor-pointer shadow-xs"
               >
                 确认删除
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 发布确认弹窗 */}
+      {publishingItem && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4">
+          <div className="bg-white border border-slate-200 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
+            <h3 className="text-base font-extrabold text-slate-900">确认立即发布？</h3>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              该内容原定于 <span className="font-mono font-bold text-slate-800">{publishingItem.publishTime || '2026-04-25 09:00'}</span> 发布，确认要立即发布吗？
+            </p>
+            <div className="flex items-center justify-end gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => setPublishingItem(null)}
+                className="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 cursor-pointer"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                onClick={confirmPublish}
+                className="px-4 py-2 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-xs font-bold text-white cursor-pointer shadow-xs"
+              >
+                确认
               </button>
             </div>
           </div>
@@ -8031,6 +8099,26 @@ export const FrontendNewsDetailPage: React.FC<FrontendNewsDetailPageProps> = ({
                   </h3>
                 );
               }
+              const imgMatch = trimmed.match(/^!\[([^\]]*)\]\(([^)]+)\)(?:\n\*([^*]+)\*)?/);
+              if (imgMatch) {
+                return (
+                  <figure
+                    key={idx}
+                    className="my-4 bg-slate-50 border border-slate-200 rounded-xl overflow-hidden shadow-2xs"
+                  >
+                    <img
+                      src={imgMatch[2]}
+                      alt={imgMatch[1] || currentDetailItem.title}
+                      className="w-full max-h-[420px] object-cover"
+                    />
+                    {(imgMatch[3] || imgMatch[1]) && (
+                      <figcaption className="px-4 py-2 text-xs text-slate-500 text-center border-t border-slate-200/80">
+                        {imgMatch[3] || imgMatch[1]}
+                      </figcaption>
+                    )}
+                  </figure>
+                );
+              }
               return (
                 <p key={idx} className="text-slate-700 leading-8 whitespace-pre-line">
                   {trimmed}
@@ -8177,11 +8265,20 @@ interface FrontendMomentsPageProps {
   onSelectMoment: (momentId: string) => void;
 }
 
+const MOMENT_CATEGORY_FILTER_OPTIONS: Array<'ALL' | MomentCategory> = [
+  'ALL',
+  '进展报道',
+  '专家观点',
+  '团队风采',
+  '赛事花絮',
+];
+
 export const FrontendMomentsPage: React.FC<FrontendMomentsPageProps> = ({
   momentsList,
   onSelectMoment
 }) => {
   const [keyword, setKeyword] = useState('');
+  const [activeCategory, setActiveCategory] = useState<'ALL' | MomentCategory>('ALL');
   const [visibleCount, setVisibleCount] = useState(8);
 
   const publishedMoments = useMemo(() => {
@@ -8193,34 +8290,75 @@ export const FrontendMomentsPage: React.FC<FrontendMomentsPageProps> = ({
   }, [momentsList]);
 
   const filteredMoments = useMemo(() => {
+    const kw = keyword.trim().toLowerCase();
     return publishedMoments.filter((item) => {
+      if (activeCategory !== 'ALL' && item.category !== activeCategory) {
+        return false;
+      }
       if (
-        keyword.trim() &&
-        !item.title.toLowerCase().includes(keyword.trim().toLowerCase()) &&
-        !item.summary.toLowerCase().includes(keyword.trim().toLowerCase())
+        kw &&
+        !item.title.toLowerCase().includes(kw) &&
+        !item.summary.toLowerCase().includes(kw)
       ) {
         return false;
       }
       return true;
     });
-  }, [publishedMoments, keyword]);
+  }, [publishedMoments, activeCategory, keyword]);
 
   const displayedMoments = filteredMoments.slice(0, visibleCount);
 
   return (
     <main className="flex-1 w-full">
       <div className="max-w-[1600px] 2xl:max-w-[1680px] mx-auto px-4 sm:px-6 lg:px-8 xl:px-12 py-8 sm:py-10">
-        {/* 顶部右侧搜索框 */}
-        <div className="mb-8 flex justify-end">
-          <div className="relative w-full sm:w-80">
+        {/* 顶部栏目分类筛选 + 关键词搜索（对齐前台赛事目录、通知公告等一级菜单页面） */}
+        <div className="mb-8 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="aic-sort-list self-start overflow-x-auto max-w-full">
+            {MOMENT_CATEGORY_FILTER_OPTIONS.map((cat) => {
+              const active = activeCategory === cat;
+              return (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => {
+                    setActiveCategory(cat);
+                    setVisibleCount(8);
+                  }}
+                  className={`aic-sort-item whitespace-nowrap ${
+                    active ? 'aic-sort-item-active' : ''
+                  }`}
+                >
+                  {cat === 'ALL' ? '全部动态' : cat}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="relative w-full lg:w-80 shrink-0">
             <Search className="w-4 h-4 text-[#165CCC]/60 absolute left-4 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={keyword}
-              onChange={(e) => setKeyword(e.target.value)}
+              onChange={(e) => {
+                setKeyword(e.target.value);
+                setVisibleCount(8);
+              }}
               placeholder="搜索动态标题或摘要内容..."
-              className="w-full pl-10 pr-4 py-2.5 text-xs sm:text-sm bg-white/85 backdrop-blur-md border border-white rounded-full shadow-xs focus:bg-white focus:border-[#165CCC] focus:outline-none text-[#232A65]"
+              className="w-full pl-10 pr-9 py-2.5 text-xs sm:text-sm bg-white/85 backdrop-blur-md border border-white rounded-full shadow-xs focus:bg-white focus:border-[#165CCC] focus:outline-none text-[#232A65]"
             />
+            {keyword && (
+              <button
+                type="button"
+                onClick={() => {
+                  setKeyword('');
+                  setVisibleCount(8);
+                }}
+                aria-label="清空搜索"
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-[#165CCC] cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
         </div>
 
@@ -8284,10 +8422,10 @@ export const FrontendMomentsPage: React.FC<FrontendMomentsPageProps> = ({
                   </div>
                 </div>
 
-                {/* 底部：分类标签 + 媒体类型 + 发布时间 */}
+                {/* 底部：仅展示栏目类别标签与发布日期 */}
                 <div className="px-2 pb-1.5 pt-3 border-t border-blue-100/60 flex items-center justify-between text-xs text-slate-500">
-                  <span className="font-semibold text-[#165CCC]">
-                    {item.category} · {item.mediaType === 'video' ? '视频播报' : '图文报道'}
+                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-md bg-sky-50 border border-sky-200/80 text-[11px] font-bold text-[#165CCC]">
+                    {item.category}
                   </span>
                   <span className="font-mono-num text-slate-400">{item.publishTime.slice(0, 10)}</span>
                 </div>
@@ -8578,11 +8716,45 @@ export const FrontendMomentDetailPage: React.FC<FrontendMomentDetailPageProps> =
               )}
 
               <div className="space-y-4 text-sm sm:text-base text-slate-700 leading-8">
-                {currentMoment.content.split('\n\n').map((para, idx) => (
-                  <p key={idx} className="whitespace-pre-line">
-                    {para.trim()}
-                  </p>
-                ))}
+                {currentMoment.content.split('\n\n').map((para, idx) => {
+                  const trimmed = para.trim();
+                  if (trimmed.startsWith('### ')) {
+                    return (
+                      <h3
+                        key={idx}
+                        className="text-lg font-bold text-slate-900 pt-4 pb-1 flex items-center gap-2"
+                      >
+                        <span className="w-1.5 h-4 rounded-full bg-[#0284C7] shrink-0" />
+                        <span>{trimmed.replace('### ', '')}</span>
+                      </h3>
+                    );
+                  }
+                  const imgMatch = trimmed.match(/^!\[([^\]]*)\]\(([^)]+)\)(?:\n\*([^*]+)\*)?/);
+                  if (imgMatch) {
+                    return (
+                      <figure
+                        key={idx}
+                        className="my-4 bg-slate-50 border border-slate-200 rounded-xl overflow-hidden shadow-2xs"
+                      >
+                        <img
+                          src={imgMatch[2]}
+                          alt={imgMatch[1] || currentMoment.title}
+                          className="w-full max-h-[420px] object-cover"
+                        />
+                        {(imgMatch[3] || imgMatch[1]) && (
+                          <figcaption className="px-4 py-2 text-xs text-slate-500 text-center border-t border-slate-200/80">
+                            {imgMatch[3] || imgMatch[1]}
+                          </figcaption>
+                        )}
+                      </figure>
+                    );
+                  }
+                  return (
+                    <p key={idx} className="whitespace-pre-line">
+                      {trimmed}
+                    </p>
+                  );
+                })}
               </div>
 
               {/* 现场高清图集 */}
@@ -9717,7 +9889,6 @@ export const AdminHomeConfigManagement: React.FC<AdminHomeConfigManagementProps>
   const [reviewYear, setReviewYear] = useState('2025');
   const [reviewTitle, setReviewTitle] = useState('');
   const [reviewImageUrl, setReviewImageUrl] = useState('');
-  const [reviewLinkUrl, setReviewLinkUrl] = useState('');
   const [draggingReviewId, setDraggingReviewId] = useState<string | null>(null);
   const [dragOverReviewId, setDragOverReviewId] = useState<string | null>(null);
 
@@ -9755,7 +9926,6 @@ export const AdminHomeConfigManagement: React.FC<AdminHomeConfigManagementProps>
     setReviewYear('2025');
     setReviewTitle('');
     setReviewImageUrl(pastReviews[0]?.imageUrl || BANNER_POSTER_1);
-    setReviewLinkUrl('excellent-works:2025');
     setIsReviewModalOpen(true);
   };
 
@@ -9764,7 +9934,6 @@ export const AdminHomeConfigManagement: React.FC<AdminHomeConfigManagementProps>
     setReviewYear(item.year);
     setReviewTitle(item.title);
     setReviewImageUrl(item.imageUrl);
-    setReviewLinkUrl(item.linkUrl);
     setIsReviewModalOpen(true);
   };
 
@@ -9805,7 +9974,6 @@ export const AdminHomeConfigManagement: React.FC<AdminHomeConfigManagementProps>
               year: reviewYear.trim() || item.year,
               title: reviewTitle.trim(),
               imageUrl: reviewImageUrl.trim(),
-              linkUrl: reviewLinkUrl.trim() || `excellent-works:${reviewYear.trim() || 'all'}`,
               updatedAt: nowStr,
             }
           : item
@@ -9818,7 +9986,6 @@ export const AdminHomeConfigManagement: React.FC<AdminHomeConfigManagementProps>
         year: reviewYear.trim() || '2025',
         title: reviewTitle.trim(),
         imageUrl: reviewImageUrl.trim(),
-        linkUrl: reviewLinkUrl.trim() || `excellent-works:${reviewYear.trim() || 'all'}`,
         sortOrder: sortedPastReviews.length + 1,
         updatedAt: nowStr,
       };
@@ -10290,16 +10457,16 @@ export const AdminHomeConfigManagement: React.FC<AdminHomeConfigManagementProps>
         </div>
       )}
 
-      {/* 三、往届回顾配置（首页底部视觉海报画廊 · 支持图片上传、标题、链接与拖拽排序） */}
+      {/* 三、往届回顾配置 */}
       <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-6 space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200/80">
           <div>
             <h3 className="text-base font-extrabold text-slate-900 flex items-center gap-2">
               <History className="w-5 h-5 text-[#0284C7]" />
-              <span>三、往届回顾配置（首页底部视觉海报画廊）</span>
+              <span>三、往届回顾配置</span>
             </h3>
             <p className="text-xs text-slate-500 mt-1">
-              支持管理员上传往届主视觉海报/大合影/奖杯图、配置单行标题与专题跳转链接，按住行左侧拖拽手柄即可自由拖拽排序，保存后实时同步前台首页【往届回顾】模块。
+              支持管理员上传往届主视觉海报/大合影/奖杯图并配置单行标题，按住行左侧拖拽手柄即可自由拖拽排序，保存后实时同步前台首页【往届回顾】模块。
             </p>
           </div>
           <button
@@ -10319,8 +10486,6 @@ export const AdminHomeConfigManagement: React.FC<AdminHomeConfigManagementProps>
                 <th className="px-3 py-3 w-20 whitespace-nowrap">拖拽排序</th>
                 <th className="px-4 py-3 whitespace-nowrap">视觉海报预览</th>
                 <th className="px-4 py-3">单行标题文字</th>
-                <th className="px-4 py-3 whitespace-nowrap">跳转链接配置</th>
-                <th className="px-4 py-3 whitespace-nowrap">更新时间</th>
                 <th className="px-4 py-3 text-right whitespace-nowrap">操作</th>
               </tr>
             </thead>
@@ -10406,12 +10571,6 @@ export const AdminHomeConfigManagement: React.FC<AdminHomeConfigManagementProps>
                       <div className="text-[11px] text-slate-400 font-mono mt-0.5">
                         届次年份：{item.year}
                       </div>
-                    </td>
-                    <td className="px-4 py-3 font-mono text-[11px] text-slate-600 max-w-[220px] truncate">
-                      {item.linkUrl || '—'}
-                    </td>
-                    <td className="px-4 py-3 font-mono text-[11px] text-slate-400 whitespace-nowrap">
-                      {item.updatedAt}
                     </td>
                     <td className="px-4 py-3 text-right whitespace-nowrap">
                       <div className="inline-flex items-center gap-1.5">
@@ -10522,37 +10681,6 @@ export const AdminHomeConfigManagement: React.FC<AdminHomeConfigManagementProps>
                     placeholder="如：2025 · 第二十届 “XX杯” 网数智安全大赛"
                     className="w-full px-3 py-2 border border-slate-300 rounded-xl"
                   />
-                </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="block font-bold text-slate-700">
-                  专题回顾页跳转链接
-                </label>
-                <input
-                  type="text"
-                  value={reviewLinkUrl}
-                  onChange={(e) => setReviewLinkUrl(e.target.value)}
-                  placeholder="如：excellent-works:2025 或 https://..."
-                  className="w-full px-3 py-2 border border-slate-300 rounded-xl font-mono"
-                />
-                <div className="flex flex-wrap items-center gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setReviewLinkUrl(`excellent-works:${reviewYear.trim() || '2025'}`)
-                    }
-                    className="px-2.5 py-1 rounded-md bg-slate-100 hover:bg-sky-50 text-slate-600 hover:text-[#0284C7] font-semibold cursor-pointer"
-                  >
-                    快捷指向：{reviewYear || '2025'}届优秀作品专题
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setReviewLinkUrl('excellent-works:all')}
-                    className="px-2.5 py-1 rounded-md bg-slate-100 hover:bg-sky-50 text-slate-600 hover:text-[#0284C7] font-semibold cursor-pointer"
-                  >
-                    快捷指向：历届优秀作品总展
-                  </button>
                 </div>
               </div>
 

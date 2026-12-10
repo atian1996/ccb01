@@ -1116,6 +1116,19 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
           : cfg
       )
     );
+    if (!nextOpen) {
+      if (isSchoolSwitch) {
+        setShowPromoDeclareModal(false);
+        setRejectModalTeam(null);
+        setEditingWorkTeam(null);
+        if (assignDrawerStage === 'school') setAssignDrawerStage(null);
+      } else {
+        setSecBatchAuditModal(null);
+        setShowFinalistGenModal(false);
+        setConfirmRemoveFinalistsModal(false);
+        if (assignDrawerStage === 'prelim') setAssignDrawerStage(null);
+      }
+    }
     onAddAuditLog?.({
       operator: adminName,
       ip: '10.28.104.22',
@@ -1395,6 +1408,10 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
 
   // Tab 5 批量移除决赛队伍：状态退回为初赛Tab【止步初赛】
   const handleRemoveSelectedFinalists = () => {
+    if (!(activeConfig?.enablePrelimReview ?? true)) {
+      notify('初赛评审开关处于关闭状态，无法移除晋级决赛队伍！');
+      return;
+    }
     if (selectedFinalistIds.length === 0) return;
     const targetSet = new Set(selectedFinalistIds);
     const removedNames = finalistTeams
@@ -1432,9 +1449,13 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
     setConfirmRemoveFinalistsModal(false);
   };
 
-  // 保存超管/秘书处对队伍信息 + 作品信息的特批修改（Tab 1 与 Tab 5 共用）
+  // 保存超管/秘书处对队伍信息 + 作品信息的特批修改（仅 Tab 1 可编辑）
   const handleSaveWorkTeamEdit = () => {
     if (!editingWorkTeam) return;
+    if (!activeConfig?.enableSchoolReview) {
+      notify('校内评审开关处于关闭状态，暂不可编辑修改报名信息！');
+      return;
+    }
     if (!editingWorkTeam.teamName.trim()) {
       setWorkEditError('队伍名称不能为空！');
       return;
@@ -1542,6 +1563,10 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
 
   // 高校审核通过（流转至校内评审与选拔申报阶段）
   const handleSchoolApproveWork = (team: WorksTeamRecord) => {
+    if (!activeConfig?.enableSchoolReview) {
+      notify('校内评审开关处于关闭状态，无法执行审核通过操作！');
+      return;
+    }
     const nowTs = '2026-10-28 16:55:00';
     const nextStatus = 'school_reviewing';
     onUpdateWorksTeams(
@@ -1565,6 +1590,10 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
 
   // 高校审核驳回
   const handleConfirmSchoolRejectWork = () => {
+    if (!activeConfig?.enableSchoolReview) {
+      notify('校内评审开关处于关闭状态，无法执行驳回操作！');
+      return;
+    }
     if (!rejectModalTeam || !rejectReasonInput.trim()) return;
     onUpdateWorksTeams(
       worksTeams.map((t) =>
@@ -1592,6 +1621,16 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
   }) => {
     if (!assignDrawerStage || !activeConfig) return;
     const stage = assignDrawerStage;
+    const stageOpen =
+      stage === 'school'
+        ? Boolean(activeConfig.enableSchoolReview)
+        : activeConfig.enablePrelimReview ?? true;
+    if (!stageOpen) {
+      notify(
+        `${stage === 'school' ? '校内评审开关' : '初赛评审开关'}处于关闭状态，无法分配评审专家！`
+      );
+      return;
+    }
     const stageLabel = stage === 'school' ? '校内评审' : '初赛评审';
     const assignedTeamCount = Object.keys(payload.assignmentsByTeamId).length;
     const notifiedExpertNames = new Set<string>();
@@ -1674,6 +1713,16 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
     nextRecords: WorksExpertScoreRecord[],
     toastMessage: string
   ) => {
+    const stageOpen =
+      stage === 'school'
+        ? Boolean(activeConfig?.enableSchoolReview)
+        : activeConfig?.enablePrelimReview ?? true;
+    if (!stageOpen) {
+      notify(
+        `${stage === 'school' ? '校内评审开关' : '初赛评审开关'}处于关闭状态，无法修改分配详情！`
+      );
+      return;
+    }
     onUpdateWorksTeams(
       worksTeams.map((t) => {
         if (t.id !== teamId) return t;
@@ -1687,6 +1736,16 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
 
   // 演示辅助：模拟专家完成打分（支持校赛和初赛）
   const handleSimulateExpertScoring = (teamId: string, stage: 'school' | 'prelim') => {
+    const stageOpen =
+      stage === 'school'
+        ? Boolean(activeConfig?.enableSchoolReview)
+        : activeConfig?.enablePrelimReview ?? true;
+    if (!stageOpen) {
+      notify(
+        `${stage === 'school' ? '校内评审开关' : '初赛评审开关'}处于关闭状态，无法执行评分操作！`
+      );
+      return;
+    }
     const dims = activeConfig?.scoringDimensions || DEFAULT_WORKS_SCORING_DIMENSIONS;
     onUpdateWorksTeams(
       worksTeams.map((t) => {
@@ -1815,6 +1874,10 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
 
   // 打开【申报晋级队伍】弹窗：超管/秘书处必先选院校（可自动承接上方院校筛选）；无论队伍是否已分配校内专家或是否已评分，均允许参与申报
   const handleOpenPromoDeclareModal = (overrideUniv?: string) => {
+    if (!activeConfig?.enableSchoolReview) {
+      notify('校内评审开关处于关闭状态，无法申报晋级队伍！');
+      return;
+    }
     const targetUniv =
       adminRole === 'school_admin'
         ? adminInstitutionName
@@ -1871,25 +1934,24 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
         fileUrl: existingEditableBatch.proofFileUrl,
         ext: resolveAttachmentExt(existingEditableBatch.proofFileName),
       });
-    } else if (hasAnyScores && activeConfig) {
+    } else if (activeConfig) {
       setPromoSelectMode('auto');
       setPromoCheckedIds(
-        computeGroupedAutoSelectedIds(
-          eligible,
-          'school',
-          getSchoolStagePoolKey,
-          ['自由作品赛', '命题挑战赛'],
-          activeConfig.schoolPromoMode,
-          activeConfig.schoolPromoValue
-        )
+        hasAnyScores
+          ? computeGroupedAutoSelectedIds(
+              eligible,
+              'school',
+              getSchoolStagePoolKey,
+              ['自由作品赛', '命题挑战赛'],
+              activeConfig.schoolPromoMode,
+              activeConfig.schoolPromoValue
+            )
+          : sortWorksTeamsForSelection(eligible, 'school').map((t) => t.id)
       );
       setPromoProofFile(null);
     } else {
-      setPromoSelectMode('manual');
-      const existingPending = eligible
-        .filter((t) => t.status === 'pending_promotion')
-        .sort((a, b) => (a.schoolRank || 999) - (b.schoolRank || 999));
-      setPromoCheckedIds(existingPending.map((t) => t.id));
+      setPromoSelectMode('auto');
+      setPromoCheckedIds(sortWorksTeamsForSelection(eligible, 'school').map((t) => t.id));
       setPromoProofFile(null);
     }
 
@@ -1903,6 +1965,10 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
   // 【撤回提报】（秘书处复核通过前，支持高校/代报管理员撤回并保留队伍排序与附件供二次编辑）
   const handleWithdrawWorksPromotionSubmission = (universityName?: string) => {
     if (!activeConfig) return;
+    if (!activeConfig.enableSchoolReview) {
+      notify('校内评审开关处于关闭状态，无法撤回或修改晋级提报！');
+      return;
+    }
     const univ =
       adminRole === 'school_admin'
         ? adminInstitutionName
@@ -1950,6 +2016,10 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
 
   // 提交高校晋级申报至秘书处（校内选拔阶段：自由作品赛 & 命题挑战赛两赛道分别生成 1, 2, 3... 独立校内排名）
   const handleSubmitSchoolPromotion = () => {
+    if (!activeConfig?.enableSchoolReview) {
+      notify('校内评审开关处于关闭状态，无法提交晋级队伍申报！');
+      return;
+    }
     if (!activeConfig || promoCheckedIds.length === 0 || !promoProofFile || !promoDeclareUniv) return;
     const nowTs = getWorksCurrentDateTimeString();
     const targetUniv = promoDeclareUniv;
@@ -2060,6 +2130,10 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
 
   // 秘书处 Tab 3：统一处理高校晋级名单复核（通过 / 驳回）
   const handleConfirmSecretariatWorksBatchAudit = () => {
+    if (!(activeConfig?.enablePrelimReview ?? true)) {
+      notify('初赛评审开关处于关闭状态，无法执行通过或驳回操作！');
+      return;
+    }
     if (!secBatchAuditModal) return;
     setSecBatchAuditError(null);
     const { batch, decision } = secBatchAuditModal;
@@ -2174,6 +2248,10 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
 
   // 秘书处 Tab 4：【申报决赛名单】弹窗初始化（全国所有院校统一按赛道及各命题方向独立排名与向上取整）
   const handleOpenGenerateFinalists = () => {
+    if (!(activeConfig?.enablePrelimReview ?? true)) {
+      notify('初赛评审开关处于关闭状态，无法申报决赛名单！');
+      return;
+    }
     if (prelimTeams.length === 0) {
       notify('当前暂无可申报决赛的初赛队伍！');
       return;
@@ -2187,6 +2265,10 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
   };
 
   const handlePublishFinalists = () => {
+    if (!(activeConfig?.enablePrelimReview ?? true)) {
+      notify('初赛评审开关处于关闭状态，无法发布决赛名单！');
+      return;
+    }
     const scopeTeams = prelimTeams;
     const scopeIdSet = new Set(scopeTeams.map((t) => t.id));
     const finalistSet = new Set(finalistCheckedIds);
@@ -3273,21 +3355,34 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                   <div className="flex items-center gap-2.5 shrink-0">
                     <button
                       type="button"
+                      disabled={!activeConfig.enableSchoolReview}
+                      title={!activeConfig.enableSchoolReview ? '校内评审开关处于关闭状态，仅可查看详情' : undefined}
                       onClick={() => handleSchoolApproveWork(activeViewingWorkTeam)}
-                      className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
+                      className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-400 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed shadow-xs"
                     >
-                      <CheckCircle2 className="w-4 h-4" />
+                      {!activeConfig.enableSchoolReview ? (
+                        <Lock className="w-4 h-4" />
+                      ) : (
+                        <CheckCircle2 className="w-4 h-4" />
+                      )}
                       <span>审核通过</span>
                     </button>
                     <button
                       type="button"
+                      disabled={!activeConfig.enableSchoolReview}
+                      title={!activeConfig.enableSchoolReview ? '校内评审开关处于关闭状态，仅可查看详情' : undefined}
                       onClick={() => {
+                        if (!activeConfig.enableSchoolReview) return;
                         setRejectReasonInput('');
                         setRejectModalTeam(activeViewingWorkTeam);
                       }}
-                      className="px-4 py-2 rounded-xl bg-red-50 hover:bg-red-100 border border-red-200 text-red-600 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                      className="px-4 py-2 rounded-xl bg-red-50 hover:bg-red-100 border border-red-200 text-red-600 disabled:bg-slate-100 disabled:border-slate-200 disabled:text-slate-400 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
                     >
-                      <XCircle className="w-4 h-4" />
+                      {!activeConfig.enableSchoolReview ? (
+                        <Lock className="w-4 h-4" />
+                      ) : (
+                        <XCircle className="w-4 h-4" />
+                      )}
                       <span>驳回修改</span>
                     </button>
                   </div>
@@ -4337,6 +4432,15 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
              ================================================================== */}
           {activeWorkbenchTab === 'audit' && (
             <div className="space-y-4">
+              {!activeConfig.enableSchoolReview && (
+                <div className="px-4 py-3 rounded-2xl bg-slate-100 border border-slate-300 flex items-center gap-2.5 text-xs text-slate-700">
+                  <Lock className="w-4 h-4 text-slate-600 shrink-0" />
+                  <span>
+                    <strong className="text-slate-900">校内评审开关已关闭：</strong>
+                    当前「报名资格审核」与「校内选拔与申报」所有审核通过、驳回、编辑、分配评审专家、申报晋级队伍及修改分配详情操作均已锁定禁用，仅支持查看详情。
+                  </span>
+                </div>
+              )}
               {/* 顶部：高校晋级提报截止时间提醒 & 本校报名截止时间配置 */}
               {(() => {
                 const nominationDeadline =
@@ -4696,7 +4800,10 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                                     adminRole === 'secretariat_admin') && (
                                     <button
                                       type="button"
+                                      disabled={!activeConfig.enableSchoolReview}
+                                      title={!activeConfig.enableSchoolReview ? '校内评审开关已关闭，仅可查看详情' : undefined}
                                       onClick={() => {
+                                        if (!activeConfig.enableSchoolReview) return;
                                         setEditingWorkTeam({
                                           ...team,
                                           members: team.members.map((m) => ({ ...m })),
@@ -4705,7 +4812,7 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                                         setWorkEditError(null);
                                         setNewWorkMemberKw('');
                                       }}
-                                      className="px-2.5 py-1 rounded-lg bg-sky-50 hover:bg-[#0284C7] text-[#0284C7] hover:text-white border border-sky-200 font-bold cursor-pointer transition-colors"
+                                      className="px-2.5 py-1 rounded-lg bg-sky-50 hover:bg-[#0284C7] text-[#0284C7] hover:text-white border border-sky-200 disabled:bg-slate-100 disabled:border-slate-200 disabled:text-slate-400 font-bold cursor-pointer disabled:cursor-not-allowed transition-colors"
                                     >
                                       编辑
                                     </button>
@@ -4714,18 +4821,23 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                                     <>
                                       <button
                                         type="button"
+                                        disabled={!activeConfig.enableSchoolReview}
+                                        title={!activeConfig.enableSchoolReview ? '校内评审开关已关闭，仅可查看详情' : undefined}
                                         onClick={() => handleSchoolApproveWork(team)}
-                                        className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer"
+                                        className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-400 text-white font-bold cursor-pointer disabled:cursor-not-allowed"
                                       >
                                         通过
                                       </button>
                                       <button
                                         type="button"
+                                        disabled={!activeConfig.enableSchoolReview}
+                                        title={!activeConfig.enableSchoolReview ? '校内评审开关已关闭，仅可查看详情' : undefined}
                                         onClick={() => {
+                                          if (!activeConfig.enableSchoolReview) return;
                                           setRejectReasonInput('');
                                           setRejectModalTeam(team);
                                         }}
-                                        className="px-2.5 py-1 rounded-lg bg-red-50 hover:bg-red-100 border border-red-200 text-red-600 font-bold cursor-pointer"
+                                        className="px-2.5 py-1 rounded-lg bg-red-50 hover:bg-red-100 border border-red-200 text-red-600 disabled:bg-slate-100 disabled:border-slate-200 disabled:text-slate-400 font-bold cursor-pointer disabled:cursor-not-allowed"
                                       >
                                         驳回
                                       </button>
@@ -4749,6 +4861,15 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
              ================================================================== */}
           {activeWorkbenchTab === 'review_promote' && (
             <div className="space-y-4">
+              {!activeConfig.enableSchoolReview && (
+                <div className="px-4 py-3 rounded-2xl bg-slate-100 border border-slate-300 flex items-center gap-2.5 text-xs text-slate-700">
+                  <Lock className="w-4 h-4 text-slate-600 shrink-0" />
+                  <span>
+                    <strong className="text-slate-900">校内评审开关已关闭：</strong>
+                    当前「报名资格审核」与「校内选拔与申报」所有通过、驳回、分配评审专家、申报/修改/撤回晋级队伍及修改分配详情操作均已锁定禁用，仅支持查看详情。
+                  </span>
+                </div>
+              )}
               {/* 高校晋级提报截止时间提示栏 */}
               <div className="px-4 py-3 rounded-2xl bg-amber-50/90 border border-amber-200 flex flex-wrap items-center justify-between gap-3 text-xs">
                 <div className="flex items-center gap-2 font-bold text-amber-900">
@@ -4791,10 +4912,13 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                     </div>
                     <button
                       type="button"
+                      disabled={!activeConfig.enableSchoolReview}
+                      title={!activeConfig.enableSchoolReview ? '校内评审开关已关闭，无法重新申报' : undefined}
                       onClick={() => handleOpenPromoDeclareModal(rejectedSchoolBatch.university)}
-                      className="px-3.5 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold shrink-0 cursor-pointer"
+                      className="px-3.5 py-2 rounded-xl bg-red-600 hover:bg-red-700 disabled:bg-slate-200 disabled:text-slate-400 text-white font-bold shrink-0 cursor-pointer disabled:cursor-not-allowed inline-flex items-center gap-1.5"
                     >
-                      重新申报晋级队伍
+                      {!activeConfig.enableSchoolReview && <Lock className="w-3.5 h-3.5" />}
+                      <span>重新申报晋级队伍</span>
                     </button>
                   </div>
                 );
@@ -4965,7 +5089,7 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                       <span className="text-xs text-slate-500">
                         {activeConfig.enableSchoolReview
                           ? `校内评审截止：${activeConfig.schoolReviewDeadline || '不限时（手动关闭）'}（校赛得分仅作申报参考，未分配/未评分队伍亦可直接申报）`
-                          : '校内评审开关已关闭，高校可直接申报晋级队伍'}
+                          : '校内评审开关已关闭，仅可查看详情，暂不可分配评审专家、申报晋级队伍或修改分配详情'}
                       </span>
                     </div>
 
@@ -5006,8 +5130,10 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                       {currentTab2EditableBatch && currentTab2EditableBatch.status === 'pending' && (
                         <button
                           type="button"
+                          disabled={!activeConfig.enableSchoolReview}
+                          title={!activeConfig.enableSchoolReview ? '校内评审开关已关闭，无法撤回提报' : undefined}
                           onClick={() => handleWithdrawWorksPromotionSubmission(targetTab2Univ)}
-                          className="px-3.5 py-2 rounded-xl border border-amber-300 bg-white hover:bg-amber-50 text-amber-800 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer shadow-2xs transition-colors"
+                          className="px-3.5 py-2 rounded-xl border border-amber-300 bg-white hover:bg-amber-50 disabled:bg-slate-100 disabled:border-slate-200 disabled:text-slate-400 text-amber-800 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed shadow-2xs transition-colors"
                         >
                           <RefreshCw className="w-3.5 h-3.5" />
                           <span>撤回提报</span>
@@ -5016,10 +5142,16 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
 
                       <button
                         type="button"
+                        disabled={!activeConfig.enableSchoolReview}
+                        title={!activeConfig.enableSchoolReview ? '校内评审开关已关闭，无法申报晋级队伍' : undefined}
                         onClick={() => handleOpenPromoDeclareModal(targetTab2Univ || undefined)}
-                        className="px-4 py-2 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer shadow-xs transition-all"
+                        className="px-4 py-2 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] disabled:bg-slate-200 disabled:text-slate-400 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed shadow-xs transition-all"
                       >
-                        <Send className="w-4 h-4" />
+                        {!activeConfig.enableSchoolReview ? (
+                          <Lock className="w-4 h-4" />
+                        ) : (
+                          <Send className="w-4 h-4" />
+                        )}
                         <span>
                           {currentTab2EditableBatch?.status === 'rejected'
                             ? '重新申报晋级队伍'
@@ -5045,12 +5177,8 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                         )}
                         <th className="py-3.5 px-4 min-w-[200px]">作品名称</th>
                         <th className="py-3.5 px-4 whitespace-nowrap">命题方向</th>
-                        {activeConfig.enableSchoolReview && (
-                          <>
-                            <th className="py-3.5 px-4 whitespace-nowrap">校内专家进度</th>
-                            <th className="py-3.5 px-4 whitespace-nowrap">校赛得分</th>
-                          </>
-                        )}
+                        <th className="py-3.5 px-4 whitespace-nowrap">校内专家进度</th>
+                        <th className="py-3.5 px-4 whitespace-nowrap">校赛得分</th>
                         <th className="py-3.5 px-4 whitespace-nowrap">报名状态</th>
                         <th className="py-3.5 px-4 whitespace-nowrap">秘书处审核</th>
                         <th className="py-3.5 px-4 text-right whitespace-nowrap">操作</th>
@@ -5117,44 +5245,40 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                                   {team.propositionDirection || '自由作品赛'}
                                 </span>
                               </td>
-                              {activeConfig.enableSchoolReview && (
-                                <>
-                                  <td className="py-3.5 px-4 font-mono-num whitespace-nowrap">
-                                    {summary.assignedCount === 0 ? (
-                                      <span className="text-slate-400">未分配</span>
-                                    ) : (
-                                      <span
-                                        className={
-                                          summary.isAllScored
-                                            ? 'text-emerald-700 font-bold'
-                                            : 'text-amber-600 font-bold'
-                                        }
-                                      >
-                                        {summary.scoredCount}/{summary.assignedCount} 已评
-                                      </span>
-                                    )}
-                                  </td>
-                                  <td className="py-3.5 px-4 font-mono-num whitespace-nowrap">
-                                    <div className="flex flex-col gap-0.5">
-                                      <span
-                                        className={`font-extrabold ${
-                                          isSchoolDiffWarn ? 'text-red-600' : 'text-slate-900'
-                                        }`}
-                                      >
-                                        {summary.averageScore !== null
-                                          ? `${summary.averageScore} 分`
-                                          : '-'}
-                                      </span>
-                                      {isSchoolDiffWarn && (
-                                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-red-100 text-red-700 border border-red-300 text-[10px] font-extrabold">
-                                          <AlertTriangle className="w-3 h-3" />
-                                          分差 {summary.scoreDiff} 分提醒
-                                        </span>
-                                      )}
-                                    </div>
-                                  </td>
-                                </>
-                              )}
+                              <td className="py-3.5 px-4 font-mono-num whitespace-nowrap">
+                                {summary.assignedCount === 0 ? (
+                                  <span className="text-slate-400">未分配</span>
+                                ) : (
+                                  <span
+                                    className={
+                                      summary.isAllScored
+                                        ? 'text-emerald-700 font-bold'
+                                        : 'text-amber-600 font-bold'
+                                    }
+                                  >
+                                    {summary.scoredCount}/{summary.assignedCount} 已评
+                                  </span>
+                                )}
+                              </td>
+                              <td className="py-3.5 px-4 font-mono-num whitespace-nowrap">
+                                <div className="flex flex-col gap-0.5">
+                                  <span
+                                    className={`font-extrabold ${
+                                      isSchoolDiffWarn ? 'text-red-600' : 'text-slate-900'
+                                    }`}
+                                  >
+                                    {summary.averageScore !== null
+                                      ? `${summary.averageScore} 分`
+                                      : '-'}
+                                  </span>
+                                  {isSchoolDiffWarn && (
+                                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-red-100 text-red-700 border border-red-300 text-[10px] font-extrabold">
+                                      <AlertTriangle className="w-3 h-3" />
+                                      分差 {summary.scoreDiff} 分提醒
+                                    </span>
+                                  )}
+                                </div>
+                              </td>
                               <td className="py-3.5 px-4 whitespace-nowrap">
                                 <span
                                   className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md font-bold border ${stages.regBadgeClass}`}
@@ -5174,21 +5298,19 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                               </td>
                               <td className="py-3.5 px-4 text-right whitespace-nowrap">
                                 <div className="inline-flex items-center gap-2">
-                                  {activeConfig.enableSchoolReview && (
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        setDetailModalState({ teamId: team.id, stage: 'school' })
-                                      }
-                                      className={`px-2.5 py-1 rounded-lg font-bold cursor-pointer ${
-                                        isSchoolDiffWarn
-                                          ? 'bg-red-600 hover:bg-red-700 text-white'
-                                          : 'bg-sky-50 hover:bg-sky-100 text-[#0284C7] border border-sky-200'
-                                      }`}
-                                    >
-                                      分配详情
-                                    </button>
-                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setDetailModalState({ teamId: team.id, stage: 'school' })
+                                    }
+                                    className={`px-2.5 py-1 rounded-lg font-bold cursor-pointer ${
+                                      isSchoolDiffWarn
+                                        ? 'bg-red-600 hover:bg-red-700 text-white'
+                                        : 'bg-sky-50 hover:bg-sky-100 text-[#0284C7] border border-sky-200'
+                                    }`}
+                                  >
+                                    分配详情
+                                  </button>
                                   <button
                                     type="button"
                                     onClick={() => {
@@ -5396,6 +5518,15 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
              ================================================================== */}
           {adminRole !== 'school_admin' && activeWorkbenchTab === 'promo_audit' && (
             <div className="space-y-4">
+              {!(activeConfig.enablePrelimReview ?? true) && (
+                <div className="px-4 py-3 rounded-2xl bg-slate-100 border border-slate-300 flex items-center gap-2.5 text-xs text-slate-700">
+                  <Lock className="w-4 h-4 text-slate-600 shrink-0" />
+                  <span>
+                    <strong className="text-slate-900">初赛评审开关已关闭：</strong>
+                    当前「晋级名单复核」、「初赛评审与选拔」及「最终决赛名单」所有通过、驳回、分配评审专家、申报决赛名单、修改分配详情及移除晋级决赛队伍操作均已锁定禁用，仅支持查看详情。
+                  </span>
+                </div>
+              )}
               {/* 顶部筛选栏 */}
               <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-4 flex flex-wrap items-end justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-3">
@@ -5585,23 +5716,37 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                                     <>
                                       <button
                                         type="button"
+                                        disabled={!(activeConfig.enablePrelimReview ?? true)}
+                                        title={
+                                          !(activeConfig.enablePrelimReview ?? true)
+                                            ? '初赛评审开关已关闭，仅可查看详情'
+                                            : undefined
+                                        }
                                         onClick={() => {
+                                          if (!(activeConfig.enablePrelimReview ?? true)) return;
                                           setSecBatchAuditError(null);
                                           setSecBatchRejectReason('');
                                           setSecBatchAuditModal({ batch, decision: 'approve' });
                                         }}
-                                        className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer"
+                                        className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-400 text-white font-bold cursor-pointer disabled:cursor-not-allowed"
                                       >
                                         通过（进初赛）
                                       </button>
                                       <button
                                         type="button"
+                                        disabled={!(activeConfig.enablePrelimReview ?? true)}
+                                        title={
+                                          !(activeConfig.enablePrelimReview ?? true)
+                                            ? '初赛评审开关已关闭，仅可查看详情'
+                                            : undefined
+                                        }
                                         onClick={() => {
+                                          if (!(activeConfig.enablePrelimReview ?? true)) return;
                                           setSecBatchAuditError(null);
                                           setSecBatchRejectReason('');
                                           setSecBatchAuditModal({ batch, decision: 'reject' });
                                         }}
-                                        className="px-2.5 py-1 rounded-lg bg-red-50 hover:bg-red-100 border border-red-200 text-red-600 font-bold cursor-pointer"
+                                        className="px-2.5 py-1 rounded-lg bg-red-50 hover:bg-red-100 border border-red-200 text-red-600 disabled:bg-slate-100 disabled:border-slate-200 disabled:text-slate-400 font-bold cursor-pointer disabled:cursor-not-allowed"
                                       >
                                         驳回
                                       </button>
@@ -5625,6 +5770,15 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
              ================================================================== */}
           {adminRole !== 'school_admin' && activeWorkbenchTab === 'prelim_final' && (
             <div className="space-y-4">
+              {!(activeConfig.enablePrelimReview ?? true) && (
+                <div className="px-4 py-3 rounded-2xl bg-slate-100 border border-slate-300 flex items-center gap-2.5 text-xs text-slate-700">
+                  <Lock className="w-4 h-4 text-slate-600 shrink-0" />
+                  <span>
+                    <strong className="text-slate-900">初赛评审开关已关闭：</strong>
+                    当前「晋级名单复核」、「初赛评审与选拔」及「最终决赛名单」所有通过、驳回、分配评审专家、申报决赛名单、修改分配详情及移除晋级决赛队伍操作均已锁定禁用，仅支持查看详情。
+                  </span>
+                </div>
+              )}
               {/* 筛选栏 */}
               <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-2xs grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
                 <div>
@@ -5753,17 +5907,26 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                 <div className="flex flex-wrap items-center gap-2.5 text-xs">
                   {!(activeConfig.enablePrelimReview ?? true) && (
                     <span className="text-red-600 font-bold">
-                      初赛评审开关已关闭，暂不可分配初赛专家或开展初赛评审
+                      初赛评审开关已关闭，暂不可分配初赛专家、修改分配详情或申报决赛名单
                     </span>
                   )}
 
                   <button
                     type="button"
-                    disabled={prelimTeams.length === 0}
+                    disabled={!(activeConfig.enablePrelimReview ?? true) || prelimTeams.length === 0}
+                    title={
+                      !(activeConfig.enablePrelimReview ?? true)
+                        ? '初赛评审开关处于关闭状态，无法申报决赛名单'
+                        : undefined
+                    }
                     onClick={handleOpenGenerateFinalists}
-                    className="px-4 py-2 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] disabled:bg-slate-200 disabled:text-slate-400 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
+                    className="px-4 py-2 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] disabled:bg-slate-200 disabled:text-slate-400 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed shadow-xs"
                   >
-                    <Award className="w-4 h-4" />
+                    {!(activeConfig.enablePrelimReview ?? true) ? (
+                      <Lock className="w-4 h-4" />
+                    ) : (
+                      <Award className="w-4 h-4" />
+                    )}
                     <span>申报决赛名单</span>
                   </button>
                 </div>
@@ -5938,6 +6101,15 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
              ================================================================== */}
           {adminRole !== 'school_admin' && activeWorkbenchTab === 'final_roster' && (
             <div className="space-y-4">
+              {!(activeConfig.enablePrelimReview ?? true) && (
+                <div className="px-4 py-3 rounded-2xl bg-slate-100 border border-slate-300 flex items-center gap-2.5 text-xs text-slate-700">
+                  <Lock className="w-4 h-4 text-slate-600 shrink-0" />
+                  <span>
+                    <strong className="text-slate-900">初赛评审开关已关闭：</strong>
+                    当前「晋级名单复核」、「初赛评审与选拔」及「最终决赛名单」所有通过、驳回、分配评审专家、申报决赛名单、修改分配详情及移除晋级决赛队伍操作均已锁定禁用，仅支持查看详情与导出名单。
+                  </span>
+                </div>
+              )}
               {/* 顶部：晋级决赛作品修改截止时间配置（仅超级管理员与秘书处管理员可操作） */}
               {(() => {
                 const canConfigureFinalDeadline =
@@ -6134,11 +6306,26 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
 
                     <button
                       type="button"
-                      disabled={selectedFinalistIds.length === 0}
-                      onClick={() => setConfirmRemoveFinalistsModal(true)}
+                      disabled={
+                        !(activeConfig.enablePrelimReview ?? true) ||
+                        selectedFinalistIds.length === 0
+                      }
+                      title={
+                        !(activeConfig.enablePrelimReview ?? true)
+                          ? '初赛评审开关处于关闭状态，无法移除晋级决赛队伍'
+                          : undefined
+                      }
+                      onClick={() => {
+                        if (!(activeConfig.enablePrelimReview ?? true)) return;
+                        setConfirmRemoveFinalistsModal(true);
+                      }}
                       className="px-4 py-2 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 disabled:bg-slate-100 disabled:border-slate-200 disabled:text-slate-400 text-red-700 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed transition-colors"
                     >
-                      <Trash2 className="w-4 h-4" />
+                      {!(activeConfig.enablePrelimReview ?? true) ? (
+                        <Lock className="w-4 h-4" />
+                      ) : (
+                        <Trash2 className="w-4 h-4" />
+                      )}
                       <span>
                         移除
                         {selectedFinalistIds.length > 0
@@ -6329,25 +6516,6 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                                   >
                                     查看
                                   </button>
-                                  {(adminRole === 'super_admin' ||
-                                    adminRole === 'secretariat_admin') && (
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setEditingWorkTeam({
-                                          ...team,
-                                          members: team.members.map((m) => ({ ...m })),
-                                          attachments: team.attachments.map((a) => ({ ...a })),
-                                        });
-                                        setWorkEditError(null);
-                                        setNewWorkMemberKw('');
-                                      }}
-                                      className="px-3 py-1.5 rounded-lg border border-sky-200 bg-sky-50 hover:bg-[#0284C7] text-[#0284C7] hover:text-white font-bold inline-flex items-center gap-1 cursor-pointer transition-colors"
-                                    >
-                                      <Edit3 className="w-3.5 h-3.5" />
-                                      <span>编辑</span>
-                                    </button>
-                                  )}
                                 </div>
                               </td>
                             </tr>
@@ -6541,79 +6709,57 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                       </div>
                     )}
 
-                  {hasTargetSchoolScores ? (
-                    <div className="p-3 rounded-xl bg-sky-50 border border-sky-200 flex flex-wrap items-center justify-between gap-3">
-                      <span className="font-bold text-[#0369A1]">
-                        检测到校赛评分结果，已按分数由高到低排序（未完成评分与未分配排后，按比例向上取整且每赛道至少 1 队）：
-                      </span>
-                      <div className="inline-flex bg-white p-1 rounded-lg border border-sky-200">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setPromoSelectMode('auto');
-                            setPromoCheckedIds(
-                              computeGroupedAutoSelectedIds(
-                                promoEligiblePool,
-                                'school',
-                                getSchoolStagePoolKey,
-                                ['自由作品赛', '命题挑战赛'],
-                                activeConfig.schoolPromoMode,
-                                activeConfig.schoolPromoValue
-                              )
-                            );
-                            setPromoLeftCheckedIds([]);
-                            setPromoLeftPage(1);
-                          }}
-                          className={`px-3 py-1 rounded-md font-bold cursor-pointer ${
-                            promoSelectMode === 'auto'
-                              ? 'bg-[#0284C7] text-white'
-                              : 'text-slate-600'
-                          }`}
-                        >
-                          按得分自动选入（
-                          {activeConfig.schoolPromoMode === 'ratio'
-                            ? `前 ${activeConfig.schoolPromoValue}%`
-                            : `最多 ${activeConfig.schoolPromoValue} 队`}
-                          ）
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setPromoSelectMode('manual')}
-                          className={`px-3 py-1 rounded-md font-bold cursor-pointer ${
-                            promoSelectMode === 'manual'
-                              ? 'bg-[#0284C7] text-white'
-                              : 'text-slate-600'
-                          }`}
-                        >
-                          手动调序
-                        </button>
-                      </div>
+                  <div className="p-3 rounded-xl bg-sky-50 border border-sky-200 flex flex-wrap items-center justify-between gap-3">
+                    <span className="font-bold text-[#0369A1]">
+                      {hasTargetSchoolScores
+                        ? '检测到校赛评分结果，已按分数由高到低排序（未完成评分与未分配排后，按比例向上取整且每赛道至少 1 队）：'
+                        : '当前暂无校赛打分记录，已按默认排序自动选入全部待选队伍，您可直接补充证明材料或切换手动调序：'}
+                    </span>
+                    <div className="inline-flex bg-white p-1 rounded-lg border border-sky-200">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPromoSelectMode('auto');
+                          setPromoCheckedIds(
+                            hasTargetSchoolScores
+                              ? computeGroupedAutoSelectedIds(
+                                  promoEligiblePool,
+                                  'school',
+                                  getSchoolStagePoolKey,
+                                  ['自由作品赛', '命题挑战赛'],
+                                  activeConfig.schoolPromoMode,
+                                  activeConfig.schoolPromoValue
+                                )
+                              : promoEligiblePool.map((t) => t.id)
+                          );
+                          setPromoLeftCheckedIds([]);
+                          setPromoLeftPage(1);
+                        }}
+                        className={`px-3 py-1 rounded-md font-bold cursor-pointer ${
+                          promoSelectMode === 'auto'
+                            ? 'bg-[#0284C7] text-white'
+                            : 'text-slate-600'
+                        }`}
+                      >
+                        按得分自动选入（
+                        {activeConfig.schoolPromoMode === 'ratio'
+                          ? `前 ${activeConfig.schoolPromoValue}%`
+                          : `最多 ${activeConfig.schoolPromoValue} 队`}
+                        ）
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPromoSelectMode('manual')}
+                        className={`px-3 py-1 rounded-md font-bold cursor-pointer ${
+                          promoSelectMode === 'manual'
+                            ? 'bg-[#0284C7] text-white'
+                            : 'text-slate-600'
+                        }`}
+                      >
+                        手动调序
+                      </button>
                     </div>
-                  ) : (
-                    <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 flex flex-wrap items-center justify-between gap-2 text-amber-800 font-semibold">
-                      <span>
-                        当前暂无校赛打分记录（或未开启校内评审），校赛得分仅作推荐参考，您可直接将未分配/未评分队伍选入右侧并指定组内排名。
-                      </span>
-                      {leftPoolTeamsAll.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setPromoSelectMode('manual');
-                            setPromoCheckedIds((prev) => [
-                              ...prev,
-                              ...leftPoolTeamsAll
-                                .map((t) => t.id)
-                                .filter((id) => !prev.includes(id)),
-                            ]);
-                            setPromoLeftCheckedIds([]);
-                          }}
-                          className="px-3 py-1.5 rounded-lg bg-white border border-amber-300 text-amber-900 hover:bg-amber-100 font-bold cursor-pointer shrink-0"
-                        >
-                          一键选入全部待选队伍 ({leftPoolTeamsAll.length})
-                        </button>
-                      )}
-                    </div>
-                  )}
+                  </div>
 
                   {/* 左右双栏穿梭区 */}
                   <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
@@ -7516,27 +7662,41 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                     <div className="flex items-center gap-2.5">
                       <button
                         type="button"
+                        disabled={!(activeConfig.enablePrelimReview ?? true)}
+                        title={
+                          !(activeConfig.enablePrelimReview ?? true)
+                            ? '初赛评审开关处于关闭状态，仅可查看详情'
+                            : undefined
+                        }
                         onClick={() => {
+                          if (!(activeConfig.enablePrelimReview ?? true)) return;
                           const target = viewingBatchModal;
                           setViewingBatchModal(null);
                           setSecBatchAuditError(null);
                           setSecBatchRejectReason('');
                           setSecBatchAuditModal({ batch: target, decision: 'reject' });
                         }}
-                        className="px-4 py-2 rounded-xl bg-red-50 hover:bg-red-100 border border-red-200 text-red-600 text-xs font-bold cursor-pointer"
+                        className="px-4 py-2 rounded-xl bg-red-50 hover:bg-red-100 border border-red-200 text-red-600 disabled:bg-slate-100 disabled:border-slate-200 disabled:text-slate-400 text-xs font-bold cursor-pointer disabled:cursor-not-allowed"
                       >
                         驳回名单
                       </button>
                       <button
                         type="button"
+                        disabled={!(activeConfig.enablePrelimReview ?? true)}
+                        title={
+                          !(activeConfig.enablePrelimReview ?? true)
+                            ? '初赛评审开关处于关闭状态，仅可查看详情'
+                            : undefined
+                        }
                         onClick={() => {
+                          if (!(activeConfig.enablePrelimReview ?? true)) return;
                           const target = viewingBatchModal;
                           setViewingBatchModal(null);
                           setSecBatchAuditError(null);
                           setSecBatchRejectReason('');
                           setSecBatchAuditModal({ batch: target, decision: 'approve' });
                         }}
-                        className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold cursor-pointer shadow-xs"
+                        className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-400 text-white text-xs font-extrabold cursor-pointer disabled:cursor-not-allowed shadow-xs"
                       >
                         通过（进初赛）
                       </button>
@@ -7579,6 +7739,11 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
             activeConfig={activeConfig}
             expertCertRecords={expertCertRecords}
             isFinalistListPublished={isFinalistListPublished}
+            isStageReviewEnabled={
+              detailModalState.stage === 'school'
+                ? Boolean(activeConfig.enableSchoolReview)
+                : activeConfig.enablePrelimReview ?? true
+            }
             adminName={adminName}
             adminInstitutionName={adminInstitutionName}
             onClose={() => setDetailModalState(null)}

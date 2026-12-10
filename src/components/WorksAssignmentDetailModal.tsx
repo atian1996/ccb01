@@ -39,6 +39,7 @@ interface WorksAssignmentDetailModalProps {
   activeConfig: WorksRegistrationConfig;
   expertCertRecords: ExpertCertApplicationRecord[];
   isFinalistListPublished: boolean;
+  isStageReviewEnabled?: boolean;
   adminName: string;
   adminInstitutionName: string;
   onClose: () => void;
@@ -67,6 +68,7 @@ export const WorksAssignmentDetailModal: React.FC<WorksAssignmentDetailModalProp
   activeConfig,
   expertCertRecords,
   isFinalistListPublished,
+  isStageReviewEnabled = true,
   adminName,
   onClose,
   onUpdateTeamExperts,
@@ -97,6 +99,8 @@ export const WorksAssignmentDetailModal: React.FC<WorksAssignmentDetailModalProp
   const isScoreDiffWarn = summary.scoredCount >= 2 && summary.scoreDiff > threshold;
   const assignedIdSet = new Set(records.map((r) => r.expertId));
   const isFrozen = isFinalistListPublished || team.status === 'finalist' || team.status === 'eliminated';
+  const isSwitchLocked = !isStageReviewEnabled;
+  const isReadOnly = isFrozen || isSwitchLocked;
 
   // 构建可选候选专家列表（自动过滤已分配给该作品的专家；校赛严格限定本校专家）
   const candidateExperts = allPoolExperts
@@ -132,7 +136,7 @@ export const WorksAssignmentDetailModal: React.FC<WorksAssignmentDetailModalProp
     });
 
   const openAddModal = (isArbitration = false) => {
-    if (isFrozen) return;
+    if (isReadOnly) return;
     setPickerSearch('');
     setSelectedNewExpertId('');
     setActionReason(
@@ -145,13 +149,13 @@ export const WorksAssignmentDetailModal: React.FC<WorksAssignmentDetailModalProp
   };
 
   const openVoidModal = (targetRecord: WorksExpertScoreRecord) => {
-    if (isFrozen || targetRecord.isVoided) return;
+    if (isReadOnly || targetRecord.isVoided) return;
     setActionReason('专家评分存在异常偏差，作废该专家评分');
     setSubAction({ type: 'void', targetRecord });
   };
 
   const openRemoveModal = (targetRecord: WorksExpertScoreRecord) => {
-    if (isFrozen || targetRecord.isVoided) return;
+    if (isReadOnly || targetRecord.isVoided) return;
     setActionReason('调整评审任务负荷，移除该待评专家');
     setSubAction({ type: 'remove', targetRecord });
   };
@@ -170,7 +174,7 @@ export const WorksAssignmentDetailModal: React.FC<WorksAssignmentDetailModalProp
 
   // 确认作废评分（保留原专家分配记录且整行置灰展示，不计入总分，不再弹窗提示重新分配专家）
   const handleConfirmVoidScore = () => {
-    if (!subAction || subAction.type !== 'void') return;
+    if (isReadOnly || !subAction || subAction.type !== 'void') return;
     const oldRec = subAction.targetRecord;
     const reason = actionReason.trim() || '管理员作废该专家评分';
     const voidedAt = '2026-10-28 17:30:00';
@@ -204,7 +208,7 @@ export const WorksAssignmentDetailModal: React.FC<WorksAssignmentDetailModalProp
 
   // 确认增派 / 添加专家
   const handleConfirmAddExtra = () => {
-    if (!subAction || subAction.type !== 'add') return;
+    if (isReadOnly || !subAction || subAction.type !== 'add') return;
     const chosen = allPoolExperts.find((e) => e.id === selectedNewExpertId);
     if (!chosen) {
       setPickerError('请先选择一位要增派的专家。');
@@ -253,7 +257,7 @@ export const WorksAssignmentDetailModal: React.FC<WorksAssignmentDetailModalProp
 
   // 确认移除待评专家
   const handleConfirmRemovePending = () => {
-    if (!subAction || subAction.type !== 'remove') return;
+    if (isReadOnly || !subAction || subAction.type !== 'remove') return;
     const oldRec = subAction.targetRecord;
     const reason = actionReason.trim() || '管理员移除待评专家';
     const nextRecords = records.filter((r) => r.expertId !== oldRec.expertId);
@@ -278,7 +282,7 @@ export const WorksAssignmentDetailModal: React.FC<WorksAssignmentDetailModalProp
         {/* 弹窗头部 */}
         <div
           className={`px-6 py-4 text-white flex items-center justify-between shrink-0 ${
-            isFrozen
+            isReadOnly
               ? 'bg-gradient-to-r from-slate-700 to-slate-800'
               : isScoreDiffWarn
               ? 'bg-gradient-to-r from-red-600 to-rose-600'
@@ -291,10 +295,14 @@ export const WorksAssignmentDetailModal: React.FC<WorksAssignmentDetailModalProp
                 {stage === 'school' ? '校赛评审分配详情' : '初赛评审分配详情'}
               </span>
               <span>{team.university}</span>
-              {isFrozen && (
+              {isReadOnly && (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-400/20 border border-amber-300/40 text-amber-100 font-bold">
                   <Lock className="w-3 h-3" />
-                  <span>决赛名单已发布 · 已冻结锁定</span>
+                  <span>
+                    {isFrozen
+                      ? '决赛名单已发布 · 已冻结锁定'
+                      : `${stage === 'school' ? '校内评审开关已关闭' : '初赛评审开关已关闭'} · 仅可查看`}
+                  </span>
                 </span>
               )}
             </div>
@@ -313,8 +321,8 @@ export const WorksAssignmentDetailModal: React.FC<WorksAssignmentDetailModalProp
 
         {/* 主体滚动区 */}
         <div className="p-6 space-y-5 overflow-y-auto flex-1 text-xs">
-          {/* 名单冻结锁死提示条 */}
-          {isFrozen && (
+          {/* 名单冻结或评审开关关闭锁死提示条 */}
+          {isFrozen ? (
             <div className="p-4 rounded-xl bg-slate-100 border border-slate-300 text-slate-700 flex items-start gap-3">
               <Lock className="w-5 h-5 text-slate-600 shrink-0 mt-0.5" />
               <div>
@@ -326,7 +334,19 @@ export const WorksAssignmentDetailModal: React.FC<WorksAssignmentDetailModalProp
                 </p>
               </div>
             </div>
-          )}
+          ) : isSwitchLocked ? (
+            <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 flex items-start gap-3">
+              <Lock className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+              <div>
+                <div className="font-extrabold text-amber-950">
+                  {stage === 'school' ? '校内评审开关处于关闭状态' : '初赛评审开关处于关闭状态'}（仅支持查看详情）
+                </div>
+                <p className="mt-0.5 text-amber-800 leading-relaxed">
+                  当前阶段评审开关未开启，所有添加/增派专家、作废评分、移除待评专家等修改操作均已锁定禁用，仅支持只读查阅专家分配与历史评分明细。
+                </p>
+              </div>
+            </div>
+          ) : null}
 
           {/* ==================== 第一部分：顶部概况与提醒区 ==================== */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
@@ -475,7 +495,7 @@ export const WorksAssignmentDetailModal: React.FC<WorksAssignmentDetailModalProp
 
               <button
                 type="button"
-                disabled={isFrozen}
+                disabled={isReadOnly}
                 onClick={() => openAddModal(true)}
                 className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 disabled:bg-slate-300 disabled:text-slate-500 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shrink-0 shadow-xs cursor-pointer disabled:cursor-not-allowed"
               >
@@ -497,7 +517,7 @@ export const WorksAssignmentDetailModal: React.FC<WorksAssignmentDetailModalProp
                 </span>
               </div>
               <div className="flex items-center gap-2">
-                {!isFrozen &&
+                {!isReadOnly &&
                   onSimulateScore &&
                   records.some((r) => !r.isVoided && r.status === 'pending') && (
                     <button
@@ -511,7 +531,7 @@ export const WorksAssignmentDetailModal: React.FC<WorksAssignmentDetailModalProp
                   )}
                 <button
                   type="button"
-                  disabled={isFrozen}
+                  disabled={isReadOnly}
                   onClick={() => openAddModal(false)}
                   className="px-3.5 py-1.5 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] disabled:bg-slate-200 disabled:text-slate-400 text-white font-extrabold inline-flex items-center gap-1 cursor-pointer disabled:cursor-not-allowed"
                 >
@@ -535,7 +555,9 @@ export const WorksAssignmentDetailModal: React.FC<WorksAssignmentDetailModalProp
                   {records.length === 0 ? (
                     <tr>
                       <td colSpan={4} className="py-10 text-center text-slate-400">
-                        当前作品尚未分配评审专家，请点击右上角【+ 添加专家】或返回列表点击【分配评审专家】。
+                        {isReadOnly
+                          ? '当前作品尚未分配评审专家（当前处于只读锁定状态，暂不可修改分配详情）。'
+                          : '当前作品尚未分配评审专家，请点击右上角【+ 添加专家】或返回列表点击【分配评审专家】。'}
                       </td>
                     </tr>
                   ) : (
@@ -682,7 +704,7 @@ export const WorksAssignmentDetailModal: React.FC<WorksAssignmentDetailModalProp
                                 ) : isScored ? (
                                   <button
                                     type="button"
-                                    disabled={isFrozen}
+                                    disabled={isReadOnly}
                                     onClick={() => openVoidModal(rec)}
                                     className="px-2.5 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 border border-red-200 text-red-600 disabled:bg-slate-100 disabled:border-slate-200 disabled:text-slate-400 font-bold inline-flex items-center gap-1 cursor-pointer disabled:cursor-not-allowed"
                                   >
@@ -692,9 +714,9 @@ export const WorksAssignmentDetailModal: React.FC<WorksAssignmentDetailModalProp
                                 ) : (
                                   <button
                                     type="button"
-                                    disabled={isFrozen}
+                                    disabled={isReadOnly}
                                     onClick={() => openRemoveModal(rec)}
-                                    className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-red-50 border border-slate-200 hover:border-red-200 text-slate-700 hover:text-red-600 disabled:bg-slate-100 disabled:text-slate-400 font-bold inline-flex items-center gap-1 cursor-pointer disabled:cursor-not-allowed"
+                                    className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-red-50 border border-slate-200 hover:border-red-200 text-slate-700 hover:text-red-600 disabled:bg-slate-100 disabled:border-slate-200 disabled:text-slate-400 font-bold inline-flex items-center gap-1 cursor-pointer disabled:cursor-not-allowed"
                                   >
                                     <Trash2 className="w-3 h-3" />
                                     <span>移除</span>

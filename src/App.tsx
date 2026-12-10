@@ -43,7 +43,6 @@ import {
   COMPETITION_TRACKS,
   NOTICE_ITEMS,
   NEWS_ITEMS,
-  MOMENT_CATEGORIES,
   MOMENT_ITEMS,
   FAQ_ITEMS,
   CERTIFICATE_RECORDS,
@@ -60,7 +59,6 @@ import {
   getCompetitionStatusLabel,
   type CompetitionTrack,
   type NoticeItem,
-  type MomentCategory,
   type CertificateRecord,
   type RegistrationSubmission,
   type LeadershipOrg,
@@ -70,7 +68,6 @@ import {
 import {
   TrackCoverIllustration,
   FeaturedNewsIllustration,
-  MomentCardVisual,
   CertificateTrophyIllustration,
   UniversityCrest,
 } from './components/VisualArtwork';
@@ -220,26 +217,7 @@ export default function App() {
   );
 
   const handleOpenPastReview = (review: PastReviewItem) => {
-    const rawLink = (review.linkUrl || '').trim();
-    if (rawLink.startsWith('excellent-works:')) {
-      const targetYear = rawLink.replace('excellent-works:', '').trim() || 'all';
-      setExcellentWorkYearFilter(targetYear);
-      setSelectedExcellentWorkId(null);
-      setCurrentView('excellent-works');
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-      return;
-    }
-    if (rawLink === '/moments' || rawLink === 'moments') {
-      setCurrentView('moments');
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-      return;
-    }
-    if (rawLink === '/news' || rawLink === 'news') {
-      setCurrentView('news');
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-      return;
-    }
-    // 默认跳转至对应届次的优秀作品典藏回顾页
+    // 跳转至对应届次的优秀作品典藏回顾页
     const hasYearWorks = excellentWorks.some(
       (w) => w.publishStatus === 'published' && w.year === review.year
     );
@@ -829,42 +807,24 @@ export default function App() {
     return () => clearInterval(timer);
   }, [bannerPaused, activeHomeBanners.length]);
 
-  // --- Module 4: Moments Carousel & Category Tab State（联动后台内容管理 -> 赛事动态已发布数据，默认展示进展报道） ---
-  const [activeMomentTab, setActiveMomentTab] = useState<MomentCategory>('进展报道');
-  const [momentStartIndex, setMomentStartIndex] = useState(0);
-
+  // --- Module 4: 首页赛事动态（与赛事动态页排序一致：置顶优先、发布时间倒序，仅展示前 5 条） ---
   const publishedHomeMoments = useMemo(() => {
-    const variantPool: Array<
-      'arena' | 'defense' | 'hackathon' | 'team' | 'expert' | 'behind' | 'award' | 'interview'
-    > = ['arena', 'defense', 'hackathon', 'team', 'expert', 'behind', 'award', 'interview'];
-    const sorted = [...allFrontendMoments]
-      .filter((m) => m.publishStatus === 'published')
-      .sort((a, b) => Number(Boolean(b.isPinned)) - Number(Boolean(a.isPinned)));
-    return sorted.map((m, idx) => {
-      const staticMatch = MOMENT_ITEMS.find((sm) => sm.id === m.id);
-      return {
+    const pub = managedMoments.filter((m) => m.publishStatus === 'published');
+    return [...pub]
+      .sort((a, b) => {
+        if (a.isPinned !== b.isPinned) return a.isPinned ? -1 : 1;
+        return b.publishTime.localeCompare(a.publishTime);
+      })
+      .slice(0, 5)
+      .map((m) => ({
         id: m.id,
         title: m.title,
-        category: m.category,
-        mediaType: m.mediaType,
+        coverImage: m.coverImage,
+        isPinned: Boolean(m.isPinned),
+        hasVideo: Boolean(m.videoUrl || m.mediaType === 'video'),
         date: m.publishTime.split(' ')[0] || m.publishTime,
-        visualVariant: staticMatch?.visualVariant || variantPool[idx % variantPool.length],
-      };
-    });
-  }, [allFrontendMoments]);
-
-  const orderedMoments = useMemo(() => {
-    const primary = publishedHomeMoments.filter((m) => m.category === activeMomentTab);
-    const others = publishedHomeMoments.filter((m) => m.category !== activeMomentTab).slice(0, 4);
-    return [...primary, ...others];
-  }, [activeMomentTab, publishedHomeMoments]);
-
-  const handleMomentTabChange = (cat: MomentCategory) => {
-    setActiveMomentTab(cat);
-    setMomentStartIndex(0);
-  };
-
-  const maxMomentStartIndex = Math.max(0, orderedMoments.length - 5);
+      }));
+  }, [managedMoments]);
 
   // --- Module 5: FAQ Accordion & Certificate Query State ---
   const [openFaqId, setOpenFaqId] = useState<string>('');
@@ -3452,39 +3412,18 @@ export default function App() {
               </div>
             </section>
 
-            {/* 模块四：赛事动态（参考 aicomp.cn 胶囊分类切换 + .newsLink 磨砂白边卡片阵列） */}
+            {/* 模块四：赛事动态（与赛事动态页排序一致，展示前 5 条最新动态） */}
             <section
               id="moments-section"
               className="scroll-mt-20 aic-card p-6 sm:p-7"
             >
               {/* 卡片头部 */}
-              <div className="relative flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 mb-6 border-b border-blue-100/70">
+              <div className="relative flex items-center justify-between gap-3 pb-4 mb-6 border-b border-blue-100/70">
                 <div className="flex items-center gap-2.5">
                   <div className="w-8 h-8 rounded-lg bg-[#165CCC]/10 text-[#165CCC] flex items-center justify-center">
                     <Film className="w-4 h-4" />
                   </div>
                   <h2 className="text-lg sm:text-xl font-extrabold text-[#232A65] tracking-tight">赛事动态</h2>
-                </div>
-
-                {/* 居中分类切换 Tab：采用 aicomp.cn 的 .sort-list 磨砂胶囊切换栏 */}
-                <div className="aic-sort-list">
-                  {(['进展报道', '团队风采', '赛事花絮', '专家观点'] as const).map(
-                    (cat) => {
-                      const active = activeMomentTab === cat;
-                      return (
-                        <button
-                          key={cat}
-                          type="button"
-                          onClick={() => handleMomentTabChange(cat)}
-                          className={`aic-sort-item !py-1.5 !px-4 !text-xs sm:!text-sm ${
-                            active ? 'aic-sort-item-active' : ''
-                          }`}
-                        >
-                          {cat}
-                        </button>
-                      );
-                    }
-                  )}
                 </div>
 
                 <button
@@ -3494,7 +3433,7 @@ export default function App() {
                     setCurrentView('moments');
                     window.scrollTo({ top: 0, behavior: 'smooth' });
                   }}
-                  className="px-3.5 py-1 rounded-full bg-white/80 hover:bg-[#165CCC] text-xs font-semibold text-[#232A65]/75 hover:text-white border border-blue-100/80 flex items-center gap-0.5 transition-all cursor-pointer self-end sm:self-auto"
+                  className="px-3.5 py-1 rounded-full bg-white/80 hover:bg-[#165CCC] text-xs font-semibold text-[#232A65]/75 hover:text-white border border-blue-100/80 flex items-center gap-0.5 transition-all cursor-pointer"
                 >
                   <span>更多动态</span>
                   <ChevronRight className="w-3.5 h-3.5" />
@@ -3502,70 +3441,44 @@ export default function App() {
                 <span className="absolute bottom-0 left-0 w-24 h-[2.5px] bg-gradient-to-r from-[#165CCC] to-[#84AFFF] rounded-full" />
               </div>
 
-              {/* 横向卡片轮播区（左右箭头 + 5列卡片） */}
-              <div className="relative flex items-center gap-3">
-                <button
-                  type="button"
-                  onClick={() => setMomentStartIndex((prev) => Math.max(0, prev - 1))}
-                  disabled={momentStartIndex === 0}
-                  aria-label="向左滚动动态卡片"
-                  className={`hidden md:flex w-8 h-8 rounded-full items-center justify-center shrink-0 transition-colors ${
-                    momentStartIndex === 0
-                      ? 'text-slate-300 cursor-not-allowed'
-                      : 'text-slate-500 hover:text-[#1664FF] hover:bg-blue-50 cursor-pointer'
-                  }`}
-                >
-                  <ChevronLeft className="w-5 h-5" />
-                </button>
-
-                <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
-                  {orderedMoments.slice(momentStartIndex, momentStartIndex + 5).map((moment) => (
-                    <div
-                      key={moment.id}
-                      onClick={() => {
-                        setInitialSelectedMomentId(moment.id);
-                        setCurrentView('moment-detail');
-                        window.scrollTo({ top: 0, behavior: 'smooth' });
-                      }}
-                      className="group cursor-pointer flex flex-col"
-                    >
-                      <div className="relative overflow-hidden rounded-lg mb-2.5 group-hover:shadow-md transition-shadow">
-                        <MomentCardVisual
-                          variant={moment.visualVariant}
-                          category={moment.category}
-                        />
-                        {moment.mediaType === 'video' && (
-                          <div className="absolute inset-0 bg-slate-950/15 group-hover:bg-slate-950/5 transition-colors flex items-center justify-center">
-                            <div className="w-9 h-9 rounded-full bg-white/90 group-hover:bg-[#1664FF] text-[#1664FF] group-hover:text-white shadow-sm flex items-center justify-center transition-all duration-200">
-                              <Play className="w-4 h-4 ml-0.5 fill-current" />
-                            </div>
+              {/* 5 列动态卡片阵列 */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
+                {publishedHomeMoments.map((moment) => (
+                  <div
+                    key={moment.id}
+                    onClick={() => {
+                      setInitialSelectedMomentId(moment.id);
+                      setCurrentView('moment-detail');
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }}
+                    className="group cursor-pointer flex flex-col"
+                  >
+                    <div className="relative aspect-video overflow-hidden rounded-lg mb-2.5 bg-slate-100 group-hover:shadow-md transition-shadow">
+                      <img
+                        src={moment.coverImage}
+                        alt={moment.title}
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                      />
+                      {moment.isPinned && (
+                        <span className="absolute top-2 left-2 px-2 py-0.5 rounded bg-amber-500 text-white text-[11px] font-bold shadow-xs">
+                          置顶
+                        </span>
+                      )}
+                      {moment.hasVideo && (
+                        <div className="absolute inset-0 bg-slate-950/15 group-hover:bg-slate-950/5 transition-colors flex items-center justify-center">
+                          <div className="w-9 h-9 rounded-full bg-white/90 group-hover:bg-[#1664FF] text-[#1664FF] group-hover:text-white shadow-sm flex items-center justify-center transition-all duration-200">
+                            <Play className="w-4 h-4 ml-0.5 fill-current" />
                           </div>
-                        )}
-                      </div>
-
-                      <h3 className="text-sm font-bold text-slate-900 group-hover:text-[#1664FF] transition-colors truncate mb-1">
-                        {moment.title}
-                      </h3>
-                      <div className="text-xs text-slate-400 font-mono-num">{moment.date}</div>
+                        </div>
+                      )}
                     </div>
-                  ))}
-                </div>
 
-                <button
-                  type="button"
-                  onClick={() =>
-                    setMomentStartIndex((prev) => Math.min(maxMomentStartIndex, prev + 1))
-                  }
-                  disabled={momentStartIndex >= maxMomentStartIndex}
-                  aria-label="向右滚动动态卡片"
-                  className={`hidden md:flex w-8 h-8 rounded-full items-center justify-center shrink-0 transition-colors ${
-                    momentStartIndex >= maxMomentStartIndex
-                      ? 'text-slate-300 cursor-not-allowed'
-                      : 'text-slate-500 hover:text-[#1664FF] hover:bg-blue-50 cursor-pointer'
-                  }`}
-                >
-                  <ChevronRight className="w-5 h-5" />
-                </button>
+                    <h3 className="text-sm font-bold text-slate-900 group-hover:text-[#1664FF] transition-colors truncate mb-1">
+                      {moment.title}
+                    </h3>
+                    <div className="text-xs text-slate-400 font-mono-num">{moment.date}</div>
+                  </div>
+                ))}
               </div>
             </section>
 
