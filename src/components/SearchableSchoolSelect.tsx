@@ -60,9 +60,7 @@ export const SearchableSchoolSelect: React.FC<SearchableSchoolSelectProps> = ({
   }, [options, query]);
 
   const displayLabel =
-    value === 'all' || !value
-      ? allLabel || placeholder
-      : value;
+    value === 'all' ? allLabel || placeholder : !value ? placeholder : value;
 
   return (
     <div ref={containerRef} className={`relative ${className}`}>

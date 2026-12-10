@@ -9,7 +9,6 @@ import {
   Lock,
   MessageSquare,
   Plus,
-  RefreshCw,
   Search,
   ShieldAlert,
   Sparkles,
@@ -56,7 +55,6 @@ interface WorksAssignmentDetailModalProps {
 
 type SubActionState =
   | null
-  | { type: 'replace'; targetRecord: WorksExpertScoreRecord; fromVoid?: boolean; presetReason?: string }
   | { type: 'void'; targetRecord: WorksExpertScoreRecord }
   | { type: 'add' }
   | { type: 'remove'; targetRecord: WorksExpertScoreRecord };
@@ -133,24 +131,6 @@ export const WorksAssignmentDetailModal: React.FC<WorksAssignmentDetailModalProp
       return a.existingTaskCount - b.existingTaskCount;
     });
 
-  const openReplaceModal = (
-    targetRecord: WorksExpertScoreRecord,
-    fromVoid = false,
-    presetReason = ''
-  ) => {
-    if (isFrozen) return;
-    setPickerSearch('');
-    setSelectedNewExpertId('');
-    setActionReason(
-      presetReason ||
-        (fromVoid
-          ? `作废原专家(${targetRecord.expertName})评分并更换新专家重评`
-          : `更换原专家(${targetRecord.expertName})`)
-    );
-    setPickerError(null);
-    setSubAction({ type: 'replace', targetRecord, fromVoid, presetReason });
-  };
-
   const openAddModal = (isArbitration = false) => {
     if (isFrozen) return;
     setPickerSearch('');
@@ -165,13 +145,13 @@ export const WorksAssignmentDetailModal: React.FC<WorksAssignmentDetailModalProp
   };
 
   const openVoidModal = (targetRecord: WorksExpertScoreRecord) => {
-    if (isFrozen) return;
-    setActionReason('专家评分存在异常偏差，申请作废评分');
+    if (isFrozen || targetRecord.isVoided) return;
+    setActionReason('专家评分存在异常偏差，作废该专家评分');
     setSubAction({ type: 'void', targetRecord });
   };
 
   const openRemoveModal = (targetRecord: WorksExpertScoreRecord) => {
-    if (isFrozen) return;
+    if (isFrozen || targetRecord.isVoided) return;
     setActionReason('调整评审任务负荷，移除该待评专家');
     setSubAction({ type: 'remove', targetRecord });
   };
@@ -188,79 +168,19 @@ export const WorksAssignmentDetailModal: React.FC<WorksAssignmentDetailModalProp
     });
   };
 
-  // 确认更换专家（支持普通更换 & 作废并更换）
-  const handleConfirmReplace = () => {
-    if (!subAction || subAction.type !== 'replace') return;
-    const chosen: UnifiedPoolExpert | undefined = allPoolExperts.find(
-      (e) => e.id === selectedNewExpertId
-    );
-    if (!chosen) {
-      setPickerError('请先从推荐列表中选择一位新专家。');
-      return;
-    }
-    if (stage === 'school' && chosen.university !== team.university) {
-      setPickerError(
-        `校赛范围拦截：专家【${chosen.name}（${chosen.university}）】不属于队伍所属高校「${team.university}」，校内评审仅可选本校专家！`
-      );
-      return;
-    }
-    if (stage === 'prelim' && chosen.university === team.university) {
-      setPickerError(
-        `冲突拦截：专家【${chosen.name}（${chosen.university}）】与参赛队伍同校，初赛强制回避，禁止选择！`
-      );
-      return;
-    }
-    const reason = actionReason.trim() || '管理员手动更换评审专家';
-    const oldRec = subAction.targetRecord;
-    const replacement: WorksExpertScoreRecord = {
-      expertId: chosen.id,
-      expertName: chosen.name,
-      expertUniversity: chosen.university,
-      expertTitle: chosen.title,
-      status: 'pending',
-      scoresByDimension: {},
-    };
-    const nextRecords = records.map((r) =>
-      r.expertId === oldRec.expertId ? replacement : r
-    );
-
-    const stageLabel = stage === 'school' ? '校内评审' : '初赛评审';
-    onUpdateTeamExperts(
-      team.id,
-      stage,
-      nextRecords,
-      subAction.fromVoid
-        ? `已作废【${oldRec.expertName}】原评分并更换为新专家【${chosen.name}】，已向新专家发送评审通知。`
-        : `已将原专家【${oldRec.expertName}】更换为【${chosen.name}】，旧专家任务已移除并已通知新专家！`
-    );
-
-    onSendSystemNotification?.(
-      '您有新的作品评审任务，请及时处理',
-      `管理员【${adminName}】已将作品《${team.workTitle}》（${team.teamName}）的${stageLabel}任务指派给专家【${chosen.name}】，请及时登录后台【作品评审】处理。`
-    );
-
-    writeAudit(
-      subAction.fromVoid ? '作品评审-作废评分并更换专家' : '作品评审-更换专家',
-      `赛事阶段：${stageLabel}｜作品：${team.teamName}《${team.workTitle}》｜原专家ID：${oldRec.expertId}(${oldRec.expertName})｜新专家ID：${chosen.id}(${chosen.name})｜操作原因：${reason}`
-    );
-
-    setSubAction(null);
-  };
-
-  // 确认仅作废评分（保留原专家重评）
-  const handleConfirmVoidKeepExpert = () => {
+  // 确认作废评分（保留原专家分配记录且整行置灰展示，不计入总分，不再弹窗提示重新分配专家）
+  const handleConfirmVoidScore = () => {
     if (!subAction || subAction.type !== 'void') return;
     const oldRec = subAction.targetRecord;
-    const reason = actionReason.trim() || '管理员作废评分并退回原专家重评';
+    const reason = actionReason.trim() || '管理员作废该专家评分';
+    const voidedAt = '2026-10-28 17:30:00';
     const nextRecords: WorksExpertScoreRecord[] = records.map((r) =>
       r.expertId === oldRec.expertId
         ? {
-            expertId: r.expertId,
-            expertName: r.expertName,
-            expertUniversity: r.expertUniversity,
-            expertTitle: r.expertTitle,
-            status: 'pending',
-            scoresByDimension: {},
+            ...r,
+            isVoided: true,
+            voidReason: reason,
+            voidedAt,
           }
         : r
     );
@@ -269,15 +189,15 @@ export const WorksAssignmentDetailModal: React.FC<WorksAssignmentDetailModalProp
       team.id,
       stage,
       nextRecords,
-      `已作废【${oldRec.expertName}】的评分与评语，该专家状态已重置为「待评」，可重新进入【作品评审】打分。`
+      `已作废【${oldRec.expertName}】的评分记录（保留记录并置灰标识，不计入作品总分），已实时重算得分。`
     );
     onSendSystemNotification?.(
-      '作品评审评分已作废，请重新评审',
-      `管理员【${adminName}】作废了您对作品《${team.workTitle}》（${team.teamName}）的${stageLabel}评分（原因：${reason}），请前往【作品评审】重新打分。`
+      '作品评审评分已作废',
+      `管理员【${adminName}】作废了您对作品《${team.workTitle}》（${team.teamName}）的${stageLabel}评分（原因：${reason}），该评分将不计入最终总分。`
     );
     writeAudit(
-      '作品评审-作废评分（保留原专家重评）',
-      `赛事阶段：${stageLabel}｜作品：${team.teamName}《${team.workTitle}》｜原专家ID：${oldRec.expertId}(${oldRec.expertName})｜新专家ID：${oldRec.expertId}(保留重评)｜原总分：${oldRec.totalScore ?? '-'}｜操作原因：${reason}`
+      '作品评审-作废评分',
+      `赛事阶段：${stageLabel}｜作品：${team.teamName}《${team.workTitle}》｜专家ID：${oldRec.expertId}(${oldRec.expertName})｜原总分：${oldRec.totalScore ?? '-'}｜操作原因：${reason}`
     );
     setSubAction(null);
   };
@@ -469,8 +389,8 @@ export const WorksAssignmentDetailModal: React.FC<WorksAssignmentDetailModalProp
             </div>
 
             {/* 评分概览卡片 */}
-            <div className="lg:col-span-5 grid grid-cols-3 gap-2.5">
-              <div className="p-3.5 rounded-2xl bg-sky-50/70 border border-sky-200 flex flex-col justify-between">
+            <div className="lg:col-span-5 grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="p-3.5 rounded-2xl bg-sky-50/70 border border-sky-200 flex flex-col justify-between min-h-[88px]">
                 <span className="text-[11px] font-bold text-slate-500">当前总分</span>
                 <div className="mt-1">
                   <div className="text-xl font-extrabold font-mono-num text-[#0369A1]">
@@ -480,18 +400,16 @@ export const WorksAssignmentDetailModal: React.FC<WorksAssignmentDetailModalProp
                     )}
                   </div>
                   <div className="text-[10px] text-slate-500 mt-0.5 leading-tight">
-                    {summary.usedTrimmedMean
-                      ? '去最高/最低分均分'
-                      : summary.scoredCount > 0
+                    {summary.scoredCount > 0
                       ? summary.isAllScored
-                        ? '已全部评完'
-                        : '已评专家均分'
+                        ? '有效已评专家均分'
+                        : '当前有效已评均分'
                       : '等待打分'}
                   </div>
                 </div>
               </div>
 
-              <div className="p-3.5 rounded-2xl bg-white border border-slate-200 flex flex-col justify-between">
+              <div className="p-3.5 rounded-2xl bg-white border border-slate-200 flex flex-col justify-between min-h-[88px]">
                 <span className="text-[11px] font-bold text-slate-500">评审状态</span>
                 <div className="mt-1">
                   <div
@@ -507,7 +425,7 @@ export const WorksAssignmentDetailModal: React.FC<WorksAssignmentDetailModalProp
                   </div>
                   <div className="text-[10px] text-slate-500 mt-0.5">
                     {summary.assignedCount === 0
-                      ? '尚未分配'
+                      ? '暂无有效分配'
                       : summary.isAllScored
                       ? '评审已完成'
                       : `剩余 ${summary.assignedCount - summary.scoredCount} 人待评`}
@@ -516,7 +434,7 @@ export const WorksAssignmentDetailModal: React.FC<WorksAssignmentDetailModalProp
               </div>
 
               <div
-                className={`p-3.5 rounded-2xl border flex flex-col justify-between ${
+                className={`p-3.5 rounded-2xl border flex flex-col justify-between min-h-[88px] ${
                   isScoreDiffWarn
                     ? 'bg-red-50 border-red-300'
                     : 'bg-white border-slate-200'
@@ -541,16 +459,16 @@ export const WorksAssignmentDetailModal: React.FC<WorksAssignmentDetailModalProp
 
           {/* 分差提醒条（如触发分差提醒则展示） */}
           {isScoreDiffWarn && (
-            <div className="p-4 rounded-2xl bg-red-50 border-2 border-red-300 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="p-4 rounded-2xl bg-red-50 border border-red-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-start gap-2.5 text-red-800">
                 <AlertTriangle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
                 <div>
                   <div className="font-extrabold text-red-700 text-xs sm:text-sm">
-                    ⚠️ 当前专家评分分差过大（最高分 {summary.maxScore} 分，最低分{' '}
-                    {summary.minScore} 分），建议增派专家进行仲裁或复核。
+                    当前有效专家评分分差过大（最高分 {summary.maxScore} 分，最低分{' '}
+                    {summary.minScore} 分），建议增派专家或复核极差评分。
                   </div>
                   <div className="text-[11px] text-red-700/90 mt-0.5">
-                    当前极差 {summary.scoreDiff} 分（超出提醒阈值 {threshold} 分）。当增派专家达到 4 人及以上已评时，系统将自动去掉 1 个最高分和 1 个最低分重新计算最终得分。
+                    当前极差 {summary.scoreDiff} 分（超出提醒阈值 {threshold} 分），系统按所有有效已评专家的算术平均分计算最终得分。
                   </div>
                 </div>
               </div>
@@ -570,9 +488,9 @@ export const WorksAssignmentDetailModal: React.FC<WorksAssignmentDetailModalProp
           {/* ==================== 第二部分：当前已分配专家列表 ==================== */}
           <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-2xs">
             <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="font-extrabold text-slate-900">
-                  当前已分配专家列表（{records.length} 人）
+                  当前已分配专家列表（共 {records.length} 条记录 · 有效 {summary.assignedCount} 人）
                 </span>
                 <span className="text-[11px] text-slate-500">
                   计分说明：{summary.calcRuleLabel}
@@ -581,7 +499,7 @@ export const WorksAssignmentDetailModal: React.FC<WorksAssignmentDetailModalProp
               <div className="flex items-center gap-2">
                 {!isFrozen &&
                   onSimulateScore &&
-                  records.some((r) => r.status === 'pending') && (
+                  records.some((r) => !r.isVoided && r.status === 'pending') && (
                     <button
                       type="button"
                       onClick={() => onSimulateScore(team.id, stage)}
@@ -622,20 +540,35 @@ export const WorksAssignmentDetailModal: React.FC<WorksAssignmentDetailModalProp
                     </tr>
                   ) : (
                     records.map((rec) => {
+                      const isVoided = Boolean(rec.isVoided);
                       const isScored = rec.status === 'scored';
                       const commentOpen = expandedCommentExpertId === rec.expertId;
                       return (
                         <React.Fragment key={rec.expertId}>
-                          <tr className="hover:bg-sky-50/30 align-top">
+                          <tr
+                            className={`align-top transition-colors ${
+                              isVoided
+                                ? 'bg-slate-100/90 text-slate-400 opacity-75'
+                                : 'hover:bg-sky-50/30'
+                            }`}
+                          >
                             {/* 专家信息 */}
                             <td className="py-3.5 px-4 whitespace-nowrap">
-                              <div className="font-extrabold text-slate-900">
+                              <div
+                                className={`font-extrabold ${
+                                  isVoided ? 'text-slate-500' : 'text-slate-900'
+                                }`}
+                              >
                                 {rec.expertName}
                               </div>
-                              <div className="text-[11px] font-bold text-[#0369A1] mt-0.5">
+                              <div
+                                className={`text-[11px] font-bold mt-0.5 ${
+                                  isVoided ? 'text-slate-400' : 'text-[#0369A1]'
+                                }`}
+                              >
                                 {rec.expertUniversity}
                               </div>
-                              <div className="text-[11px] text-slate-500">
+                              <div className="text-[11px] text-slate-400">
                                 {rec.expertTitle} · ID:{' '}
                                 <span className="font-mono-num">{rec.expertId}</span>
                               </div>
@@ -643,7 +576,15 @@ export const WorksAssignmentDetailModal: React.FC<WorksAssignmentDetailModalProp
 
                             {/* 评分状态 */}
                             <td className="py-3.5 px-4 whitespace-nowrap">
-                              {isScored ? (
+                              {isVoided ? (
+                                <div className="space-y-1">
+                                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-slate-200 text-slate-600 border border-slate-300 font-bold">
+                                    <Ban className="w-3 h-3" />
+                                    <span>已作废</span>
+                                  </span>
+                                  <div className="text-[10px] text-slate-400">不计入总分</div>
+                                </div>
+                              ) : isScored ? (
                                 <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold">
                                   <CheckCircle2 className="w-3 h-3" />
                                   <span>已评</span>
@@ -660,23 +601,40 @@ export const WorksAssignmentDetailModal: React.FC<WorksAssignmentDetailModalProp
                             <td className="py-3.5 px-4">
                               {isScored ? (
                                 <div className="space-y-1.5">
-                                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-slate-600">
+                                  <div
+                                    className={`flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] ${
+                                      isVoided ? 'text-slate-400 line-through' : 'text-slate-600'
+                                    }`}
+                                  >
                                     {activeConfig.scoringDimensions.map((dim) => (
                                       <span
                                         key={dim.id}
-                                        className="px-2 py-0.5 rounded bg-slate-100 border border-slate-200/80 font-mono-num"
+                                        className={`px-2 py-0.5 rounded border font-mono-num ${
+                                          isVoided
+                                            ? 'bg-slate-100 border-slate-200 text-slate-400'
+                                            : 'bg-slate-100 border-slate-200/80'
+                                        }`}
                                       >
                                         {dim.name}:{' '}
-                                        <strong className="text-slate-900">
+                                        <strong className={isVoided ? 'text-slate-500' : 'text-slate-900'}>
                                           {rec.scoresByDimension[dim.id] ?? '-'}分
                                         </strong>
                                       </span>
                                     ))}
                                   </div>
                                   <div className="flex flex-wrap items-center gap-3 pt-0.5">
-                                    <span className="font-mono-num font-extrabold text-sm text-[#0369A1]">
+                                    <span
+                                      className={`font-mono-num font-extrabold text-sm ${
+                                        isVoided ? 'text-slate-400 line-through' : 'text-[#0369A1]'
+                                      }`}
+                                    >
                                       总分：{rec.totalScore ?? '-'} 分
                                     </span>
+                                    {isVoided && (
+                                      <span className="text-[11px] text-slate-500">
+                                        已作废{rec.voidReason ? `（原因：${rec.voidReason}）` : ''}
+                                      </span>
+                                    )}
                                     <button
                                       type="button"
                                       onClick={() =>
@@ -684,7 +642,11 @@ export const WorksAssignmentDetailModal: React.FC<WorksAssignmentDetailModalProp
                                           prev === rec.expertId ? null : rec.expertId
                                         )
                                       }
-                                      className="inline-flex items-center gap-1 text-[#0284C7] hover:text-[#0369A1] font-bold hover:underline cursor-pointer"
+                                      className={`inline-flex items-center gap-1 font-bold hover:underline cursor-pointer ${
+                                        isVoided
+                                          ? 'text-slate-500 hover:text-slate-700'
+                                          : 'text-[#0284C7] hover:text-[#0369A1]'
+                                      }`}
                                     >
                                       <MessageSquare className="w-3.5 h-3.5" />
                                       <span>
@@ -701,7 +663,7 @@ export const WorksAssignmentDetailModal: React.FC<WorksAssignmentDetailModalProp
                               ) : (
                                 <div className="text-slate-400 font-medium">
                                   尚未提交评分
-                                  {rec.draftSavedAt && (
+                                  {rec.draftSavedAt && !isVoided && (
                                     <span className="ml-2 px-1.5 py-0.5 rounded bg-sky-50 text-[#0284C7] border border-sky-200 text-[10px] font-bold">
                                       已暂存草稿 ({rec.draftSavedAt})
                                     </span>
@@ -713,17 +675,11 @@ export const WorksAssignmentDetailModal: React.FC<WorksAssignmentDetailModalProp
                             {/* 操作列 */}
                             <td className="py-3.5 px-4 text-right whitespace-nowrap">
                               <div className="inline-flex items-center gap-2">
-                                <button
-                                  type="button"
-                                  disabled={isFrozen}
-                                  onClick={() => openReplaceModal(rec, false)}
-                                  className="px-2.5 py-1.5 rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-200 text-[#0284C7] disabled:bg-slate-100 disabled:border-slate-200 disabled:text-slate-400 font-bold inline-flex items-center gap-1 cursor-pointer disabled:cursor-not-allowed"
-                                >
-                                  <RefreshCw className="w-3 h-3" />
-                                  <span>更换专家</span>
-                                </button>
-
-                                {isScored ? (
+                                {isVoided ? (
+                                  <span className="text-[11px] font-semibold text-slate-400">
+                                    已作废（保留记录）
+                                  </span>
+                                ) : isScored ? (
                                   <button
                                     type="button"
                                     disabled={isFrozen}
@@ -750,13 +706,13 @@ export const WorksAssignmentDetailModal: React.FC<WorksAssignmentDetailModalProp
 
                           {/* 展开的专家评语行 */}
                           {isScored && commentOpen && (
-                            <tr className="bg-sky-50/40">
-                              <td colSpan={4} className="px-5 py-3 border-t border-sky-100">
-                                <div className="flex items-start gap-2 text-xs text-slate-700">
-                                  <MessageSquare className="w-4 h-4 text-[#0284C7] shrink-0 mt-0.5" />
+                            <tr className={isVoided ? 'bg-slate-100/70' : 'bg-sky-50/40'}>
+                              <td colSpan={4} className="px-5 py-3 border-t border-slate-200/70">
+                                <div className="flex items-start gap-2 text-xs text-slate-600">
+                                  <MessageSquare className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
                                   <div>
-                                    <span className="font-extrabold text-slate-900">
-                                      {rec.expertName} 评审评语：
+                                    <span className="font-extrabold text-slate-800">
+                                      {rec.expertName} 评审评语{isVoided ? '（已作废）' : ''}：
                                     </span>
                                     <span className="leading-relaxed">
                                       {rec.comment || '该专家未填写文字评语。'}
@@ -777,10 +733,10 @@ export const WorksAssignmentDetailModal: React.FC<WorksAssignmentDetailModalProp
 
           <div className="text-[11px] text-slate-500 flex flex-wrap items-center justify-between gap-2 px-1">
             <span>
-              数据实时同步：更换、作废、移除或增派专家将实时同步至专家端【作品评审】任务清单，并自动重新计算当前作品总分与评审进度。
+              数据实时同步：作废、移除或增派专家将实时同步至专家端【作品评审】任务清单，并自动重新计算当前作品总分与评审进度。
             </span>
             <span className="font-semibold text-slate-600">
-              审计留痕：每次变更均记录操作人、时间、原/新专家 ID 及原因至【操作审计日志】
+              审计留痕：每次变更均记录操作人、时间、专家 ID 及原因至【操作审计日志】
             </span>
           </div>
         </div>
@@ -798,24 +754,18 @@ export const WorksAssignmentDetailModal: React.FC<WorksAssignmentDetailModalProp
       </div>
 
       {/* ========================================================================
-          子弹窗 A：更换专家 / 增派添加专家（带搜索 + 自动过滤已分配 + 同校回避 + 原因备注）
+          子弹窗 A：增派添加专家（带搜索 + 自动过滤已分配 + 同校回避 + 原因备注）
          ======================================================================== */}
-      {subAction && (subAction.type === 'replace' || subAction.type === 'add') && (
+      {subAction && subAction.type === 'add' && (
         <div className="fixed inset-0 z-[60] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl border border-slate-200 max-w-2xl w-full max-h-[86vh] flex flex-col overflow-hidden shadow-2xl">
             <div className="px-6 py-4 bg-[#0284C7] text-white flex items-center justify-between shrink-0">
               <div>
                 <div className="text-[11px] text-sky-100">
-                  {subAction.type === 'replace'
-                    ? subAction.fromVoid
-                      ? '作废评分并更换新专家'
-                      : '更换评审专家（原专家任务将自动移除）'
-                    : '增派 / 添加评审专家（新专家初始状态为待评）'}
+                  增派 / 添加评审专家（新专家初始状态为待评）
                 </div>
                 <h4 className="text-sm font-extrabold mt-0.5">
-                  {subAction.type === 'replace'
-                    ? `替换原专家：${subAction.targetRecord.expertName}（${subAction.targetRecord.expertUniversity}）`
-                    : `为作品【${team.teamName}】选择新专家`}
+                  为作品【{team.teamName}】选择新专家
                 </h4>
               </div>
               <button
@@ -828,16 +778,6 @@ export const WorksAssignmentDetailModal: React.FC<WorksAssignmentDetailModalProp
             </div>
 
             <div className="p-5 space-y-4 overflow-y-auto flex-1 text-xs">
-              {subAction.type === 'replace' && subAction.targetRecord.status === 'scored' && (
-                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 font-semibold flex items-start gap-2">
-                  <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                  <span>
-                    注意：原专家【{subAction.targetRecord.expertName}】已有打分（
-                    {subAction.targetRecord.totalScore} 分），更换新专家后原评分将被移除，新专家将重新从「待评」开始评分并实时重算总分。
-                  </span>
-                </div>
-              )}
-
               {pickerError && (
                 <div className="p-3 rounded-xl bg-red-50 border border-red-300 text-red-700 font-bold flex items-center gap-2">
                   <ShieldAlert className="w-4 h-4 shrink-0" />
@@ -862,7 +802,7 @@ export const WorksAssignmentDetailModal: React.FC<WorksAssignmentDetailModalProp
 
               <div className="text-[11px] text-slate-500 flex items-center justify-between">
                 <span>
-                  系统已自动过滤当前作品已分配的 {assignedIdSet.size} 位专家
+                  系统已自动过滤当前作品已关联的 {assignedIdSet.size} 位专家
                   {stage === 'prelim' ? '，并自动标识同校回避冲突' : ''}
                 </span>
                 <span className="font-mono-num">候选专家：{candidateExperts.length} 位</span>
@@ -949,7 +889,7 @@ export const WorksAssignmentDetailModal: React.FC<WorksAssignmentDetailModalProp
                   type="text"
                   value={actionReason}
                   onChange={(e) => setActionReason(e.target.value)}
-                  placeholder="请输入更换/增派原因..."
+                  placeholder="请输入增派原因..."
                   className="w-full px-3.5 py-2 rounded-xl border border-slate-300 focus:border-[#0284C7] focus:outline-none"
                 />
               </div>
@@ -966,12 +906,10 @@ export const WorksAssignmentDetailModal: React.FC<WorksAssignmentDetailModalProp
               <button
                 type="button"
                 disabled={!selectedNewExpertId}
-                onClick={
-                  subAction.type === 'replace' ? handleConfirmReplace : handleConfirmAddExtra
-                }
+                onClick={handleConfirmAddExtra}
                 className="px-5 py-2 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] disabled:bg-slate-300 disabled:text-slate-500 text-white text-xs font-extrabold cursor-pointer disabled:cursor-not-allowed"
               >
-                {subAction.type === 'replace' ? '确认更换并通知新专家' : '确认增派并通知专家'}
+                确认增派并通知专家
               </button>
             </div>
           </div>
@@ -979,11 +917,11 @@ export const WorksAssignmentDetailModal: React.FC<WorksAssignmentDetailModalProp
       )}
 
       {/* ========================================================================
-          子弹窗 B：作废评分（二次确认：是否同时更换新专家 vs 保留原专家重评）
+          子弹窗 B：作废评分确认（仅作废该专家评分并置灰保留分配记录，不提示重新分配）
          ======================================================================== */}
       {subAction && subAction.type === 'void' && (
         <div className="fixed inset-0 z-[60] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-slate-200 max-w-lg w-full overflow-hidden shadow-2xl">
+          <div className="bg-white rounded-2xl border border-slate-200 max-w-md w-full overflow-hidden shadow-2xl">
             <div className="px-6 py-4 bg-red-600 text-white font-bold text-sm flex items-center justify-between">
               <span className="flex items-center gap-2">
                 <Ban className="w-4 h-4" />
@@ -999,9 +937,9 @@ export const WorksAssignmentDetailModal: React.FC<WorksAssignmentDetailModalProp
             </div>
 
             <div className="p-6 space-y-4 text-xs">
-              <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-red-800 leading-relaxed">
-                <p className="font-extrabold text-red-700 text-sm mb-1">
-                  作废后，该专家的打分和评语将被清空且不可恢复。
+              <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-red-800 leading-relaxed space-y-1.5">
+                <p className="font-extrabold text-red-700 text-sm">
+                  确认作废该专家的本次评分？
                 </p>
                 <p>
                   目标专家：<strong>{subAction.targetRecord.expertName}</strong>（
@@ -1010,8 +948,8 @@ export const WorksAssignmentDetailModal: React.FC<WorksAssignmentDetailModalProp
                     {subAction.targetRecord.totalScore} 分
                   </strong>
                 </p>
-                <p className="mt-2 font-bold text-slate-800">
-                  作废后是否需要为您重新分配一位新专家？
+                <p className="text-[11px] text-red-700/90">
+                  确认作废后，该专家记录将整行置灰标识为“已作废”并保留在列表中，不再计入作品总分。
                 </p>
               </div>
 
@@ -1028,7 +966,7 @@ export const WorksAssignmentDetailModal: React.FC<WorksAssignmentDetailModalProp
                 />
               </div>
 
-              <div className="flex flex-col sm:flex-row justify-end gap-2 pt-2">
+              <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
                   onClick={() => setSubAction(null)}
@@ -1038,23 +976,10 @@ export const WorksAssignmentDetailModal: React.FC<WorksAssignmentDetailModalProp
                 </button>
                 <button
                   type="button"
-                  onClick={handleConfirmVoidKeepExpert}
-                  className="px-4 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 font-extrabold cursor-pointer"
+                  onClick={handleConfirmVoidScore}
+                  className="px-5 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white font-extrabold cursor-pointer"
                 >
-                  否（仅作废，保留原专家重评）
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    openReplaceModal(
-                      subAction.targetRecord,
-                      true,
-                      actionReason.trim() || '作废评分并更换新专家'
-                    )
-                  }
-                  className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white font-extrabold cursor-pointer"
-                >
-                  是（作废并更换新专家）
+                  确认作废
                 </button>
               </div>
             </div>

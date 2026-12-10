@@ -17,7 +17,6 @@ import {
   Lock,
   Save,
   Send,
-  Shield,
   CheckSquare,
   Square,
   Sparkles,
@@ -102,8 +101,9 @@ function resolveTeamStageReview(
   targetSlot: WorksExpertScoreRecord | null;
   pendingSlots: WorksExpertScoreRecord[];
 } {
-  const list = stage === 'school' ? team.schoolAssignedExperts : team.prelimAssignedExperts;
-  if (!list || list.length === 0) {
+  const rawList = stage === 'school' ? team.schoolAssignedExperts : team.prelimAssignedExperts;
+  const list = (rawList || []).filter((e) => !e.isVoided);
+  if (list.length === 0) {
     return {
       isScored: false,
       hasDraft: false,
@@ -224,7 +224,7 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
   const [detailTeam, setDetailTeam] = useState<WorksTeamRecord | null>(null);
   const [detailHistoryOpen, setDetailHistoryOpen] = useState(false);
 
-  // 附件在线预览（防截屏水印弹窗）
+  // 附件在线预览弹窗
   const [previewFileModal, setPreviewFileModal] = useState<{
     file: WorksAttachmentItem;
     team: WorksTeamRecord;
@@ -235,6 +235,7 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
     team: WorksTeamRecord;
     targetExpertId?: string;
     targetExpertName?: string;
+    isAlreadyScored: boolean;
     isReadOnly: boolean;
     isDeadlinePassed: boolean;
     deadline: string;
@@ -539,7 +540,8 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
       team,
       targetExpertId: review.targetSlot?.expertId,
       targetExpertName: review.targetSlot?.expertName,
-      isReadOnly: review.isScored,
+      isAlreadyScored: review.isScored,
+      isReadOnly: activeEventRow.isDeadlinePassed || !activeEventRow.isStageReviewOpen,
       isDeadlinePassed: activeEventRow.isDeadlinePassed,
       deadline: activeEventRow.deadline,
     });
@@ -582,7 +584,7 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
 
   // 写入草稿【暂存】（保存数据，但评审状态仍为“未评”）
   const handleSaveDraftScore = () => {
-    if (!scoringModalTarget || scoringModalTarget.isReadOnly) return;
+    if (!scoringModalTarget || scoringModalTarget.isReadOnly || scoringModalTarget.isAlreadyScored) return;
     const parsed = validateScoreInputs(false);
     if (!parsed) return;
 
@@ -594,9 +596,12 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
         const list = [...team[fieldKey]];
         const targetIdx = scoringModalTarget.targetExpertId
           ? list.findIndex(
-              (e) => e.expertId === scoringModalTarget.targetExpertId && e.status === 'pending'
+              (e) =>
+                !e.isVoided &&
+                e.expertId === scoringModalTarget.targetExpertId &&
+                e.status === 'pending'
             )
-          : list.findIndex((e) => e.status === 'pending');
+          : list.findIndex((e) => !e.isVoided && e.status === 'pending');
 
         if (targetIdx !== -1) {
           list[targetIdx] = {
@@ -628,7 +633,7 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
     );
   };
 
-  // 【提交评分】（提交后不可修改；超截止时间不可点）
+  // 【提交评分】（评审截止时间前支持重复修改评分，超截止时间锁定）
   const handleSubmitFinalScore = () => {
     if (!scoringModalTarget || scoringModalTarget.isReadOnly || scoringModalTarget.isDeadlinePassed) {
       return;
@@ -656,9 +661,9 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
         const list = [...team[fieldKey]];
         const targetIdx = scoringModalTarget.targetExpertId
           ? list.findIndex(
-              (e) => e.expertId === scoringModalTarget.targetExpertId && e.status === 'pending'
+              (e) => !e.isVoided && e.expertId === scoringModalTarget.targetExpertId
             )
-          : list.findIndex((e) => e.status === 'pending');
+          : list.findIndex((e) => !e.isVoided && e.status === 'pending');
 
         if (targetIdx !== -1) {
           list[targetIdx] = {
@@ -688,10 +693,13 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
       })
     );
 
+    const wasEdit = scoringModalTarget.isAlreadyScored;
     setScoringModalTarget(null);
     setConfirmSubmitStep(false);
     notify(
-      `评分已正式提交（总分 ${finalTotal} 分），提交后已锁定不可修改！`
+      wasEdit
+        ? `评分已更新提交（总分 ${finalTotal} 分），在评审截止时间前仍可继续调整！`
+        : `评分已正式提交（总分 ${finalTotal} 分），在评审截止时间前仍可修改！`
     );
   };
 
@@ -720,7 +728,7 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
         key: 'supplement',
         title: '其他补充证明材料',
         icon: Paperclip,
-        items: attachments.filter((a) => a.slot === 'supplement' || a.slot === 'finalSupplement'),
+        items: attachments.filter((a) => a.slot === 'supplement'),
       },
     ];
   };
@@ -1278,8 +1286,10 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
                             className={`px-3 py-1.5 rounded-lg font-bold inline-flex items-center gap-1 shadow-2xs ${
                               !activeEventRow.isStageReviewOpen
                                 ? 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
-                                : review.isScored
+                                : review.isScored && activeEventRow.isDeadlinePassed
                                 ? 'bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 cursor-pointer'
+                                : review.isScored
+                                ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 cursor-pointer'
                                 : 'bg-[#0284C7] hover:bg-[#0369A1] text-white cursor-pointer'
                             }`}
                           >
@@ -1288,7 +1298,13 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
                             ) : (
                               <Award className="w-3.5 h-3.5" />
                             )}
-                            <span>{review.isScored ? '评分(已评)' : '评分'}</span>
+                            <span>
+                              {review.isScored
+                                ? activeEventRow.isDeadlinePassed
+                                  ? '查看评分'
+                                  : '修改评分'
+                                : '评分'}
+                            </span>
                           </button>
                         </div>
                       </td>
@@ -1421,11 +1437,11 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
                 );
               })()}
 
-              {/* 2. 附件列表（分类展示方案、视频、代码，提供【在线预览(防截屏)】和【单文件下载】） */}
+              {/* 2. 附件列表（分类展示方案、视频、代码，提供【预览】和【单文件下载】） */}
               <div className="space-y-3">
                 <div className="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
                   <Paperclip className="w-4 h-4 text-[#0284C7]" />
-                  <span>作品提交附件清单（支持防截屏在线预览与单文件下载）</span>
+                  <span>作品提交附件清单（支持在线预览与单文件下载）</span>
                 </div>
 
                 <div className="space-y-3">
@@ -1468,8 +1484,8 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
                                   }
                                   className="px-3 py-1.5 rounded-lg bg-sky-50 hover:bg-sky-100 text-[#0284C7] border border-sky-200 font-bold inline-flex items-center gap-1 cursor-pointer"
                                 >
-                                  <Shield className="w-3.5 h-3.5" />
-                                  <span>在线预览（防截屏）</span>
+                                  <Eye className="w-3.5 h-3.5" />
+                                  <span>预览</span>
                                 </button>
                                 <button
                                   type="button"
@@ -1635,21 +1651,15 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
       )}
 
       {/* =====================================================================
-          弹窗二：防截屏在线预览弹窗（水印保护 + 屏蔽右键）
+          弹窗二：附件在线预览弹窗
          ===================================================================== */}
       {previewFileModal && (
-        <div
-          className="fixed inset-0 z-[60] bg-slate-950/80 backdrop-blur-xs flex items-center justify-center p-4"
-          onContextMenu={(e) => e.preventDefault()}
-        >
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-3xl overflow-hidden select-none">
+        <div className="fixed inset-0 z-[60] bg-slate-950/80 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-3xl overflow-hidden">
             <div className="px-5 py-3.5 bg-slate-900 text-white flex items-center justify-between">
               <div className="flex items-center gap-2 min-w-0">
-                <Shield className="w-4 h-4 text-sky-400 shrink-0" />
+                <Eye className="w-4 h-4 text-sky-400 shrink-0" />
                 <span className="text-sm font-bold truncate">{previewFileModal.file.name}</span>
-                <span className="px-2 py-0.5 rounded bg-red-500/20 text-red-200 border border-red-400/30 text-[10px] font-bold shrink-0">
-                  防截屏水印已开启 · 禁止右键保存
-                </span>
               </div>
               <button
                 type="button"
@@ -1660,20 +1670,7 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
               </button>
             </div>
 
-            {/* 防截屏水印叠加内容容器 */}
             <div className="relative p-8 bg-slate-100 min-h-[420px] overflow-hidden flex items-center justify-center">
-              {/* 满屏斜向防泄密动态水印 */}
-              <div className="pointer-events-none absolute inset-0 z-20 grid grid-cols-3 gap-8 p-6 opacity-15 overflow-hidden">
-                {Array.from({ length: 9 }).map((_, idx) => (
-                  <div
-                    key={idx}
-                    className="-rotate-25 flex items-center justify-center text-center text-xs font-extrabold text-slate-900 whitespace-nowrap"
-                  >
-                    长城杯评审专用 · {adminName} · 严禁截屏外传
-                  </div>
-                ))}
-              </div>
-
               {/* 分类预览内容 */}
               <div className="relative z-10 w-full max-w-xl bg-white rounded-xl border border-slate-200 shadow-md p-6 space-y-4">
                 {(() => {
@@ -1707,7 +1704,7 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
                             {pTeam.workTitle}
                           </p>
                           <p className="text-[11px] text-slate-400 mt-1">
-                            安全加密视频流在线播放（已禁用右键另存与画中画）
+                            作品演示视频在线播放预览
                           </p>
                         </div>
                       </div>
@@ -1813,12 +1810,17 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
                     <h3 className="text-base font-extrabold text-slate-900">
                       专家作品评分（{stageLabel}）
                     </h3>
-                    {scoringModalTarget.isReadOnly && (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-bold">
+                    {scoringModalTarget.isReadOnly ? (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200 text-[11px] font-bold">
                         <Lock className="w-3 h-3" />
-                        已提交锁定
+                        已锁定只读
                       </span>
-                    )}
+                    ) : scoringModalTarget.isAlreadyScored ? (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-bold">
+                        <CheckCircle2 className="w-3 h-3" />
+                        已评分（截止前可修改）
+                      </span>
+                    ) : null}
                   </div>
                   <p className="text-xs text-slate-500 truncate mt-0.5">
                     作品：{scoringModalTarget.team.workTitle} · 赛道：
@@ -1838,19 +1840,22 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
             {/* 评分表单区 */}
             <div className="p-6 space-y-5 overflow-y-auto flex-1">
               {/* 状态提醒条 */}
-              {scoringModalTarget.isReadOnly && (
-                <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold flex items-center gap-2">
-                  <Lock className="w-4 h-4 text-emerald-600 shrink-0" />
-                  <span>您已完成该作品的正式评分提交，提交后评分记录已锁定，不可修改。</span>
+              {scoringModalTarget.isDeadlinePassed && (
+                <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-bold flex items-center gap-2">
+                  <Lock className="w-4 h-4 text-red-600 shrink-0" />
+                  <span>
+                    已超过赛事配置的评审截止时间（{scoringModalTarget.deadline}
+                    ），当前评分记录已自动锁定，不可再提交或修改。
+                  </span>
                 </div>
               )}
 
-              {!scoringModalTarget.isReadOnly && scoringModalTarget.isDeadlinePassed && (
-                <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-bold flex items-center gap-2">
-                  <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+              {!scoringModalTarget.isReadOnly && scoringModalTarget.isAlreadyScored && (
+                <div className="p-3.5 rounded-xl bg-sky-50 border border-sky-200 text-[#0369A1] text-xs font-semibold flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-[#0284C7] shrink-0" />
                   <span>
-                    已超过赛事配置的评审截止时间（{scoringModalTarget.deadline}
-                    ），【提交评分】按钮已置灰不可点。
+                    您已完成该作品的初次评分；在评审截止时间（{scoringModalTarget.deadline}
+                    ）前，仍可随时修改各维度得分与评语并重新提交覆盖，逾期后将自动锁定。
                   </span>
                 </div>
               )}
@@ -1939,12 +1944,14 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
                 />
               </div>
 
-              {/* 提交前不可修改确认提醒 */}
+              {/* 提交前确认提醒 */}
               {confirmSubmitStep && !scoringModalTarget.isReadOnly && (
                 <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-300 text-xs text-amber-900 font-bold flex items-center gap-2">
                   <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
                   <span>
-                    确认正式提交评分（总分 {liveTotalScore} 分）？评分一经提交将永久锁定且不可修改，请再次点击【确认提交评分】完成操作。
+                    确认正式提交{scoringModalTarget.isAlreadyScored ? '修改后的' : ''}评分（总分{' '}
+                    {liveTotalScore} 分）？在评审截止时间（{scoringModalTarget.deadline}
+                    ）前仍可重新修改，逾期后将自动锁定，请再次点击【确认提交评分】完成操作。
                   </span>
                 </div>
               )}
@@ -1973,22 +1980,24 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
                   >
                     取消
                   </button>
-                  <button
-                    type="button"
-                    onClick={handleSaveDraftScore}
-                    className="px-4 py-2 rounded-lg border border-sky-200 bg-sky-50 hover:bg-sky-100 text-[#0284C7] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Save className="w-3.5 h-3.5" />
-                    <span>暂存</span>
-                  </button>
+                  {!scoringModalTarget.isAlreadyScored && (
+                    <button
+                      type="button"
+                      onClick={handleSaveDraftScore}
+                      className="px-4 py-2 rounded-lg border border-sky-200 bg-sky-50 hover:bg-sky-100 text-[#0284C7] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Save className="w-3.5 h-3.5" />
+                      <span>暂存</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     disabled={scoringModalTarget.isDeadlinePassed}
                     onClick={handleSubmitFinalScore}
                     title={
                       scoringModalTarget.isDeadlinePassed
-                        ? '已超过赛事配置的评审截止时间，不可提交评分'
-                        : '提交后不可修改'
+                        ? '已超过赛事配置的评审截止时间，不可提交或修改评分'
+                        : '评审截止前可随时修改评分，逾期后自动锁定'
                     }
                     className={`px-5 py-2 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition-colors ${
                       scoringModalTarget.isDeadlinePassed
@@ -1999,7 +2008,13 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
                     }`}
                   >
                     <Send className="w-3.5 h-3.5" />
-                    <span>{confirmSubmitStep ? '确认提交评分' : '提交评分'}</span>
+                    <span>
+                      {confirmSubmitStep
+                        ? '确认提交评分'
+                        : scoringModalTarget.isAlreadyScored
+                        ? '提交修改评分'
+                        : '提交评分'}
+                    </span>
                   </button>
                 </div>
               )}

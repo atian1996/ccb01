@@ -85,9 +85,11 @@ export function buildUnifiedExpertPool(
   allEventTeams.forEach((team) => {
     const list =
       stage === 'school' ? team.schoolAssignedExperts : team.prelimAssignedExperts;
-    list.forEach((rec) => {
-      taskCounter.set(rec.expertId, (taskCounter.get(rec.expertId) || 0) + 1);
-    });
+    list
+      .filter((rec) => !rec.isVoided)
+      .forEach((rec) => {
+        taskCounter.set(rec.expertId, (taskCounter.get(rec.expertId) || 0) + 1);
+      });
   });
 
   const map = new Map<string, UnifiedPoolExpert>();
@@ -468,9 +470,9 @@ export const WorksExpertAssignDrawer: React.FC<WorksExpertAssignDrawerProps> = (
     Object.entries(draftAssignments).forEach(([teamId, expIds]) => {
       const team = targetTeams.find((t) => t.id === teamId);
       const alreadyOnTeam = new Set(
-        (stage === 'school' ? team?.schoolAssignedExperts : team?.prelimAssignedExperts)?.map(
-          (r) => r.expertId
-        ) || []
+        (stage === 'school' ? team?.schoolAssignedExperts : team?.prelimAssignedExperts)
+          ?.filter((r) => !r.isVoided)
+          .map((r) => r.expertId) || []
       );
       expIds.forEach((eid) => {
         if (!alreadyOnTeam.has(eid)) {
@@ -557,8 +559,9 @@ export const WorksExpertAssignDrawer: React.FC<WorksExpertAssignDrawerProps> = (
     const nextDraft: Record<string, string[]> = {};
 
     targetTeams.forEach((team) => {
-      const existingRecs: WorksExpertScoreRecord[] =
-        stage === 'school' ? team.schoolAssignedExperts : team.prelimAssignedExperts;
+      const existingRecs: WorksExpertScoreRecord[] = (
+        stage === 'school' ? team.schoolAssignedExperts : team.prelimAssignedExperts
+      ).filter((r) => !r.isVoided);
       const assignedIds: string[] = existingRecs.map((r) => r.expertId);
       const assignedSet = new Set(assignedIds);
 

@@ -331,6 +331,10 @@ export interface WorksExpertScoreRecord {
   draftScoresByDimension?: Record<string, number>;
   draftComment?: string;
   draftSavedAt?: string;
+  /** 管理员作废该专家评分记录（整行置灰保留展示，不计入总分与有效统计） */
+  isVoided?: boolean;
+  voidReason?: string;
+  voidedAt?: string;
 }
 
 export interface WorksTeamRecord {
@@ -387,7 +391,7 @@ export interface WorksSchoolPromotionBatch {
   proofFileName: string;
   proofFileSize: string;
   proofFileUrl?: string;
-  status: 'pending' | 'approved' | 'rejected';
+  status: 'pending' | 'approved' | 'rejected' | 'withdrawn';
   rejectReason?: string;
   reviewedBy?: string;
   reviewedAt?: string;
@@ -480,24 +484,27 @@ export function computeWorksRegStatus(
 
 /**
  * 计算某阶段专家评审汇总：
+ * - 自动过滤已作废（isVoided）的专家评分记录，不计入有效分配数、已评数及最终总分
  * - 若未分配专家或存在未打分专家，averageScore 为 null（列表显示 "-"），但 currentScore 会实时展示当前已评专家均分
- * - 增派仲裁专家计分规则：已评人数 >= 4 时自动去掉 1 个最高分与 1 个最低分取平均，否则取算术平均
+ * - 统一采用有效已评专家的算术平均分作为最终得分
  * - 计算最高分与最低分之差 scoreDiff，便于分差提醒标红
  */
 export function computeExpertReviewSummary(records: WorksExpertScoreRecord[]): {
   assignedCount: number;
   scoredCount: number;
+  voidedCount: number;
   isAllScored: boolean;
   averageScore: number | null;
   currentScore: number | null;
-  usedTrimmedMean: boolean;
   calcRuleLabel: string;
   scoreDiff: number;
   maxScore: number | null;
   minScore: number | null;
 } {
-  const assignedCount = records.length;
-  const scored = records.filter(
+  const activeRecords = records.filter((r) => !r.isVoided);
+  const voidedCount = records.length - activeRecords.length;
+  const assignedCount = activeRecords.length;
+  const scored = activeRecords.filter(
     (r) => r.status === 'scored' && typeof r.totalScore === 'number'
   );
   const scoredCount = scored.length;
@@ -506,11 +513,11 @@ export function computeExpertReviewSummary(records: WorksExpertScoreRecord[]): {
     return {
       assignedCount,
       scoredCount: 0,
+      voidedCount,
       isAllScored: false,
       averageScore: null,
       currentScore: null,
-      usedTrimmedMean: false,
-      calcRuleLabel: '暂无专家打分',
+      calcRuleLabel: voidedCount > 0 ? `暂无有效评分（含 ${voidedCount} 条已作废）` : '暂无专家打分',
       scoreDiff: 0,
       maxScore: null,
       minScore: null,
@@ -519,21 +526,20 @@ export function computeExpertReviewSummary(records: WorksExpertScoreRecord[]): {
   const scores = scored.map((r) => r.totalScore as number).sort((a, b) => a - b);
   const minVal = scores[0];
   const maxVal = scores[scores.length - 1];
-  const usedTrimmedMean = scores.length >= 4;
-  const effectiveScores = usedTrimmedMean ? scores.slice(1, -1) : scores;
   const calculated = Number(
-    (effectiveScores.reduce((acc, v) => acc + v, 0) / effectiveScores.length).toFixed(2)
+    (scores.reduce((acc, v) => acc + v, 0) / scores.length).toFixed(2)
   );
-  const calcRuleLabel = usedTrimmedMean
-    ? `共 ${scoredCount} 人已评，已自动去掉 1 个最高分(${maxVal})与 1 个最低分(${minVal})取平均`
-    : `${scoredCount} 人算术平均`;
+  const calcRuleLabel =
+    voidedCount > 0
+      ? `按 ${scoredCount} 位有效已评专家算术平均（已排除 ${voidedCount} 条作废记录）`
+      : `按 ${scoredCount} 位已评专家算术平均`;
   return {
     assignedCount,
     scoredCount,
+    voidedCount,
     isAllScored,
     averageScore: isAllScored ? calculated : null,
     currentScore: calculated,
-    usedTrimmedMean,
     calcRuleLabel,
     scoreDiff: Number((maxVal - minVal).toFixed(2)),
     maxScore: maxVal,
@@ -2145,17 +2151,7 @@ export const INITIAL_WORKS_TEAMS: WorksTeamRecord[] = [
         uploadedAt: '2026-09-10 16:15:00',
       },
     ],
-    finalSupplementAttachments: [
-      {
-        id: 'watt-605',
-        slot: 'finalSupplement',
-        name: '全国总决赛现场答辩PPT终版.pptx',
-        sizeBytes: 28400000,
-        sizeLabel: '27.1 MB',
-        ext: 'pptx',
-        uploadedAt: '2026-10-18 14:20:00',
-      },
-    ],
+    finalSupplementAttachments: [],
     versions: [
       {
         version: 'V1.0',
@@ -3606,28 +3602,7 @@ function buildSeedWorksTeam(spec: SeedTeamSpec): WorksTeamRecord {
     },
   ];
 
-  const finalSupplementAttachments: WorksAttachmentItem[] = spec.hasFinalSupplements
-    ? [
-        {
-          id: `${spec.id}-fin1`,
-          slot: 'finalSupplement',
-          name: `${shortWork}_全国总决赛现场答辩PPT终版.pptx`,
-          sizeBytes: 24800000,
-          sizeLabel: '23.6 MB',
-          ext: 'pptx',
-          uploadedAt: '2026-10-27 16:40:00',
-        },
-        {
-          id: `${spec.id}-fin2`,
-          slot: 'finalSupplement',
-          name: `${shortWork}_第三方权威评测报告与软著证明.pdf`,
-          sizeBytes: 4900000,
-          sizeLabel: '4.7 MB',
-          ext: 'pdf',
-          uploadedAt: '2026-10-27 16:45:00',
-        },
-      ]
-    : [];
+  const finalSupplementAttachments: WorksAttachmentItem[] = [];
 
   const isSchoolApproved =
     spec.status !== 'draft' &&
@@ -3932,6 +3907,53 @@ const ENRICHED_WORKS_TEAMS: WorksTeamRecord[] = [
     workTitle: 'VLM-PrivacyCheck：基于多模态大模型引导的移动应用隐蔽窃密自动化审计系统',
     workSummary: '利用多模态大模型理解 APP UI 语义，对比隐私政策声明与实际外传敏感权限调用链。',
     workInnovation: '自动发现隐藏在弹窗深处的违规 SDK 静默收集行为。',
+    status: 'school_reviewing',
+    schoolAssignedExperts: [],
+  }),
+  buildSeedWorksTeam({
+    id: 'wteam-llm-sjtu-school-unassigned',
+    competitionId: 'comp-2026-llm-redteam',
+    competitionTitle: '2026“XX杯”生成式大模型红蓝对抗与内生安全创新赛',
+    teamName: '交大徐汇大模型内生防护组',
+    teamIntro: '围绕长上下文大模型的隐藏提示词注入开展轻量化实时检测。',
+    university: '上海交通大学',
+    captainName: '周子昂',
+    captainUsername: 'zhouza_sjtu',
+    captainPhone: '13917556102',
+    captainEmail: 'zhouza@sjtu.edu.cn',
+    captainStudentId: '522031910308',
+    captainDivisionDesc: '负责注意力异常分布检测模块',
+    mateName: '韩沐辰',
+    mateDivisionDesc: '负责推理侧零侵入旁路拦截插件',
+    advisorName: '吴建华',
+    trackType: '命题挑战赛',
+    propositionDirection: '人工智能与大模型安全',
+    workTitle: 'AttnGuard：基于注意力熵变特征的大模型隐藏提示注入实时拦截插件',
+    workSummary: '在推理侧实时追踪 Transformer 中间层注意力权重偏移，毫秒级识别跨文档间接注入。',
+    workInnovation: '无需重训基座模型，支持主流开源框架即插即用。',
+    status: 'school_reviewing',
+    schoolAssignedExperts: [],
+  }),
+  buildSeedWorksTeam({
+    id: 'wteam-llm-whu-school-unassigned',
+    competitionId: 'comp-2026-llm-redteam',
+    competitionTitle: '2026“XX杯”生成式大模型红蓝对抗与内生安全创新赛',
+    teamName: '武大珞珈可信水印安全队',
+    teamIntro: '专注于生成式代码与文本水印鲁棒性及溯源取证研究。',
+    university: '武汉大学',
+    captainName: '蔡俊杰',
+    captainUsername: 'caijj_whu',
+    captainPhone: '13554120987',
+    captainEmail: 'caijj@whu.edu.cn',
+    captainStudentId: '2022302180765',
+    captainDivisionDesc: '负责语义等价改写抗干扰水印嵌入算法',
+    mateName: '邓思语',
+    mateDivisionDesc: '负责代码 AST 级水印提取与司法取证报告生成',
+    advisorName: '张建忠',
+    trackType: '自由作品赛',
+    workTitle: 'CodeMark-Guard：抗改写与跨语言迁移的大模型生成代码可信水印溯源系统',
+    workSummary: '结合控制流图与变量命名同义嵌入，实现经大模型重构后仍可稳定检测的生成代码数字水印。',
+    workInnovation: '在 40% 代码混淆改写下仍保持 94% 以上的溯源准确率。',
     status: 'school_reviewing',
     schoolAssignedExperts: [],
   }),
@@ -7181,10 +7203,7 @@ INITIAL_WORKS_TEAMS.forEach((team) => {
         : actionType === 'admin_edit'
         ? '管理员特批调整'
         : '驳回修改后重新提交');
-    const allAtts = [
-      ...team.attachments,
-      ...(idx === team.versions.length - 1 ? team.finalSupplementAttachments || [] : []),
-    ];
+    const allAtts = [...team.attachments];
     return {
       ...ver,
       submissionCode:

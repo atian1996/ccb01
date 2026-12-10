@@ -30,7 +30,6 @@ import {
   Trophy,
   Edit3,
   RefreshCw,
-  Loader2,
   ArrowUp,
   ArrowDown,
   FileSpreadsheet,
@@ -263,6 +262,9 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
   const [tab1DeadlineError, setTab1DeadlineError] = useState<string | null>(null);
 
   // 高校 Tab 2：多选队伍 & 申报晋级队伍（双栏穿梭）
+  const [tab2DeclareSchool, setTab2DeclareSchool] = useState('');
+  const [tab2DeclareSchoolHighlight, setTab2DeclareSchoolHighlight] = useState(false);
+  const [promoDeclareUniv, setPromoDeclareUniv] = useState('');
   const [selectedSchoolTeamIds, setSelectedSchoolTeamIds] = useState<string[]>([]);
   const [showPromoDeclareModal, setShowPromoDeclareModal] = useState(false);
   const [promoSelectMode, setPromoSelectMode] = useState<'auto' | 'manual'>('auto');
@@ -286,14 +288,18 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
   } | null>(null);
   const [previewZoom, setPreviewZoom] = useState<75 | 100 | 125 | 150>(100);
 
-  // 秘书处 Tab 3：晋级名单初审
+  // 秘书处 Tab 3：晋级名单复核（对齐防护赛统一审核弹窗）
   const [viewingBatchModal, setViewingBatchModal] = useState<WorksSchoolPromotionBatch | null>(
     null
   );
-  const [rejectBatchModal, setRejectBatchModal] = useState<WorksSchoolPromotionBatch | null>(null);
-  const [rejectBatchReason, setRejectBatchReason] = useState('');
+  const [secBatchAuditModal, setSecBatchAuditModal] = useState<{
+    batch: WorksSchoolPromotionBatch;
+    decision: 'approve' | 'reject';
+  } | null>(null);
+  const [secBatchRejectReason, setSecBatchRejectReason] = useState('');
+  const [secBatchAuditError, setSecBatchAuditError] = useState<string | null>(null);
 
-  // 秘书处 Tab 4：多选初赛队伍 & 申报决赛名单（双栏穿梭）
+  // 秘书处 Tab 4：多选初赛队伍 & 申报决赛名单（全国统一排位，双栏穿梭）
   const [selectedPrelimTeamIds, setSelectedPrelimTeamIds] = useState<string[]>([]);
   const [showFinalistGenModal, setShowFinalistGenModal] = useState(false);
   const [finalistCheckedIds, setFinalistCheckedIds] = useState<string[]>([]);
@@ -307,20 +313,17 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
   const [finalRosterKeyword, setFinalRosterKeyword] = useState('');
   const [finalRosterSchoolFilter, setFinalRosterSchoolFilter] = useState<string>('all');
   const [selectedFinalistIds, setSelectedFinalistIds] = useState<string[]>([]);
+  const [confirmRemoveFinalistsModal, setConfirmRemoveFinalistsModal] = useState(false);
   const [finalistExportPreview, setFinalistExportPreview] = useState<{
     teams: WorksTeamRecord[];
     sheetTab: 'sheet1' | 'sheet2';
-  } | null>(null);
-  const [finalistExportJob, setFinalistExportJob] = useState<{
-    status: 'packing' | 'done';
-    label: string;
-    progress: number;
   } | null>(null);
   const [editingWorkTeam, setEditingWorkTeam] = useState<WorksTeamRecord | null>(null);
   const [workEditError, setWorkEditError] = useState<string | null>(null);
   const [versionHistoryModalTeam, setVersionHistoryModalTeam] = useState<WorksTeamRecord | null>(
     null
   );
+  const [isEditingTab5Deadline, setIsEditingTab5Deadline] = useState(false);
   const [tab5ModifyDeadlineDraft, setTab5ModifyDeadlineDraft] = useState<{
     configId: string;
     value: string;
@@ -677,26 +680,59 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
     tab2DirectionFilter,
   ]);
 
-  // 晋级名单初审：本赛事各高校提交的晋级批次
+  const unassignedSchoolTeams = useMemo(
+    () =>
+      schoolReviewCandidates.filter(
+        (t) =>
+          t.status === 'school_reviewing' &&
+          t.schoolAssignedExperts.filter((r) => !r.isVoided).length === 0
+      ),
+    [schoolReviewCandidates]
+  );
+
+  // 晋级名单初审：本赛事各高校提交的晋级批次（保留全部状态供 Tab 2 回显；Tab 3 列表隐藏已撤回批次）
   const eventBatches = useMemo(
     () =>
       activeConfig ? promotionBatches.filter((b) => b.eventId === activeConfig.eventId) : [],
     [promotionBatches, activeConfig]
   );
 
+  // Tab 2【当前申报院校】可选项：仅列出当前仍存在可申报队伍或未通过复核批次的高校
+  const declarableSchoolsInEvent = useMemo(() => {
+    const set = new Set<string>();
+    schoolReviewCandidates.forEach((t) => {
+      if (
+        t.status === 'school_reviewing' ||
+        t.status === 'pending_promotion' ||
+        t.status === 'not_promoted_prelim'
+      ) {
+        set.add(t.university);
+      }
+    });
+    eventBatches.forEach((b) => {
+      if (b.status !== 'approved') set.add(b.university);
+    });
+    return Array.from(set);
+  }, [schoolReviewCandidates, eventBatches]);
+
+  const tab3VisibleBatches = useMemo(
+    () => eventBatches.filter((b) => b.status !== 'withdrawn'),
+    [eventBatches]
+  );
+
   const availableSchoolsInBatches = useMemo(() => {
     const set = new Set<string>();
-    eventBatches.forEach((b) => set.add(b.university));
+    tab3VisibleBatches.forEach((b) => set.add(b.university));
     return Array.from(set);
-  }, [eventBatches]);
+  }, [tab3VisibleBatches]);
 
   const filteredEventBatches = useMemo(() => {
-    return eventBatches.filter((b) => {
+    return tab3VisibleBatches.filter((b) => {
       if (tab3SchoolFilter !== 'all' && b.university !== tab3SchoolFilter) return false;
       if (tab3StatusFilter !== 'all' && b.status !== tab3StatusFilter) return false;
       return true;
     });
-  }, [eventBatches, tab3SchoolFilter, tab3StatusFilter]);
+  }, [tab3VisibleBatches, tab3SchoolFilter, tab3StatusFilter]);
 
   // 初赛评审与决赛申报：已进入初赛评审及决赛/淘汰的全国队伍
   const prelimTeams = useMemo(
@@ -706,6 +742,16 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
           t.status === 'prelim_reviewing' || t.status === 'finalist' || t.status === 'eliminated'
       ),
     [eventTeams]
+  );
+
+  const unassignedPrelimTeams = useMemo(
+    () =>
+      prelimTeams.filter(
+        (t) =>
+          t.status === 'prelim_reviewing' &&
+          t.prelimAssignedExperts.filter((r) => !r.isVoided).length === 0
+      ),
+    [prelimTeams]
   );
 
   const availablePrelimSchools = useMemo(() => {
@@ -903,7 +949,7 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
   };
 
   const handleBatchDownloadTeamAttachments = (team: WorksTeamRecord) => {
-    const allFiles = [...team.attachments, ...team.finalSupplementAttachments];
+    const allFiles = [...team.attachments];
     if (allFiles.length === 0) {
       notify('当前队伍暂无已上传的作品附件。');
       return;
@@ -1347,71 +1393,43 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
     notify(`已导出晋级决赛队伍清单（共 ${targets.length} 支队伍，含队伍维度与队员维度明细）！`);
   };
 
-  // 打包导出参赛作品（选中则导出所选队伍作品，未选则导出所有过滤后队伍作品）
-  const handleExportFinalistWorks = () => {
-    const targets =
-      selectedFinalistIds.length > 0
-        ? filteredFinalistTeams.filter((t) => selectedFinalistIds.includes(t.id))
-        : filteredFinalistTeams;
-    if (targets.length === 0) {
-      notify('当前暂无可导出的决赛参赛作品。');
-      return;
-    }
-    const scopeDesc =
-      selectedFinalistIds.length > 0
-        ? `已勾选的 ${targets.length} 支晋级决赛队伍作品包`
-        : `全部 ${targets.length} 支晋级决赛队伍作品包`;
+  // Tab 5 批量移除决赛队伍：状态退回为初赛Tab【止步初赛】
+  const handleRemoveSelectedFinalists = () => {
+    if (selectedFinalistIds.length === 0) return;
+    const targetSet = new Set(selectedFinalistIds);
+    const removedNames = finalistTeams
+      .filter((t) => targetSet.has(t.id))
+      .map((t) => t.teamName);
+    const nowTs = getWorksCurrentDateTimeString();
 
-    setFinalistExportJob({
-      status: 'packing',
-      label: `正在打包：${scopeDesc}...`,
-      progress: 35,
+    onUpdateWorksTeams(
+      worksTeams.map((t) =>
+        targetSet.has(t.id)
+          ? {
+              ...t,
+              status: 'eliminated',
+              isFinalistSelected: false,
+              prelimRank: undefined,
+              secretariatAuditStatus: 'rejected',
+              updatedAt: nowTs,
+            }
+          : t
+      )
+    );
+    onAddAuditLog?.({
+      operator: adminName,
+      ip: '10.28.104.22',
+      location: '作品赛报名管理',
+      device: 'Web 管理端',
+      action: `从最终决赛名单移除 ${removedNames.length} 支队伍`,
+      result: '成功',
+      detail: `移出队伍（已同步变更初赛状态为止步初赛）：${removedNames.join('、')}`,
     });
-
-    setTimeout(() => {
-      setFinalistExportJob((prev) => (prev ? { ...prev, progress: 80 } : null));
-    }, 350);
-
-    setTimeout(() => {
-      const lines = [
-        `赛事名称：${activeCompetition?.title || activeConfig?.eventId || ''}`,
-        `导出范围：${scopeDesc}`,
-        `导出时间：2026-10-28 17:35:00`,
-        '============================================================',
-        ...targets.map((t, i) => {
-          const allFiles = [...t.attachments, ...t.finalSupplementAttachments]
-            .map((a) => `${a.name} (${a.sizeLabel})`)
-            .join('；');
-          return `${i + 1}. 队伍：${t.teamName}（${t.university}）\n   队长：${t.captainName}\n   赛道方向：${formatWorksTrackLabel(t)}\n   作品名称：${t.workTitle}\n   附件清单：${allFiles || '无'}`;
-        }),
-      ].join('\n');
-      const blob = new Blob([lines], { type: 'text/plain;charset=utf-8;' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `${activeCompetition?.title || '作品赛'}_晋级决赛参赛作品打包_${targets.length}队.txt`;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-
-      setFinalistExportJob({
-        status: 'done',
-        label: `打包完成！已下载 ${scopeDesc}`,
-        progress: 100,
-      });
-      onAddAuditLog?.({
-        operator: adminName,
-        ip: '10.28.104.22',
-        location: '作品赛报名管理',
-        device: 'Web 管理端',
-        action: `打包导出决赛参赛作品（${targets.length} 支队伍）`,
-        result: '成功',
-        detail: scopeDesc,
-      });
-      notify(`已完成打包导出：${scopeDesc}！`);
-      setTimeout(() => setFinalistExportJob(null), 3200);
-    }, 800);
+    notify(
+      `已从【最终决赛名单】移除 ${removedNames.length} 支队伍，其在【初赛评审与选拔】中的状态已同步变更为「止步初赛」。`
+    );
+    setSelectedFinalistIds([]);
+    setConfirmRemoveFinalistsModal(false);
   };
 
   // 保存超管/秘书处对队伍信息 + 作品信息的特批修改（Tab 1 与 Tab 5 共用）
@@ -1704,98 +1722,292 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
     notify('已模拟完成该队伍未评专家的维度打分并自动汇总总分！');
   };
 
-  // 打开【申报晋级队伍】弹窗：按赛道/命题方向分组自动计算或回显，左侧待选+右侧独立组内排名
-  const handleOpenPromoDeclareModal = () => {
+  // 校赛与初赛分组排序、未评完/未分配沉底及向上取整自动选入工具
+  const getSchoolStagePoolKey = (t: WorksTeamRecord): string =>
+    t.trackType === '自由作品赛' ? '自由作品赛' : '命题挑战赛';
+
+  const getTeamSelectionSortTuple = (
+    team: WorksTeamRecord,
+    stage: 'school' | 'prelim'
+  ): { tier: number; avg: number } => {
+    const recs = stage === 'school' ? team.schoolAssignedExperts : team.prelimAssignedExperts;
+    const sum = computeExpertReviewSummary(recs);
+    if (sum.assignedCount === 0) {
+      return { tier: 0, avg: -1 };
+    }
+    if (!sum.isAllScored || sum.averageScore === null) {
+      return { tier: sum.averageScore !== null ? 1 : 0.5, avg: sum.averageScore ?? -1 };
+    }
+    return { tier: 2, avg: sum.averageScore };
+  };
+
+  const sortWorksTeamsForSelection = (
+    teams: WorksTeamRecord[],
+    stage: 'school' | 'prelim'
+  ): WorksTeamRecord[] => {
+    return [...teams].sort((a, b) => {
+      const ka = getTeamSelectionSortTuple(a, stage);
+      const kb = getTeamSelectionSortTuple(b, stage);
+      if (kb.tier !== ka.tier) return kb.tier - ka.tier;
+      if (kb.avg !== ka.avg) return kb.avg - ka.avg;
+      return a.teamName.localeCompare(b.teamName, 'zh-CN');
+    });
+  };
+
+  const computeGroupedAutoSelectedIds = (
+    pool: WorksTeamRecord[],
+    stage: 'school' | 'prelim',
+    getGroupKey: (t: WorksTeamRecord) => string,
+    groupOrder: string[],
+    mode: 'ratio' | 'count',
+    value: number
+  ): string[] => {
+    if (pool.length === 0) return [];
+    const groupsMap = new Map<string, WorksTeamRecord[]>();
+    pool.forEach((t) => {
+      const k = getGroupKey(t);
+      const list = groupsMap.get(k) || [];
+      list.push(t);
+      groupsMap.set(k, list);
+    });
+    const orderedKeys = [
+      ...groupOrder.filter((k) => groupsMap.has(k)),
+      ...Array.from(groupsMap.keys()).filter((k) => !groupOrder.includes(k)),
+    ];
+    const sortedByGroup = new Map<string, WorksTeamRecord[]>();
+    orderedKeys.forEach((k) => {
+      sortedByGroup.set(k, sortWorksTeamsForSelection(groupsMap.get(k)!, stage));
+    });
+
+    if (mode === 'ratio') {
+      const result: string[] = [];
+      orderedKeys.forEach((k) => {
+        const grp = sortedByGroup.get(k)!;
+        const quota = Math.min(grp.length, Math.max(1, Math.ceil((grp.length * value) / 100)));
+        result.push(...grp.slice(0, quota).map((t) => t.id));
+      });
+      return result;
+    }
+
+    // 按数量模式：至少保证每个非空组有 1 支队伍，剩余名额按全局排序依次补足
+    const selectedSet = new Set<string>();
+    orderedKeys.forEach((k) => {
+      const grp = sortedByGroup.get(k)!;
+      if (grp.length > 0) selectedSet.add(grp[0].id);
+    });
+    const targetTotal = Math.min(pool.length, Math.max(selectedSet.size, value));
+    if (selectedSet.size < targetTotal) {
+      const globalSorted = sortWorksTeamsForSelection(pool, stage);
+      for (const t of globalSorted) {
+        if (selectedSet.size >= targetTotal) break;
+        selectedSet.add(t.id);
+      }
+    }
+    const result: string[] = [];
+    orderedKeys.forEach((k) => {
+      const grp = sortedByGroup.get(k)!;
+      grp.forEach((t) => {
+        if (selectedSet.has(t.id)) result.push(t.id);
+      });
+    });
+    return result;
+  };
+
+  // 打开【申报晋级队伍】弹窗：超管/秘书处必先选院校（可自动承接上方院校筛选）；无论队伍是否已分配校内专家或是否已评分，均允许参与申报
+  const handleOpenPromoDeclareModal = (overrideUniv?: string) => {
     const targetUniv =
       adminRole === 'school_admin'
         ? adminInstitutionName
-        : tab2SchoolFilter !== 'all'
-        ? tab2SchoolFilter
-        : adminInstitutionName;
+        : overrideUniv || tab2DeclareSchool || (tab2SchoolFilter !== 'all' ? tab2SchoolFilter : '');
+    if (!targetUniv) {
+      setTab2DeclareSchoolHighlight(true);
+      notify('请先在【当前申报院校】选择要申报的高校，再点击【申报晋级队伍】！');
+      return;
+    }
+    setTab2DeclareSchoolHighlight(false);
+    if (adminRole !== 'school_admin' && targetUniv !== tab2DeclareSchool) {
+      setTab2DeclareSchool(targetUniv);
+    }
+    const existingEditableBatch =
+      eventBatches.find((b) => b.university === targetUniv && b.status !== 'approved') || null;
+
     const eligible = schoolReviewCandidates.filter(
       (t) =>
-        (adminRole === 'school_admin' || t.university === targetUniv || tab2SchoolFilter === 'all') &&
+        t.university === targetUniv &&
         (t.status === 'school_reviewing' ||
           t.status === 'pending_promotion' ||
           t.status === 'not_promoted_prelim')
     );
-    const scoredList = eligible
-      .map((t) => ({
-        team: t,
-        avg: computeExpertReviewSummary(t.schoolAssignedExperts).averageScore,
-      }))
-      .filter((x) => x.avg !== null)
-      .sort((a, b) => (b.avg as number) - (a.avg as number));
-
+    if (eligible.length === 0) {
+      const hasApprovedBatch = eventBatches.some(
+        (b) => b.university === targetUniv && b.status === 'approved'
+      );
+      notify(
+        hasApprovedBatch
+          ? `【${targetUniv}】全部队伍已通过秘书处晋级复核（均已进入初赛/决赛阶段），暂无新的待申报队伍。`
+          : `【${targetUniv}】当前暂无处于「校内评审中 / 待秘书处初审 / 未晋级初赛」的待申报队伍（已有队伍均已进入初赛或尚待资格审核）。`
+      );
+      return;
+    }
+    const eligibleIdsSet = new Set(eligible.map((t) => t.id));
+    const scoredList = eligible.filter(
+      (t) => computeExpertReviewSummary(t.schoolAssignedExperts).averageScore !== null
+    );
     const hasAnyScores = Boolean(activeConfig?.enableSchoolReview) && scoredList.length > 0;
-    setPromoSelectMode(hasAnyScores ? 'auto' : 'manual');
 
-    if (hasAnyScores && activeConfig) {
-      const targetN =
-        activeConfig.schoolPromoMode === 'ratio'
-          ? Math.max(1, Math.ceil((eligible.length * activeConfig.schoolPromoValue) / 100))
-          : Math.min(eligible.length, activeConfig.schoolPromoValue);
-      setPromoCheckedIds(scoredList.slice(0, targetN).map((x) => x.team.id));
+    setPromoDeclareUniv(targetUniv);
+    if (
+      existingEditableBatch &&
+      (existingEditableBatch.status === 'pending' ||
+        existingEditableBatch.status === 'rejected' ||
+        existingEditableBatch.status === 'withdrawn') &&
+      existingEditableBatch.teamIds.length > 0
+    ) {
+      setPromoSelectMode('manual');
+      setPromoCheckedIds(existingEditableBatch.teamIds.filter((id) => eligibleIdsSet.has(id)));
+      setPromoProofFile({
+        name: existingEditableBatch.proofFileName,
+        size: existingEditableBatch.proofFileSize,
+        fileUrl: existingEditableBatch.proofFileUrl,
+        ext: resolveAttachmentExt(existingEditableBatch.proofFileName),
+      });
+    } else if (hasAnyScores && activeConfig) {
+      setPromoSelectMode('auto');
+      setPromoCheckedIds(
+        computeGroupedAutoSelectedIds(
+          eligible,
+          'school',
+          getSchoolStagePoolKey,
+          ['自由作品赛', '命题挑战赛'],
+          activeConfig.schoolPromoMode,
+          activeConfig.schoolPromoValue
+        )
+      );
+      setPromoProofFile(null);
     } else {
+      setPromoSelectMode('manual');
       const existingPending = eligible
         .filter((t) => t.status === 'pending_promotion')
         .sort((a, b) => (a.schoolRank || 999) - (b.schoolRank || 999));
       setPromoCheckedIds(existingPending.map((t) => t.id));
+      setPromoProofFile(null);
     }
+
     setPromoLeftCheckedIds([]);
     setPromoLeftSearch('');
     setPromoLeftDirFilter('all');
     setPromoLeftPage(1);
-    setPromoProofFile(null);
     setShowPromoDeclareModal(true);
   };
 
-  // 提交高校晋级申报至秘书处（按自由作品赛 / 各命题方向分别生成 1, 2, 3... 独立校内排名）
-  const handleSubmitSchoolPromotion = () => {
-    if (!activeConfig || promoCheckedIds.length === 0 || !promoProofFile) return;
-    const nowTs = '2026-10-28 17:05:00';
-    const targetUniv =
+  // 【撤回提报】（秘书处复核通过前，支持高校/代报管理员撤回并保留队伍排序与附件供二次编辑）
+  const handleWithdrawWorksPromotionSubmission = (universityName?: string) => {
+    if (!activeConfig) return;
+    const univ =
       adminRole === 'school_admin'
         ? adminInstitutionName
-        : tab2SchoolFilter !== 'all'
-        ? tab2SchoolFilter
-        : adminInstitutionName;
+        : universityName || tab2DeclareSchool || (tab2SchoolFilter !== 'all' ? tab2SchoolFilter : '');
+    if (!univ) return;
+    const targetBatch =
+      eventBatches.find((b) => b.university === univ && b.status === 'pending') || null;
+    if (!targetBatch) {
+      notify('当前仅支持撤回“待秘书处初审”状态的晋级申报批次。');
+      return;
+    }
+    const nowTs = getWorksCurrentDateTimeString();
+    onUpdatePromotionBatches(
+      promotionBatches.map((b) =>
+        b.id === targetBatch.id ? { ...b, status: 'withdrawn' } : b
+      )
+    );
+    onUpdateWorksTeams(
+      worksTeams.map((t) => {
+        if (t.competitionId !== activeConfig.eventId || t.university !== univ) return t;
+        if (t.status === 'pending_promotion' || t.status === 'not_promoted_prelim') {
+          return {
+            ...t,
+            status: 'school_reviewing',
+            isPromotedToPrelim: false,
+            secretariatAuditStatus: 'none',
+            secretariatRejectReason: undefined,
+            updatedAt: nowTs,
+          };
+        }
+        return t;
+      })
+    );
+    onAddAuditLog?.({
+      operator: adminName,
+      ip: '10.28.104.22',
+      location: '作品赛报名管理',
+      device: 'Web 管理端',
+      action: `撤回作品赛晋级名单提报（${univ}）`,
+      result: '成功',
+      detail: `已撤回【${univ}】的晋级申报批次，原勾选队伍、校内排名与证明材料已保留供重新编辑提交`,
+    });
+    notify(`已撤回【${univ}】的晋级申报！点击【申报晋级队伍】将自动回显原勾选名单与证明材料。`);
+  };
 
-    // 计算每个赛道/命题方向组内的独立名次 (1, 2, 3...)
+  // 提交高校晋级申报至秘书处（校内选拔阶段：自由作品赛 & 命题挑战赛两赛道分别生成 1, 2, 3... 独立校内排名）
+  const handleSubmitSchoolPromotion = () => {
+    if (!activeConfig || promoCheckedIds.length === 0 || !promoProofFile || !promoDeclareUniv) return;
+    const nowTs = getWorksCurrentDateTimeString();
+    const targetUniv = promoDeclareUniv;
+
+    // 校内阶段：自由作品赛与命题挑战赛分开单独生成组内独立名次 (1, 2, 3...)
     const groupRankMap = new Map<string, number>();
     const groupCounter = new Map<string, number>();
     promoCheckedIds.forEach((id) => {
       const team = worksTeams.find((t) => t.id === id);
       if (!team) return;
-      const gKey = getWorksTrackGroupKey(team);
+      const gKey = getSchoolStagePoolKey(team);
       const nextRank = (groupCounter.get(gKey) || 0) + 1;
       groupCounter.set(gKey, nextRank);
       groupRankMap.set(id, nextRank);
     });
 
-    const newBatch: WorksSchoolPromotionBatch = {
-      id: `wbatch-${Date.now()}`,
-      eventId: activeConfig.eventId,
-      university: targetUniv,
-      submittedBy: adminName,
-      submittedAt: nowTs,
-      teamIds: promoCheckedIds,
-      proofFileName: promoProofFile.name,
-      proofFileSize: promoProofFile.size,
-      proofFileUrl: promoProofFile.fileUrl,
-      status: 'pending',
-    };
-    onUpdatePromotionBatches([
-      newBatch,
-      ...promotionBatches.filter(
-        (b) =>
-          !(
-            b.eventId === activeConfig.eventId &&
-            b.university === targetUniv &&
-            b.status === 'rejected'
-          )
-      ),
-    ]);
+    const existingEditableBatch = promotionBatches.find(
+      (b) =>
+        b.eventId === activeConfig.eventId &&
+        b.university === targetUniv &&
+        b.status !== 'approved'
+    );
+    if (existingEditableBatch) {
+      onUpdatePromotionBatches(
+        promotionBatches.map((b) =>
+          b.id === existingEditableBatch.id
+            ? {
+                ...b,
+                submittedBy: adminName,
+                submittedAt: nowTs,
+                teamIds: [...promoCheckedIds],
+                proofFileName: promoProofFile.name,
+                proofFileSize: promoProofFile.size,
+                proofFileUrl: promoProofFile.fileUrl,
+                status: 'pending',
+                rejectReason: undefined,
+                reviewedBy: undefined,
+                reviewedAt: undefined,
+              }
+            : b
+        )
+      );
+    } else {
+      const newBatch: WorksSchoolPromotionBatch = {
+        id: `wbatch-${Date.now()}`,
+        eventId: activeConfig.eventId,
+        university: targetUniv,
+        submittedBy: adminName,
+        submittedAt: nowTs,
+        teamIds: [...promoCheckedIds],
+        proofFileName: promoProofFile.name,
+        proofFileSize: promoProofFile.size,
+        proofFileUrl: promoProofFile.fileUrl,
+        status: 'pending',
+      };
+      onUpdatePromotionBatches([newBatch, ...promotionBatches]);
+    }
+
     const promoSet = new Set(promoCheckedIds);
     onUpdateWorksTeams(
       worksTeams.map((t) => {
@@ -1822,6 +2034,7 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
             ...t,
             status: 'not_promoted_prelim',
             isPromotedToPrelim: false,
+            schoolRank: undefined,
             secretariatAuditStatus: 'none',
             secretariatRejectReason: undefined,
             updatedAt: nowTs,
@@ -1830,128 +2043,142 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
         return t;
       })
     );
+    onAddAuditLog?.({
+      operator: adminName,
+      ip: '10.28.104.22',
+      location: '作品赛报名管理',
+      device: 'Web 管理端',
+      action: `申报高校晋级队伍（${targetUniv} · ${promoCheckedIds.length} 支）`,
+      result: '成功',
+      detail: `已按自由作品赛与命题挑战赛两赛道生成校内排名并提交秘书处复核`,
+    });
     notify(
-      `已向秘书处申报 ${promoCheckedIds.length} 支晋级队伍（已按自由作品赛及各命题方向保存独立校内排名），其余未入选候选队伍已标记为「未晋级初赛」。`
+      `已向秘书处申报【${targetUniv}】 ${promoCheckedIds.length} 支晋级队伍（已按自由作品赛与命题挑战赛分开计算独立校内排名），其余未入选队伍已标记为「未晋级初赛」。`
     );
     setShowPromoDeclareModal(false);
   };
 
-  // 秘书处 Tab 1：初审通过（阶段6 -> 阶段8 初赛评审中）
-  const handleSecretariatApproveBatch = (batch: WorksSchoolPromotionBatch) => {
-    const nowTs = '2026-10-28 17:10:00';
+  // 秘书处 Tab 3：统一处理高校晋级名单复核（通过 / 驳回）
+  const handleConfirmSecretariatWorksBatchAudit = () => {
+    if (!secBatchAuditModal) return;
+    setSecBatchAuditError(null);
+    const { batch, decision } = secBatchAuditModal;
+    const isApprove = decision === 'approve';
+    const reason = secBatchRejectReason.trim();
+    if (!isApprove && !reason) {
+      setSecBatchAuditError('强校验拦截：驳回高校晋级名单时必须填写具体驳回原因！');
+      return;
+    }
+    const nowTs = getWorksCurrentDateTimeString();
+    const batchTeamSet = new Set(batch.teamIds);
+
     onUpdatePromotionBatches(
       promotionBatches.map((b) =>
         b.id === batch.id
           ? {
               ...b,
-              status: 'approved',
+              status: isApprove ? 'approved' : 'rejected',
+              rejectReason: isApprove ? undefined : reason,
               reviewedBy: adminName,
               reviewedAt: nowTs,
-              rejectReason: undefined,
             }
           : b
       )
     );
+
     onUpdateWorksTeams(
       worksTeams.map((t) => {
-        if (batch.teamIds.includes(t.id)) {
-          return {
-            ...t,
-            status: 'prelim_reviewing',
-            isPromotedToPrelim: true,
-            secretariatAuditStatus: 'approved',
-            secretariatRejectReason: undefined,
-            secretariatAuditedAt: nowTs,
-            updatedAt: nowTs,
-          };
-        }
-        return t;
-      })
-    );
-    notify(
-      `已通过【${batch.university}】晋级名单复核，名单内 ${batch.teamIds.length} 支队伍正式进入「初赛评审中」！`
-    );
-  };
-
-  // 秘书处 Tab 1：初审驳回高校晋级名单（阶段6 -> 阶段9 待秘书处初审 / 初审驳回（待高校重报））
-  const handleSecretariatRejectBatch = () => {
-    if (!rejectBatchModal || !rejectBatchReason.trim()) return;
-    const reason = rejectBatchReason.trim();
-    const nowTs = '2026-10-28 17:12:00';
-    onUpdatePromotionBatches(
-      promotionBatches.map((b) =>
-        b.id === rejectBatchModal.id
+        if (!batchTeamSet.has(t.id)) return t;
+        return isApprove
           ? {
-              ...b,
-              status: 'rejected',
-              rejectReason: reason,
-              reviewedBy: adminName,
-              reviewedAt: nowTs,
+              ...t,
+              status: 'prelim_reviewing',
+              isPromotedToPrelim: true,
+              secretariatAuditStatus: 'approved',
+              secretariatRejectReason: undefined,
+              secretariatAuditedAt: nowTs,
+              updatedAt: nowTs,
             }
-          : b
-      )
-    );
-    const rejectedTeamIds = new Set(rejectBatchModal.teamIds);
-    onUpdateWorksTeams(
-      worksTeams.map((t) =>
-        rejectedTeamIds.has(t.id)
-          ? {
+          : {
               ...t,
               status: 'pending_promotion',
               secretariatAuditStatus: 'rejected',
               secretariatRejectReason: reason,
               secretariatAuditedAt: nowTs,
               updatedAt: nowTs,
-            }
-          : t
-      )
+            };
+      })
     );
-    notify(`已驳回【${rejectBatchModal.university}】晋级申报批次，已通知高校管理员重新修改晋级名单并提交。`);
-    setRejectBatchModal(null);
-    setRejectBatchReason('');
+
+    onAddAuditLog?.({
+      operator: adminName,
+      ip: '10.28.104.22',
+      location: '作品赛报名管理',
+      device: 'Web 管理端',
+      action: `秘书处${isApprove ? '通过' : '驳回'}高校晋级名单（${batch.university}）`,
+      result: '成功',
+      detail: isApprove
+        ? `批次内 ${batch.teamIds.length} 支队伍正式进入初赛评审`
+        : `驳回原因：${reason}`,
+    });
+
+    notify(
+      isApprove
+        ? `已通过【${batch.university}】晋级名单复核，名单内 ${batch.teamIds.length} 支队伍正式进入「初赛评审中」！`
+        : `已驳回【${batch.university}】晋级申报批次，已通知相关高校管理员重新调整并提报。`
+    );
+    setSecBatchAuditModal(null);
+    setSecBatchRejectReason('');
+    setSecBatchAuditError(null);
   };
 
-  // 供【分配评审专家】弹窗计算待分配目标作品清单
+  // 供【分配评审专家】弹窗计算待分配目标作品清单（严格仅包含对应阶段状态为“未分配”的队伍）
   const assignDrawerTargetTeams = useMemo(() => {
     if (assignDrawerStage === 'school') {
       if (selectedSchoolTeamIds.length > 0) {
-        return schoolReviewCandidates.filter((t) => selectedSchoolTeamIds.includes(t.id));
+        return unassignedSchoolTeams.filter((t) => selectedSchoolTeamIds.includes(t.id));
       }
-      const activeOnly = schoolReviewCandidates.filter((t) => t.status === 'school_reviewing');
-      return activeOnly.length > 0 ? activeOnly : schoolReviewCandidates;
+      return unassignedSchoolTeams;
     }
     if (assignDrawerStage === 'prelim') {
       if (selectedPrelimTeamIds.length > 0) {
-        return prelimTeams.filter((t) => selectedPrelimTeamIds.includes(t.id));
+        return unassignedPrelimTeams.filter((t) => selectedPrelimTeamIds.includes(t.id));
       }
-      const activeOnly = prelimTeams.filter((t) => t.status === 'prelim_reviewing');
-      return activeOnly.length > 0 ? activeOnly : prelimTeams;
+      return unassignedPrelimTeams;
     }
     return [];
   }, [
     assignDrawerStage,
     selectedSchoolTeamIds,
-    schoolReviewCandidates,
+    unassignedSchoolTeams,
     selectedPrelimTeamIds,
-    prelimTeams,
+    unassignedPrelimTeams,
   ]);
 
-  // 秘书处 Tab 4：【申报决赛名单】弹窗初始化（支持双栏穿梭 + 分赛道/命题方向独立排名）
+  const computeFinalistAutoSelectionForScope = (scopeTeams: WorksTeamRecord[]) => {
+    const groupOrder = [
+      '自由作品赛',
+      ...(activeConfig?.propositionDirections && activeConfig.propositionDirections.length > 0
+        ? activeConfig.propositionDirections
+        : WORKS_PROPOSITION_DIRECTIONS),
+    ];
+    return computeGroupedAutoSelectedIds(
+      scopeTeams,
+      'prelim',
+      getWorksTrackGroupKey,
+      groupOrder,
+      activeConfig?.prelimPromoMode || 'ratio',
+      activeConfig?.prelimPromoValue ?? 100
+    );
+  };
+
+  // 秘书处 Tab 4：【申报决赛名单】弹窗初始化（全国所有院校统一按赛道及各命题方向独立排名与向上取整）
   const handleOpenGenerateFinalists = () => {
-    const ranked = [...prelimTeams]
-      .map((t) => ({
-        team: t,
-        summary: computeExpertReviewSummary(t.prelimAssignedExperts),
-      }))
-      .sort((a, b) => (b.summary.averageScore ?? -1) - (a.summary.averageScore ?? -1));
-
-    const targetCount = activeConfig
-      ? activeConfig.prelimPromoMode === 'ratio'
-        ? Math.max(1, Math.ceil((ranked.length * activeConfig.prelimPromoValue) / 100))
-        : Math.min(ranked.length, activeConfig.prelimPromoValue)
-      : Math.max(1, Math.ceil(ranked.length * 0.5));
-
-    setFinalistCheckedIds(ranked.slice(0, targetCount).map((r) => r.team.id));
+    if (prelimTeams.length === 0) {
+      notify('当前暂无可申报决赛的初赛队伍！');
+      return;
+    }
+    setFinalistCheckedIds(computeFinalistAutoSelectionForScope(prelimTeams));
     setFinalistLeftCheckedIds([]);
     setFinalistLeftSearch('');
     setFinalistLeftDirFilter('all');
@@ -1960,8 +2187,10 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
   };
 
   const handlePublishFinalists = () => {
+    const scopeTeams = prelimTeams;
+    const scopeIdSet = new Set(scopeTeams.map((t) => t.id));
     const finalistSet = new Set(finalistCheckedIds);
-    const nowTs = '2026-10-28 17:20:00';
+    const nowTs = getWorksCurrentDateTimeString();
     // 按自由作品赛及命题挑战赛各个方向分别计算 1, 2, 3... 初赛排名
     const prelimGroupRankMap = new Map<string, number>();
     const prelimGroupCounter = new Map<string, number>();
@@ -1976,7 +2205,7 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
 
     onUpdateWorksTeams(
       worksTeams.map((t) => {
-        if (!prelimTeams.some((p) => p.id === t.id)) return t;
+        if (!scopeIdSet.has(t.id)) return t;
         if (finalistSet.has(t.id)) {
           return {
             ...t,
@@ -1992,14 +2221,27 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
           ...t,
           status: 'eliminated',
           isFinalistSelected: false,
+          prelimRank: undefined,
           secretariatAuditStatus: 'rejected',
           secretariatAuditedAt: nowTs,
           updatedAt: nowTs,
         };
       })
     );
+    onAddAuditLog?.({
+      operator: adminName,
+      ip: '10.28.104.22',
+      location: '作品赛报名管理',
+      device: 'Web 管理端',
+      action: '发布决赛晋级名单（全国统一选拔）',
+      result: '成功',
+      detail: `共选入 ${finalistCheckedIds.length} 支晋级决赛，其余 ${Math.max(
+        0,
+        scopeTeams.length - finalistCheckedIds.length
+      )} 支标记为止步初赛`,
+    });
     notify(
-      `决赛名单已正式发布！共 ${finalistCheckedIds.length} 支队伍变更为「已晋级决赛」（已按赛道及方向保存独立排名），其余未入围队伍变更为「止步初赛」。`
+      `决赛名单已正式发布！共 ${finalistCheckedIds.length} 支队伍变更为「已晋级决赛」（已按自由作品赛及各命题方向保存独立排名），其余未入围队伍变更为「止步初赛」。`
     );
     setShowFinalistGenModal(false);
   };
@@ -3356,85 +3598,6 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                 })}
               </div>
 
-              {activeViewingWorkTeam.finalSupplementAttachments.length > 0 && (
-                <div className="p-4 rounded-xl bg-emerald-50/60 border border-emerald-200 text-xs space-y-2">
-                  <div className="font-extrabold text-emerald-800">
-                    决赛补充材料（{activeViewingWorkTeam.finalSupplementAttachments.length} 个）
-                  </div>
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                    {activeViewingWorkTeam.finalSupplementAttachments.map((f) => {
-                      const previewCategory = getAttachmentPreviewCategory(f.name, f.ext);
-                      const canPreview = previewCategory !== 'unsupported';
-                      const isDocNewWin = previewCategory === 'document';
-                      const previewMeta: PreviewableAttachmentMeta = {
-                        name: f.name,
-                        ext: f.ext,
-                        sizeLabel: f.sizeLabel,
-                        uploadedAt: f.uploadedAt,
-                        fileUrl: f.fileUrl,
-                        slotLabel: '决赛补充材料',
-                        teamName: activeViewingWorkTeam.teamName,
-                        university: activeViewingWorkTeam.university,
-                        workTitle: activeViewingWorkTeam.workTitle,
-                        workSummary: activeViewingWorkTeam.workSummary,
-                        workInnovation: activeViewingWorkTeam.workInnovation,
-                        propositionDirection: activeViewingWorkTeam.propositionDirection,
-                        kind: 'work_attachment',
-                      };
-                      return (
-                        <div
-                          key={f.id}
-                          className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-white border border-emerald-200"
-                        >
-                          {canPreview ? (
-                            <button
-                              type="button"
-                              onClick={() => handlePreviewAttachment(previewMeta)}
-                              title={isDocNewWin ? '点击在新窗口预览文档' : '点击打开弹窗预览'}
-                              className="font-semibold text-slate-800 hover:text-emerald-700 hover:underline truncate text-left cursor-pointer"
-                            >
-                              {f.name}
-                            </button>
-                          ) : (
-                            <span className="font-semibold text-slate-800 truncate">{f.name}</span>
-                          )}
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            <span className="font-mono-num text-[11px] text-slate-400 mr-0.5">
-                              {f.sizeLabel}
-                            </span>
-                            {canPreview && (
-                              <button
-                                type="button"
-                                onClick={() => handlePreviewAttachment(previewMeta)}
-                                title={isDocNewWin ? '新窗口打开预览' : '打开弹窗预览'}
-                                className="px-2 py-0.5 rounded bg-slate-100 hover:bg-emerald-600 text-slate-700 hover:text-white border border-slate-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors"
-                              >
-                                {isDocNewWin ? (
-                                  <ExternalLink className="w-3 h-3" />
-                                ) : (
-                                  <Eye className="w-3 h-3" />
-                                )}
-                                <span>预览</span>
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() =>
-                                handleDownloadSingleAttachment(f, activeViewingWorkTeam.teamName)
-                              }
-                              className="px-2 py-0.5 rounded bg-emerald-50 hover:bg-emerald-600 text-emerald-700 hover:text-white border border-emerald-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors"
-                            >
-                              <Download className="w-3 h-3" />
-                              <span>下载</span>
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
               {(() => {
                 const latestVer = getLatestWorksVersion(activeViewingWorkTeam);
                 return (
@@ -4606,12 +4769,10 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                 const targetUniv =
                   adminRole === 'school_admin'
                     ? adminInstitutionName
-                    : tab2SchoolFilter !== 'all'
-                    ? tab2SchoolFilter
-                    : adminInstitutionName;
-                const rejectedSchoolBatch = eventBatches.find(
-                  (b) => b.university === targetUniv && b.status === 'rejected'
-                );
+                    : tab2DeclareSchool || (tab2SchoolFilter !== 'all' ? tab2SchoolFilter : '');
+                const rejectedSchoolBatch = targetUniv
+                  ? eventBatches.find((b) => b.university === targetUniv && b.status === 'rejected')
+                  : eventBatches.find((b) => b.status === 'rejected');
                 if (!rejectedSchoolBatch) return null;
                 return (
                   <div className="p-4 rounded-2xl bg-red-50 border border-red-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
@@ -4630,7 +4791,7 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                     </div>
                     <button
                       type="button"
-                      onClick={handleOpenPromoDeclareModal}
+                      onClick={() => handleOpenPromoDeclareModal(rejectedSchoolBatch.university)}
                       className="px-3.5 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold shrink-0 cursor-pointer"
                     >
                       重新申报晋级队伍
@@ -4735,60 +4896,142 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                 </div>
               </div>
 
-              <div className="bg-white rounded-2xl border border-slate-200/90 p-4 flex flex-wrap items-center justify-between gap-3 shadow-2xs">
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <button
-                    type="button"
-                    disabled={
-                      !activeConfig.enableSchoolReview ||
-                      schoolReviewCandidates.length === 0 ||
-                      isFinalistListPublished
-                    }
-                    title={
-                      !activeConfig.enableSchoolReview
-                        ? '校内评审开关处于关闭状态，无法分配评审专家'
-                        : undefined
-                    }
-                    onClick={() => {
-                      if (!activeConfig.enableSchoolReview) {
-                        notify('校内评审开关处于关闭状态，无法分配评审专家！');
-                        return;
-                      }
-                      setAssignDrawerStage('school');
-                    }}
-                    className="px-4 py-2 rounded-xl bg-white hover:bg-sky-50 border border-[#0284C7] text-[#0284C7] disabled:bg-slate-100 disabled:border-slate-200 disabled:text-slate-400 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
-                  >
-                    {!activeConfig.enableSchoolReview ? (
-                      <Lock className="w-4 h-4" />
-                    ) : (
-                      <UserCheck className="w-4 h-4" />
-                    )}
-                    <span>
-                      分配评审专家
-                      {!activeConfig.enableSchoolReview
-                        ? '（校内评审未开启）'
-                        : selectedSchoolTeamIds.length > 0
-                        ? `（已勾选 ${selectedSchoolTeamIds.length} 队）`
-                        : ''}
-                    </span>
-                  </button>
+              {(() => {
+                const filteredSchoolFallback =
+                  tab2SchoolFilter !== 'all' && declarableSchoolsInEvent.includes(tab2SchoolFilter)
+                    ? tab2SchoolFilter
+                    : '';
+                const targetTab2Univ =
+                  adminRole === 'school_admin'
+                    ? adminInstitutionName
+                    : tab2DeclareSchool || filteredSchoolFallback;
+                const currentTab2EditableBatch = targetTab2Univ
+                  ? eventBatches.find(
+                      (b) => b.university === targetTab2Univ && b.status !== 'approved'
+                    ) || null
+                  : null;
+                const selectedUnassignedCount =
+                  selectedSchoolTeamIds.length > 0
+                    ? unassignedSchoolTeams.filter((t) => selectedSchoolTeamIds.includes(t.id))
+                        .length
+                    : 0;
+                return (
+                  <div className="bg-white rounded-2xl border border-slate-200/90 p-4 flex flex-wrap items-center justify-between gap-3 shadow-2xs">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <button
+                        type="button"
+                        disabled={
+                          !activeConfig.enableSchoolReview ||
+                          unassignedSchoolTeams.length === 0 ||
+                          isFinalistListPublished
+                        }
+                        title={
+                          !activeConfig.enableSchoolReview
+                            ? '校内评审开关处于关闭状态，无法分配评审专家'
+                            : unassignedSchoolTeams.length === 0
+                            ? '当前暂无“未分配”校内专家的队伍'
+                            : undefined
+                        }
+                        onClick={() => {
+                          if (!activeConfig.enableSchoolReview) {
+                            notify('校内评审开关处于关闭状态，无法分配评审专家！');
+                            return;
+                          }
+                          if (selectedSchoolTeamIds.length > 0 && selectedUnassignedCount === 0) {
+                            notify(
+                              '所选队伍均已分配过校内评审专家，仅支持对“未分配”队伍批量分配；如需调整已分配队伍，请点击行内【分配详情】。'
+                            );
+                            return;
+                          }
+                          setAssignDrawerStage('school');
+                        }}
+                        className="px-4 py-2 rounded-xl bg-white hover:bg-sky-50 border border-[#0284C7] text-[#0284C7] disabled:bg-slate-100 disabled:border-slate-200 disabled:text-slate-400 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
+                      >
+                        {!activeConfig.enableSchoolReview ? (
+                          <Lock className="w-4 h-4" />
+                        ) : (
+                          <UserCheck className="w-4 h-4" />
+                        )}
+                        <span>
+                          分配评审专家
+                          {!activeConfig.enableSchoolReview
+                            ? '（校内评审未开启）'
+                            : selectedSchoolTeamIds.length > 0
+                            ? `（待分配 ${selectedUnassignedCount} 队）`
+                            : `（未分配 ${unassignedSchoolTeams.length} 队）`}
+                        </span>
+                      </button>
 
-                  <button
-                    type="button"
-                    onClick={handleOpenPromoDeclareModal}
-                    className="px-4 py-2 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
-                  >
-                    <Send className="w-4 h-4" />
-                    <span>申报晋级队伍</span>
-                  </button>
-                </div>
+                      <span className="text-xs text-slate-500">
+                        {activeConfig.enableSchoolReview
+                          ? `校内评审截止：${activeConfig.schoolReviewDeadline || '不限时（手动关闭）'}（校赛得分仅作申报参考，未分配/未评分队伍亦可直接申报）`
+                          : '校内评审开关已关闭，高校可直接申报晋级队伍'}
+                      </span>
+                    </div>
 
-                <span className="text-xs text-slate-500">
-                  {activeConfig.enableSchoolReview
-                    ? `校内评审截止：${activeConfig.schoolReviewDeadline || '不限时（手动关闭）'} · 支持智能分配与单作品分配详情调整`
-                    : '校内评审开关已关闭：不可分配评审专家或开展校内评审，高校可直接申报晋级队伍。'}
-                </span>
-              </div>
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      {adminRole !== 'school_admin' ? (
+                        <div className="flex items-center gap-1.5 text-xs">
+                          <span className="font-bold text-slate-600 shrink-0">当前申报院校：</span>
+                          <div
+                            className={`w-52 rounded-lg transition-all ${
+                              tab2DeclareSchoolHighlight && !targetTab2Univ
+                                ? 'ring-2 ring-red-500 ring-offset-1'
+                                : ''
+                            }`}
+                          >
+                            <SearchableSchoolSelect
+                              value={targetTab2Univ}
+                              onChange={(val) => {
+                                setTab2DeclareSchool(val);
+                                setTab2DeclareSchoolHighlight(false);
+                              }}
+                              options={declarableSchoolsInEvent}
+                              allLabel=""
+                              placeholder="请先选择申报院校"
+                            />
+                          </div>
+                          {tab2DeclareSchoolHighlight && !targetTab2Univ && (
+                            <span className="text-[11px] font-bold text-red-600">
+                              请先选定院校
+                            </span>
+                          )}
+                        </div>
+                      ) : (
+                        <span className="text-xs font-bold text-slate-600">
+                          当前申报院校：【{adminInstitutionName}】
+                        </span>
+                      )}
+
+                      {currentTab2EditableBatch && currentTab2EditableBatch.status === 'pending' && (
+                        <button
+                          type="button"
+                          onClick={() => handleWithdrawWorksPromotionSubmission(targetTab2Univ)}
+                          className="px-3.5 py-2 rounded-xl border border-amber-300 bg-white hover:bg-amber-50 text-amber-800 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer shadow-2xs transition-colors"
+                        >
+                          <RefreshCw className="w-3.5 h-3.5" />
+                          <span>撤回提报</span>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => handleOpenPromoDeclareModal(targetTab2Univ || undefined)}
+                        className="px-4 py-2 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer shadow-xs transition-all"
+                      >
+                        <Send className="w-4 h-4" />
+                        <span>
+                          {currentTab2EditableBatch?.status === 'rejected'
+                            ? '重新申报晋级队伍'
+                            : currentTab2EditableBatch?.status === 'pending'
+                            ? '修改已提报晋级名单'
+                            : '申报晋级队伍'}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
 
               <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs overflow-hidden">
                 <div className="overflow-x-auto">
@@ -5342,7 +5585,11 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                                     <>
                                       <button
                                         type="button"
-                                        onClick={() => handleSecretariatApproveBatch(batch)}
+                                        onClick={() => {
+                                          setSecBatchAuditError(null);
+                                          setSecBatchRejectReason('');
+                                          setSecBatchAuditModal({ batch, decision: 'approve' });
+                                        }}
                                         className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer"
                                       >
                                         通过（进初赛）
@@ -5350,8 +5597,9 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                                       <button
                                         type="button"
                                         onClick={() => {
-                                          setRejectBatchReason('');
-                                          setRejectBatchModal(batch);
+                                          setSecBatchAuditError(null);
+                                          setSecBatchRejectReason('');
+                                          setSecBatchAuditModal({ batch, decision: 'reject' });
                                         }}
                                         className="px-2.5 py-1 rounded-lg bg-red-50 hover:bg-red-100 border border-red-200 text-red-600 font-bold cursor-pointer"
                                       >
@@ -5442,17 +5690,31 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                     type="button"
                     disabled={
                       !(activeConfig.enablePrelimReview ?? true) ||
-                      prelimTeams.length === 0 ||
+                      unassignedPrelimTeams.length === 0 ||
                       isFinalistListPublished
                     }
                     title={
                       !(activeConfig.enablePrelimReview ?? true)
                         ? '初赛评审开关处于关闭状态，无法分配评审专家'
+                        : unassignedPrelimTeams.length === 0
+                        ? '当前暂无“未分配”初赛专家的队伍'
                         : undefined
                     }
                     onClick={() => {
                       if (!(activeConfig.enablePrelimReview ?? true)) {
                         notify('初赛评审开关处于关闭状态，无法分配评审专家！');
+                        return;
+                      }
+                      const selectedUnassigned =
+                        selectedPrelimTeamIds.length > 0
+                          ? unassignedPrelimTeams.filter((t) =>
+                              selectedPrelimTeamIds.includes(t.id)
+                            ).length
+                          : 0;
+                      if (selectedPrelimTeamIds.length > 0 && selectedUnassigned === 0) {
+                        notify(
+                          '所选队伍均已分配过初赛评审专家，仅支持对“未分配”队伍批量分配；如需调整已分配队伍，请点击行内【分配详情】。'
+                        );
                         return;
                       }
                       setAssignDrawerStage('prelim');
@@ -5469,10 +5731,31 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                       {!(activeConfig.enablePrelimReview ?? true)
                         ? '（初赛评审未开启）'
                         : selectedPrelimTeamIds.length > 0
-                        ? `（已选 ${selectedPrelimTeamIds.length} 队）`
-                        : ''}
+                        ? `（待分配 ${
+                            unassignedPrelimTeams.filter((t) =>
+                              selectedPrelimTeamIds.includes(t.id)
+                            ).length
+                          } 队）`
+                        : `（未分配 ${unassignedPrelimTeams.length} 队）`}
                     </span>
                   </button>
+
+                  {activeConfig.prelimReviewDeadline && (
+                    <span className="text-xs text-slate-500">
+                      初赛截止：
+                      <strong className="font-mono-num text-slate-700">
+                        {activeConfig.prelimReviewDeadline}
+                      </strong>
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5 text-xs">
+                  {!(activeConfig.enablePrelimReview ?? true) && (
+                    <span className="text-red-600 font-bold">
+                      初赛评审开关已关闭，暂不可分配初赛专家或开展初赛评审
+                    </span>
+                  )}
 
                   <button
                     type="button"
@@ -5483,25 +5766,6 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                     <Award className="w-4 h-4" />
                     <span>申报决赛名单</span>
                   </button>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500">
-                  {!(activeConfig.enablePrelimReview ?? true) && (
-                    <span className="text-red-600 font-bold">
-                      初赛评审开关已关闭，暂不可分配初赛专家或开展初赛评审
-                    </span>
-                  )}
-                  {activeConfig.prelimReviewDeadline && (
-                    <span>
-                      初赛截止：
-                      <strong className="font-mono-num text-slate-700">
-                        {activeConfig.prelimReviewDeadline}
-                      </strong>
-                    </span>
-                  )}
-                  <span>
-                    分差提醒阈值：<strong className="text-red-600">&gt; {threshold} 分标红</strong>
-                  </span>
                 </div>
               </div>
 
@@ -5583,15 +5847,19 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                                 </span>
                               </td>
                               <td className="py-3.5 px-4 font-mono-num whitespace-nowrap">
-                                <span
-                                  className={
-                                    rev.isAllScored
-                                      ? 'text-emerald-700 font-bold'
-                                      : 'text-amber-600 font-bold'
-                                  }
-                                >
-                                  {rev.scoredCount}/{rev.assignedCount} 已评
-                                </span>
+                                {rev.assignedCount === 0 ? (
+                                  <span className="text-slate-400">未分配</span>
+                                ) : (
+                                  <span
+                                    className={
+                                      rev.isAllScored
+                                        ? 'text-emerald-700 font-bold'
+                                        : 'text-amber-600 font-bold'
+                                    }
+                                  >
+                                    {rev.scoredCount}/{rev.assignedCount} 已评
+                                  </span>
+                                )}
                               </td>
                               <td className="py-3.5 px-4 font-mono-num whitespace-nowrap">
                                 <div className="flex flex-col gap-0.5">
@@ -5704,6 +5972,7 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                     )
                   );
                   setTab5ModifyDeadlineDraft(null);
+                  setIsEditingTab5Deadline(false);
                   onAddAuditLog?.({
                     operator: adminName,
                     ip: '10.28.104.22',
@@ -5717,32 +5986,18 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                 };
 
                 return (
-                  <div className="bg-white rounded-2xl border border-emerald-200/90 shadow-2xs p-4 sm:p-5 space-y-3 text-xs">
-                    <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
-                      <div className="flex flex-wrap items-center gap-3">
-                        <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900">
-                          <CalendarClock className="w-4 h-4 text-emerald-600 shrink-0" />
-                          <span className="font-bold">晋级决赛作品修改截止时间：</span>
+                  <div className="bg-white rounded-2xl border border-emerald-200/90 shadow-2xs p-4 sm:p-5 space-y-2.5 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <CalendarClock className="w-4 h-4 text-emerald-600 shrink-0" />
+                        <span className="font-extrabold text-slate-800">
+                          晋级决赛作品修改截止时间：
+                        </span>
+                        {!isEditingTab5Deadline ? (
                           <span className="font-mono-num font-extrabold text-emerald-700">
                             {savedModifyDeadline}
                           </span>
-                        </div>
-                        <span
-                          className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold ${
-                            isWindowOpen
-                              ? 'bg-sky-50 text-[#0284C7] border-sky-200'
-                              : 'bg-slate-100 text-slate-600 border-slate-200'
-                          }`}
-                        >
-                          {isWindowOpen ? '修改通道开放中' : '已过截止时间（作品已锁定）'}
-                        </span>
-                      </div>
-
-                      {canConfigureFinalDeadline ? (
-                        <div className="flex flex-wrap items-center gap-2.5 pt-2 xl:pt-0 border-t xl:border-t-0 border-slate-100">
-                          <span className="font-extrabold text-slate-800 shrink-0">
-                            修改截止时间设置：
-                          </span>
+                        ) : (
                           <input
                             type="datetime-local"
                             step="1"
@@ -5756,13 +6011,58 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                             }}
                             className="px-3 py-1.5 text-xs font-mono-num bg-slate-50 border border-slate-300 rounded-lg focus:bg-white focus:border-[#0284C7] focus:outline-none"
                           />
-                          <button
-                            type="button"
-                            onClick={handleSaveFinalModifyDeadline}
-                            className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer shrink-0"
-                          >
-                            保存截止时间
-                          </button>
+                        )}
+                        <span
+                          className={`px-2.5 py-0.5 rounded-lg border text-[11px] font-bold ${
+                            isWindowOpen
+                              ? 'bg-sky-50 text-[#0284C7] border-sky-200'
+                              : 'bg-slate-100 text-slate-600 border-slate-200'
+                          }`}
+                        >
+                          {isWindowOpen ? '修改通道开放中' : '已过截止时间（作品已锁定）'}
+                        </span>
+                      </div>
+
+                      {canConfigureFinalDeadline ? (
+                        <div className="flex items-center gap-2">
+                          {!isEditingTab5Deadline ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setTab5ModifyDeadlineDraft({
+                                  configId: activeConfig.id,
+                                  value: savedModifyDeadline,
+                                });
+                                setTab5DeadlineError(null);
+                                setIsEditingTab5Deadline(true);
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-200 text-[#0284C7] font-bold inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Edit3 className="w-3 h-3" />
+                              <span>编辑</span>
+                            </button>
+                          ) : (
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={handleSaveFinalModifyDeadline}
+                                className="px-2.5 py-1 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] text-white font-bold cursor-pointer"
+                              >
+                                保存
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setIsEditingTab5Deadline(false);
+                                  setTab5ModifyDeadlineDraft(null);
+                                  setTab5DeadlineError(null);
+                                }}
+                                className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold cursor-pointer"
+                              >
+                                取消
+                              </button>
+                            </div>
+                          )}
                         </div>
                       ) : (
                         <span className="text-[11px] text-slate-500">
@@ -5777,7 +6077,7 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                       </div>
                     )}
                     <div className="text-[11px] text-slate-500">
-                      前台晋级决赛队伍的队长可在该截止时间前通过【我的报名 → 补充修改】更新作品名称、简介、核心创新点及 4 类作品附件；截止后将自动锁定不可修改。
+                      前台晋级决赛队伍的队长可在该截止时间前通过【我的报名 → 补充修改】重新上传或调整 4 类作品附件（作品名称、作品简介及核心创新点已锁定不可修改）；截止后将自动锁定。
                     </div>
                   </div>
                 );
@@ -5834,20 +6134,16 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
 
                     <button
                       type="button"
-                      disabled={finalistExportJob?.status === 'packing'}
-                      onClick={handleExportFinalistWorks}
-                      className="px-4 py-2 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] disabled:opacity-60 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
+                      disabled={selectedFinalistIds.length === 0}
+                      onClick={() => setConfirmRemoveFinalistsModal(true)}
+                      className="px-4 py-2 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 disabled:bg-slate-100 disabled:border-slate-200 disabled:text-slate-400 text-red-700 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed transition-colors"
                     >
-                      {finalistExportJob?.status === 'packing' ? (
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                      ) : (
-                        <Download className="w-4 h-4" />
-                      )}
+                      <Trash2 className="w-4 h-4" />
                       <span>
-                        导出参赛作品
+                        移除
                         {selectedFinalistIds.length > 0
                           ? `（已选 ${selectedFinalistIds.length} 队）`
-                          : '（全部队伍）'}
+                          : ''}
                       </span>
                     </button>
                   </div>
@@ -5865,35 +6161,6 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                     <span>重置</span>
                   </button>
                 </div>
-
-                {finalistExportJob && (
-                  <div className="p-3.5 rounded-xl bg-sky-50 border border-sky-200 space-y-2 text-xs">
-                    <div className="flex items-center justify-between font-bold text-[#0369A1]">
-                      <span className="flex items-center gap-2">
-                        {finalistExportJob.status === 'packing' ? (
-                          <Loader2 className="w-4 h-4 animate-spin" />
-                        ) : (
-                          <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                        )}
-                        <span>{finalistExportJob.label}</span>
-                      </span>
-                      <span className="font-mono-num">{finalistExportJob.progress}%</span>
-                    </div>
-                    <div className="w-full h-1.5 bg-sky-100 rounded-full overflow-hidden">
-                      <div
-                        className={`h-full bg-[#0284C7] transition-all duration-300 ${
-                          finalistExportJob.progress >= 100
-                            ? 'w-full'
-                            : finalistExportJob.progress >= 70
-                            ? 'w-3/4'
-                            : finalistExportJob.progress >= 40
-                            ? 'w-1/2'
-                            : 'w-1/4'
-                        }`}
-                      />
-                    </div>
-                  </div>
-                )}
               </div>
 
               {/* 晋级进决赛队伍清单表格 */}
@@ -6144,26 +6411,19 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
           </div>
         )}
 
-        {/* ================== 业务台弹窗 4：高校【申报晋级队伍】（宽屏双栏穿梭 + 左侧分页表格 + 分赛道/命题方向独立排名） ================== */}
+        {/* ================== 业务台弹窗 4：高校【申报晋级队伍】（宽屏双栏穿梭 + 左侧分页表格 + 两赛道独立排名） ================== */}
         {showPromoDeclareModal && (() => {
-          const targetUniv =
-            adminRole === 'school_admin'
-              ? adminInstitutionName
-              : tab2SchoolFilter !== 'all'
-              ? tab2SchoolFilter
-              : adminInstitutionName;
-          const promoEligiblePool = eligiblePromoTeams
-            .filter(
-              (t) =>
-                adminRole === 'school_admin' ||
-                tab2SchoolFilter === 'all' ||
-                t.university === targetUniv
-            )
-            .slice()
-            .sort(
-              (a, b) =>
-                (computeExpertReviewSummary(b.schoolAssignedExperts).averageScore ?? -1) -
-                (computeExpertReviewSummary(a.schoolAssignedExperts).averageScore ?? -1)
+          const targetUniv = promoDeclareUniv;
+          const existingPromoBatch =
+            eventBatches.find((b) => b.university === targetUniv && b.status !== 'approved') || null;
+          const promoEligiblePool = sortWorksTeamsForSelection(
+            eligiblePromoTeams.filter((t) => t.university === targetUniv),
+            'school'
+          );
+          const hasTargetSchoolScores =
+            Boolean(activeConfig.enableSchoolReview) &&
+            promoEligiblePool.some(
+              (t) => computeExpertReviewSummary(t.schoolAssignedExperts).averageScore !== null
             );
           const leftPoolTeamsAll = promoEligiblePool.filter(
             (t) => !promoCheckedIds.includes(t.id)
@@ -6171,8 +6431,20 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
           const leftSearchKw = promoLeftSearch.trim().toLowerCase();
           const leftPoolTeamsFiltered = leftPoolTeamsAll.filter((t) => {
             if (promoLeftDirFilter !== 'all') {
-              const gKey = getWorksTrackGroupKey(t);
-              if (gKey !== promoLeftDirFilter) return false;
+              if (promoLeftDirFilter === '自由作品赛' && t.trackType !== '自由作品赛') return false;
+              if (
+                promoLeftDirFilter === '命题挑战赛' &&
+                t.trackType !== '命题挑战赛'
+              ) {
+                return false;
+              }
+              if (
+                promoLeftDirFilter !== '自由作品赛' &&
+                promoLeftDirFilter !== '命题挑战赛' &&
+                t.propositionDirection !== promoLeftDirFilter
+              ) {
+                return false;
+              }
             }
             if (leftSearchKw) {
               const hit =
@@ -6205,15 +6477,11 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
             )
             .filter((t): t is WorksTeamRecord => Boolean(t));
 
-          const groupKeysOrder = [
-            '自由作品赛',
-            ...(activeConfig.propositionDirections && activeConfig.propositionDirections.length > 0
-              ? activeConfig.propositionDirections
-              : WORKS_PROPOSITION_DIRECTIONS),
-          ];
+          // 校内选拔阶段：自由作品赛与命题挑战赛两赛道分开独立计算排名（所有命题方向合并计算）
+          const groupKeysOrder = ['自由作品赛', '命题挑战赛'];
           const groupMap = new Map<string, WorksTeamRecord[]>();
           rightSelectedTeams.forEach((t) => {
-            const k = getWorksTrackGroupKey(t);
+            const k = getSchoolStagePoolKey(t);
             const list = groupMap.get(k) || [];
             list.push(t);
             groupMap.set(k, list);
@@ -6233,7 +6501,7 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                 <div className="px-6 py-4 bg-gradient-to-r from-[#0369A1] to-[#0284C7] text-white flex items-center justify-between shrink-0">
                   <div>
                     <div className="text-[11px] text-sky-100">
-                      校赛晋级推荐申报（按自由作品赛及各命题方向分别独立计算校内排名）
+                      校赛晋级推荐申报（自由作品赛与命题挑战赛分开独立计算校内排名，命题挑战赛各方向合并排名）
                     </div>
                     <h3 className="text-base font-extrabold mt-0.5">
                       申报晋级队伍 · {targetUniv}
@@ -6249,39 +6517,50 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                 </div>
 
                 <div className="p-5 sm:p-6 space-y-4 overflow-y-auto flex-1 text-xs">
-                  {hasSchoolScores ? (
+                  {existingPromoBatch &&
+                    (existingPromoBatch.status === 'rejected' ||
+                      existingPromoBatch.status === 'withdrawn') && (
+                      <div
+                        className={`p-3.5 rounded-xl border text-xs flex items-start gap-2.5 ${
+                          existingPromoBatch.status === 'rejected'
+                            ? 'bg-red-50 border-red-200 text-red-800'
+                            : 'bg-amber-50 border-amber-200 text-amber-900'
+                        }`}
+                      >
+                        <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                        <div className="space-y-0.5">
+                          <div className="font-extrabold">
+                            {existingPromoBatch.status === 'rejected'
+                              ? '秘书处复核驳回重报（已自动回显上次勾选队伍、校内排名及证明材料）：'
+                              : '撤回后重新编辑（已自动回显原勾选队伍、校内排名及已上传证明材料）：'}
+                          </div>
+                          {existingPromoBatch.rejectReason && (
+                            <div>驳回原因：{existingPromoBatch.rejectReason}</div>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                  {hasTargetSchoolScores ? (
                     <div className="p-3 rounded-xl bg-sky-50 border border-sky-200 flex flex-wrap items-center justify-between gap-3">
                       <span className="font-bold text-[#0369A1]">
-                        检测到校赛评分结果，可按规则自动选入并支持手动穿梭与组内排序：
+                        检测到校赛评分结果，已按分数由高到低排序（未完成评分与未分配排后，按比例向上取整且每赛道至少 1 队）：
                       </span>
                       <div className="inline-flex bg-white p-1 rounded-lg border border-sky-200">
                         <button
                           type="button"
                           onClick={() => {
                             setPromoSelectMode('auto');
-                            const scored = promoEligiblePool
-                              .map((t) => ({
-                                t,
-                                avg: computeExpertReviewSummary(t.schoolAssignedExperts)
-                                  .averageScore,
-                              }))
-                              .filter((x) => x.avg !== null)
-                              .sort((a, b) => (b.avg as number) - (a.avg as number));
-                            const n =
-                              activeConfig.schoolPromoMode === 'ratio'
-                                ? Math.max(
-                                    1,
-                                    Math.ceil(
-                                      (promoEligiblePool.length *
-                                        activeConfig.schoolPromoValue) /
-                                        100
-                                    )
-                                  )
-                                : Math.min(
-                                    promoEligiblePool.length,
-                                    activeConfig.schoolPromoValue
-                                  );
-                            setPromoCheckedIds(scored.slice(0, n).map((x) => x.t.id));
+                            setPromoCheckedIds(
+                              computeGroupedAutoSelectedIds(
+                                promoEligiblePool,
+                                'school',
+                                getSchoolStagePoolKey,
+                                ['自由作品赛', '命题挑战赛'],
+                                activeConfig.schoolPromoMode,
+                                activeConfig.schoolPromoValue
+                              )
+                            );
                             setPromoLeftCheckedIds([]);
                             setPromoLeftPage(1);
                           }}
@@ -6291,10 +6570,10 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                               : 'text-slate-600'
                           }`}
                         >
-                          按得分自动选入（前
+                          按得分自动选入（
                           {activeConfig.schoolPromoMode === 'ratio'
-                            ? `${activeConfig.schoolPromoValue}%`
-                            : `${activeConfig.schoolPromoValue}名`}
+                            ? `前 ${activeConfig.schoolPromoValue}%`
+                            : `最多 ${activeConfig.schoolPromoValue} 队`}
                           ）
                         </button>
                         <button
@@ -6311,8 +6590,28 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                       </div>
                     </div>
                   ) : (
-                    <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 font-semibold">
-                      当前暂无校赛打分记录（或未开启校内评审），请直接从左侧待选池将晋级队伍选入右侧并指定组内排名。
+                    <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 flex flex-wrap items-center justify-between gap-2 text-amber-800 font-semibold">
+                      <span>
+                        当前暂无校赛打分记录（或未开启校内评审），校赛得分仅作推荐参考，您可直接将未分配/未评分队伍选入右侧并指定组内排名。
+                      </span>
+                      {leftPoolTeamsAll.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPromoSelectMode('manual');
+                            setPromoCheckedIds((prev) => [
+                              ...prev,
+                              ...leftPoolTeamsAll
+                                .map((t) => t.id)
+                                .filter((id) => !prev.includes(id)),
+                            ]);
+                            setPromoLeftCheckedIds([]);
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-white border border-amber-300 text-amber-900 hover:bg-amber-100 font-bold cursor-pointer shrink-0"
+                        >
+                          一键选入全部待选队伍 ({leftPoolTeamsAll.length})
+                        </button>
+                      )}
                     </div>
                   )}
 
@@ -6371,6 +6670,7 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                         >
                           <option value="all">全部赛道/方向</option>
                           <option value="自由作品赛">自由作品赛</option>
+                          <option value="命题挑战赛">命题挑战赛（全部方向）</option>
                           {(activeConfig.propositionDirections &&
                           activeConfig.propositionDirections.length > 0
                             ? activeConfig.propositionDirections
@@ -6431,9 +6731,10 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                               </tr>
                             ) : (
                               pagedLeftPoolTeams.map((t) => {
-                                const avg = computeExpertReviewSummary(
+                                const schoolRev = computeExpertReviewSummary(
                                   t.schoolAssignedExperts
-                                ).averageScore;
+                                );
+                                const avg = schoolRev.averageScore;
                                 const isChecked = promoLeftCheckedIds.includes(t.id);
                                 return (
                                   <tr
@@ -6477,8 +6778,14 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                                         {getWorksTrackGroupKey(t)}
                                       </span>
                                     </td>
-                                    <td className="py-2.5 px-2.5 font-mono-num font-bold text-[#0284C7] whitespace-nowrap">
-                                      {avg !== null ? `${avg} 分` : '无评分'}
+                                    <td className="py-2.5 px-2.5 font-mono-num whitespace-nowrap">
+                                      {avg !== null ? (
+                                        <span className="font-bold text-[#0284C7]">{avg} 分</span>
+                                      ) : schoolRev.assignedCount === 0 ? (
+                                        <span className="text-slate-400 font-semibold">未分配</span>
+                                      ) : (
+                                        <span className="text-slate-400 font-semibold">未评分</span>
+                                      )}
                                     </td>
                                     <td className="py-2.5 px-2.5 text-right whitespace-nowrap">
                                       <button
@@ -6554,13 +6861,13 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                       <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-200">
                         <div>
                           <div className="text-xs sm:text-sm font-extrabold text-slate-900 flex items-center gap-2">
-                            <span>右侧：已选晋级名单（分赛道方向独立排名）</span>
+                            <span>右侧：已选晋级名单（自由作品赛 / 命题挑战赛独立排名）</span>
                             <span className="px-2 py-0.5 rounded-full text-[11px] font-mono-num font-extrabold bg-[#0284C7] text-white">
                               已选 {rightSelectedTeams.length} 支
                             </span>
                           </div>
                           <div className="text-[11px] text-slate-500 mt-0.5">
-                            各赛道与命题方向内部独立从 <strong>1, 2, 3...</strong> 编号排序
+                            自由作品赛与命题挑战赛各自内部从 <strong>1, 2, 3...</strong> 编号排序
                           </div>
                         </div>
                         {rightSelectedTeams.length > 0 && (
@@ -6869,43 +7176,127 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
           );
         })()}
 
-        {/* ================== 业务台弹窗 5：秘书处驳回高校晋级名单 ================== */}
-        {rejectBatchModal && (
+        {/* ================== 业务台弹窗 5：秘书处晋级名单复核（排版对齐防护赛） ================== */}
+        {secBatchAuditModal && (
           <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
-            <div className="bg-white rounded-2xl border border-slate-200 max-w-md w-full overflow-hidden shadow-2xl">
-              <div className="px-6 py-4 bg-red-600 text-white font-bold text-sm flex items-center justify-between">
-                <span>驳回【{rejectBatchModal.university}】晋级名单</span>
+            <div className="bg-white rounded-2xl border border-slate-200 max-w-lg w-full overflow-hidden shadow-2xl">
+              <div className="px-6 py-4 bg-slate-50 border-b border-slate-200 text-slate-900 font-extrabold text-sm flex items-center justify-between">
+                <span>
+                  秘书处复核 —— 【{secBatchAuditModal.batch.university}】晋级名单（共{' '}
+                  {secBatchAuditModal.batch.teamIds.length} 支队伍）
+                </span>
                 <button
                   type="button"
-                  onClick={() => setRejectBatchModal(null)}
-                  className="text-white/80 hover:text-white cursor-pointer"
+                  onClick={() => setSecBatchAuditModal(null)}
+                  className="text-slate-400 hover:text-slate-700 cursor-pointer"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
+
               <div className="p-6 space-y-4">
-                <textarea
-                  rows={3}
-                  value={rejectBatchReason}
-                  onChange={(e) => setRejectBatchReason(e.target.value)}
-                  placeholder="请输入驳回意见（如：公章不清晰 / 晋级名额超出比例要求）..."
-                  className="w-full px-3.5 py-2 text-xs border border-slate-300 rounded-xl focus:border-red-500 focus:outline-none"
-                />
-                <div className="flex justify-end gap-2">
+                {secBatchAuditError && (
+                  <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs font-bold text-red-700">
+                    {secBatchAuditError}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-2 gap-3">
                   <button
                     type="button"
-                    onClick={() => setRejectBatchModal(null)}
-                    className="px-4 py-2 text-xs text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer"
+                    onClick={() => {
+                      setSecBatchAuditError(null);
+                      setSecBatchAuditModal({ ...secBatchAuditModal, decision: 'approve' });
+                    }}
+                    className={`py-2.5 px-4 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer ${
+                      secBatchAuditModal.decision === 'approve'
+                        ? 'bg-emerald-50 border-emerald-500 text-emerald-800'
+                        : 'bg-white border-slate-200 text-slate-600'
+                    }`}
+                  >
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                    <span>审核通过整批名单</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSecBatchAuditError(null);
+                      setSecBatchAuditModal({ ...secBatchAuditModal, decision: 'reject' });
+                    }}
+                    className={`py-2.5 px-4 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer ${
+                      secBatchAuditModal.decision === 'reject'
+                        ? 'bg-red-50 border-red-500 text-red-800'
+                        : 'bg-white border-slate-200 text-slate-600'
+                    }`}
+                  >
+                    <XCircle className="w-4 h-4 text-red-600" />
+                    <span>驳回高校重报</span>
+                  </button>
+                </div>
+
+                {secBatchAuditModal.decision === 'approve' ? (
+                  <div className="p-4 rounded-xl bg-emerald-50/80 border border-emerald-200 text-xs text-emerald-900 leading-relaxed">
+                    <strong>秘书处复核通过后：</strong>【
+                    {secBatchAuditModal.batch.university}】提报的{' '}
+                    {secBatchAuditModal.batch.teamIds.length} 支队伍将正式进入
+                    <strong>“初赛评审中”</strong>，自动纳入{' '}
+                    <strong>【初赛评审与选拔】</strong>环节，同时前台个人中心与高校跟踪台同步更新！
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 leading-relaxed">
+                      <strong>打回高校重报机制：</strong>驳回后将直接退回给【
+                      {secBatchAuditModal.batch.university}
+                      】高校管理员重新调整晋级排名或补充校赛证明材料后重新提交（前台队长无需改动报名表）。
+                    </div>
+                    <label className="block text-xs font-bold text-slate-700">
+                      填写驳回原因 <span className="text-red-500">*（必填）</span>
+                    </label>
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                      <span className="text-slate-400">快捷原因：</span>
+                      {[
+                        '校赛成绩单缺少教务处或学院公章，请补充盖章扫描件后重新提报',
+                        '上传的证明材料模糊，无法核对各赛道晋级排名与成绩明细',
+                        '晋级推荐名单与成绩单排名顺序或数量规则不一致，请核对后重新提报',
+                      ].map((phrase) => (
+                        <button
+                          key={phrase}
+                          type="button"
+                          onClick={() => setSecBatchRejectReason(phrase)}
+                          className="px-2 py-1 rounded bg-slate-100 hover:bg-red-50 text-slate-700 hover:text-red-700 border border-slate-200 cursor-pointer"
+                        >
+                          {phrase.slice(0, 14)}...
+                        </button>
+                      ))}
+                    </div>
+                    <textarea
+                      rows={3}
+                      value={secBatchRejectReason}
+                      onChange={(e) => setSecBatchRejectReason(e.target.value)}
+                      placeholder="请输入具体驳回原因（如：公章不清晰、晋级名额与成绩单不一致等）..."
+                      className="w-full p-3 text-xs border border-slate-300 rounded-xl focus:border-[#0284C7] focus:outline-none"
+                    />
+                  </div>
+                )}
+
+                <div className="flex justify-end gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setSecBatchAuditModal(null)}
+                    className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer"
                   >
                     取消
                   </button>
                   <button
                     type="button"
-                    disabled={!rejectBatchReason.trim()}
-                    onClick={handleSecretariatRejectBatch}
-                    className="px-4 py-2 text-xs font-bold bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white rounded-lg cursor-pointer"
+                    onClick={handleConfirmSecretariatWorksBatchAudit}
+                    className={`px-6 py-2 rounded-lg text-white text-xs font-bold cursor-pointer ${
+                      secBatchAuditModal.decision === 'approve'
+                        ? 'bg-emerald-600 hover:bg-emerald-700'
+                        : 'bg-red-600 hover:bg-red-700'
+                    }`}
                   >
-                    确认驳回
+                    确认提交复核结论
                   </button>
                 </div>
               </div>
@@ -7128,8 +7519,9 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                         onClick={() => {
                           const target = viewingBatchModal;
                           setViewingBatchModal(null);
-                          setRejectBatchReason('');
-                          setRejectBatchModal(target);
+                          setSecBatchAuditError(null);
+                          setSecBatchRejectReason('');
+                          setSecBatchAuditModal({ batch: target, decision: 'reject' });
                         }}
                         className="px-4 py-2 rounded-xl bg-red-50 hover:bg-red-100 border border-red-200 text-red-600 text-xs font-bold cursor-pointer"
                       >
@@ -7138,8 +7530,11 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                       <button
                         type="button"
                         onClick={() => {
-                          handleSecretariatApproveBatch(viewingBatchModal);
+                          const target = viewingBatchModal;
                           setViewingBatchModal(null);
+                          setSecBatchAuditError(null);
+                          setSecBatchRejectReason('');
+                          setSecBatchAuditModal({ batch: target, decision: 'approve' });
                         }}
                         className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold cursor-pointer shadow-xs"
                       >
@@ -7196,13 +7591,8 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
 
         {/* ================== 业务台弹窗 8：秘书处【申报决赛名单】宽屏双栏穿梭 + 左侧分页表格 + 独立排名弹窗 ================== */}
         {showFinalistGenModal && (() => {
-          const sortedPrelimPool = prelimTeams
-            .slice()
-            .sort(
-              (a, b) =>
-                (computeExpertReviewSummary(b.prelimAssignedExperts).averageScore ?? -1) -
-                (computeExpertReviewSummary(a.prelimAssignedExperts).averageScore ?? -1)
-            );
+          const scopePrelimPool = prelimTeams;
+          const sortedPrelimPool = sortWorksTeamsForSelection(scopePrelimPool, 'prelim');
           const leftPoolTeamsAll = sortedPrelimPool.filter(
             (t) => !finalistCheckedIds.includes(t.id)
           );
@@ -7267,14 +7657,14 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                 <div className="px-6 py-4 bg-gradient-to-r from-[#0369A1] to-[#0284C7] text-white flex items-center justify-between shrink-0">
                   <div>
                     <div className="text-[11px] text-sky-100">
-                      系统已按初赛得分降序及规则（
+                      全国初赛队伍统一排位：按初赛得分降序排布（未完成评分与未分配排后），按规则（
                       {activeConfig.prelimPromoMode === 'ratio'
-                        ? `前 ${activeConfig.prelimPromoValue}%`
+                        ? `前 ${activeConfig.prelimPromoValue}% 向上取整`
                         : `全国 ${activeConfig.prelimPromoValue} 支`}
-                      ）预选入围队伍，支持手动增减及按赛道方向独立排名
+                      ）预选，并保证自由作品赛及各命题方向至少入选 1 队且独立排名
                     </div>
                     <h3 className="text-base font-extrabold mt-0.5">
-                      申报并发布全国总决赛晋级名单
+                      申报并发布决赛晋级名单 · 全国统一选拔
                     </h3>
                   </div>
                   <button
@@ -7289,11 +7679,15 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                 <div className="p-5 sm:p-6 space-y-4 overflow-y-auto flex-1 text-xs">
                   <div className="p-3 rounded-xl bg-sky-50 border border-sky-200 flex flex-wrap items-center justify-between gap-3">
                     <span className="text-slate-700 font-semibold">
-                      点击【发布决赛名单】后，右侧入围队伍将变更为「已晋级决赛」，其余变更为「止步初赛」。
+                      点击【发布决赛名单】后，右侧入围队伍将变更为「已晋级决赛」，其余待选队伍将变更为「止步初赛」。
                     </span>
                     <button
                       type="button"
-                      onClick={handleOpenGenerateFinalists}
+                      onClick={() => {
+                        setFinalistCheckedIds(computeFinalistAutoSelectionForScope(scopePrelimPool));
+                        setFinalistLeftCheckedIds([]);
+                        setFinalistLeftPage(1);
+                      }}
                       className="px-3 py-1.5 rounded-lg bg-white border border-sky-200 text-[#0284C7] font-bold hover:bg-sky-100 cursor-pointer shrink-0"
                     >
                       按初赛得分重算默认入围名单
@@ -7705,7 +8099,7 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                 <div className="px-6 py-4 bg-slate-50 border-t border-slate-200 flex items-center justify-between shrink-0">
                   <span className="text-xs font-bold text-slate-700">
                     拟晋级决赛：<strong className="text-emerald-700">{finalistCheckedIds.length}</strong> /{' '}
-                    {prelimTeams.length} 支队伍
+                    {scopePrelimPool.length} 支队伍
                   </span>
                   <div className="flex items-center gap-2.5">
                     <button
@@ -7728,6 +8122,57 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
             </div>
           );
         })()}
+
+        {/* ================== 业务台弹窗 8B：Tab 5 批量移除决赛队伍确认弹窗 ================== */}
+        {confirmRemoveFinalistsModal && selectedFinalistIds.length > 0 && (
+          <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+            <div className="bg-white rounded-2xl border border-slate-200 max-w-md w-full overflow-hidden shadow-2xl">
+              <div className="px-6 py-4 bg-red-600 text-white font-bold text-sm flex items-center justify-between">
+                <span>确认移除已选决赛队伍（{selectedFinalistIds.length} 支）</span>
+                <button
+                  type="button"
+                  onClick={() => setConfirmRemoveFinalistsModal(false)}
+                  className="text-white/80 hover:text-white cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="p-6 space-y-4 text-xs">
+                <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 leading-relaxed">
+                  <strong>移除联动说明：</strong>确认后，所选{' '}
+                  <strong>{selectedFinalistIds.length}</strong> 支队伍将从【最终决赛名单】中移出，并在【初赛评审与选拔】列表中同步变更为
+                  <strong>「止步初赛」</strong>状态。
+                </div>
+                <div className="max-h-36 overflow-y-auto space-y-1.5 border border-slate-200 rounded-xl p-3 bg-slate-50">
+                  {finalistTeams
+                    .filter((t) => selectedFinalistIds.includes(t.id))
+                    .map((t) => (
+                      <div key={t.id} className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-slate-800">{t.teamName}</span>
+                        <span className="text-slate-500">{t.university}</span>
+                      </div>
+                    ))}
+                </div>
+                <div className="flex justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmRemoveFinalistsModal(false)}
+                    className="px-4 py-2 rounded-lg text-slate-600 hover:bg-slate-100 font-semibold cursor-pointer"
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleRemoveSelectedFinalists}
+                    className="px-5 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white font-bold cursor-pointer"
+                  >
+                    确认移除
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* ================== 业务台弹窗 9：晋级决赛队伍清单 Excel 双 Sheet 导出预览弹窗 ================== */}
         {finalistExportPreview && (
@@ -8598,83 +9043,6 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                         );
                       })}
                     </div>
-
-                    {editingWorkTeam.finalSupplementAttachments.length > 0 && (
-                      <div className="pt-2 border-t border-slate-200 space-y-2">
-                        <div className="text-[11px] font-bold text-emerald-700">
-                          决赛补充材料（{editingWorkTeam.finalSupplementAttachments.length} 个）
-                        </div>
-                        <div className="space-y-1.5">
-                          {editingWorkTeam.finalSupplementAttachments.map((att, idx) => {
-                            const previewCategory = getAttachmentPreviewCategory(att.name, att.ext);
-                            const canPreview = previewCategory !== 'unsupported';
-                            const isDocNewWin = previewCategory === 'document';
-                            const previewMeta: PreviewableAttachmentMeta = {
-                              name: att.name,
-                              ext: att.ext,
-                              sizeLabel: att.sizeLabel,
-                              uploadedAt: att.uploadedAt,
-                              fileUrl: att.fileUrl,
-                              slotLabel: '决赛补充材料',
-                              teamName: editingWorkTeam.teamName,
-                              university: editingWorkTeam.university,
-                              workTitle: editingWorkTeam.workTitle,
-                              workSummary: editingWorkTeam.workSummary,
-                              workInnovation: editingWorkTeam.workInnovation,
-                              propositionDirection: editingWorkTeam.propositionDirection,
-                              kind: 'work_attachment',
-                            };
-                            return (
-                              <div
-                                key={att.id}
-                                className="px-3 py-2 rounded-lg bg-emerald-50/50 border border-emerald-200 flex items-center justify-between gap-2"
-                              >
-                                <div className="flex items-center gap-2 min-w-0 flex-1">
-                                  <Paperclip className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                                  <span className="font-semibold text-slate-800 truncate">
-                                    {att.name}
-                                  </span>
-                                  <span className="text-[11px] font-mono-num text-slate-400 shrink-0">
-                                    {att.sizeLabel}
-                                  </span>
-                                </div>
-                                <div className="flex items-center gap-2 shrink-0">
-                                  {canPreview && (
-                                    <button
-                                      type="button"
-                                      onClick={() => handlePreviewAttachment(previewMeta)}
-                                      className="px-2 py-0.5 rounded bg-white hover:bg-emerald-600 text-emerald-700 hover:text-white border border-emerald-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors"
-                                    >
-                                      {isDocNewWin ? (
-                                        <ExternalLink className="w-3 h-3" />
-                                      ) : (
-                                        <Eye className="w-3 h-3" />
-                                      )}
-                                      <span>预览</span>
-                                    </button>
-                                  )}
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setEditingWorkTeam({
-                                        ...editingWorkTeam,
-                                        finalSupplementAttachments:
-                                          editingWorkTeam.finalSupplementAttachments.filter(
-                                            (_, i) => i !== idx
-                                          ),
-                                      })
-                                    }
-                                    className="text-red-600 hover:underline font-bold cursor-pointer"
-                                  >
-                                    移除
-                                  </button>
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
                   </div>
                 </section>
               </div>

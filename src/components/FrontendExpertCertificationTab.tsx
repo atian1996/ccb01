@@ -22,7 +22,6 @@ import {
   Save,
   ShieldCheck,
   ExternalLink,
-  LayoutDashboard,
 } from 'lucide-react';
 import {
   EXPERT_KEYWORD_TAXONOMY,
@@ -74,7 +73,6 @@ export const FrontendExpertCertificationTab: React.FC<FrontendExpertCertificatio
   onSubmitExpertApplication,
   onSaveExpertKeywords,
   onJumpToTab,
-  onEnterExpertReviewBackend,
 }) => {
   const [activeExpertTab, setActiveExpertTab] = useState<ExpertCertCategory>('school');
   const isSchoolExpertTab = activeExpertTab === 'school';
@@ -737,16 +735,6 @@ export const FrontendExpertCertificationTab: React.FC<FrontendExpertCertificatio
 
           {/* 右侧操作按钮 */}
           <div className="flex flex-wrap items-center gap-2">
-            {onEnterExpertReviewBackend && (
-              <button
-                type="button"
-                onClick={() => onEnterExpertReviewBackend(activeExpertTab)}
-                className="px-4 py-1.5 bg-sky-50 hover:bg-sky-100 border border-sky-200 text-[#0284C7] text-xs font-bold rounded-lg inline-flex items-center gap-1.5 cursor-pointer transition-colors"
-              >
-                <LayoutDashboard className="w-3.5 h-3.5" />
-                <span>进入评审后台</span>
-              </button>
-            )}
             {isPrereqMet && expertState.status === 'unverified' && (
               <button
                 type="button"
