@@ -4886,44 +4886,6 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                 </span>
               </div>
 
-              {(() => {
-                const targetUniv =
-                  adminRole === 'school_admin'
-                    ? adminInstitutionName
-                    : tab2DeclareSchool || (tab2SchoolFilter !== 'all' ? tab2SchoolFilter : '');
-                const rejectedSchoolBatch = targetUniv
-                  ? eventBatches.find((b) => b.university === targetUniv && b.status === 'rejected')
-                  : eventBatches.find((b) => b.status === 'rejected');
-                if (!rejectedSchoolBatch) return null;
-                return (
-                  <div className="p-4 rounded-2xl bg-red-50 border border-red-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-                    <div className="space-y-1">
-                      <div className="font-extrabold text-red-800 flex items-center gap-1.5">
-                        <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
-                        <span>
-                          秘书处初审已驳回【{rejectedSchoolBatch.university}】上一次晋级名单申报（待高校重报）
-                        </span>
-                      </div>
-                      <p className="text-red-700">
-                        <strong>秘书处驳回原因：</strong>
-                        {rejectedSchoolBatch.rejectReason ||
-                          '请核实晋级队伍名单与成绩单附件后重新申报。'}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      disabled={!activeConfig.enableSchoolReview}
-                      title={!activeConfig.enableSchoolReview ? '校内评审开关已关闭，无法重新申报' : undefined}
-                      onClick={() => handleOpenPromoDeclareModal(rejectedSchoolBatch.university)}
-                      className="px-3.5 py-2 rounded-xl bg-red-600 hover:bg-red-700 disabled:bg-slate-200 disabled:text-slate-400 text-white font-bold shrink-0 cursor-pointer disabled:cursor-not-allowed inline-flex items-center gap-1.5"
-                    >
-                      {!activeConfig.enableSchoolReview && <Lock className="w-3.5 h-3.5" />}
-                      <span>重新申报晋级队伍</span>
-                    </button>
-                  </div>
-                );
-              })()}
-
               {/* 筛选栏 */}
               <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-5 space-y-4">
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
