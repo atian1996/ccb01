@@ -150,6 +150,10 @@ import {
   type ExpertProfilePayload,
   type ExpertKeywordRow,
 } from './data/expertAndReviewData';
+import {
+  INITIAL_SECRETARIAT_CERT_RECORDS,
+  type SecretariatAdminCertRecord,
+} from './components/AdminSecretariatVerificationManagement';
 
 export default function App() {
   // --- Page Routing View State ('home' | 'directory' | 'competition-detail' | 'registration-form' | 'notices' | 'notice-detail' | 'news' | 'news-detail' | 'moments' | 'moment-detail' | 'excellent-works' | 'excellent-work-detail' | 'help' | 'auth' | 'user-center' | 'admin') ---
@@ -187,6 +191,9 @@ export default function App() {
   const [verificationRecords, setVerificationRecords] = useState<
     VerificationApplicationRecord[]
   >(INITIAL_VERIFICATION_RECORDS);
+  const [secretariatCertRecords, setSecretariatCertRecords] = useState<
+    SecretariatAdminCertRecord[]
+  >(INITIAL_SECRETARIAT_CERT_RECORDS);
   const [expertCertRecords, setExpertCertRecords] = useState<ExpertCertApplicationRecord[]>(
     INITIAL_EXPERT_CERT_RECORDS
   );
@@ -1238,6 +1245,115 @@ export default function App() {
         onChangeHelpCenterContent={setHelpCenterContent}
         verificationRecords={verificationRecords}
         onUpdateVerificationRecords={setVerificationRecords}
+        secretariatCertRecords={secretariatCertRecords}
+        onUpdateSecretariatCertRecords={setSecretariatCertRecords}
+        onApproveSecretariatSync={(record) => {
+          setPlatformUsers((prev) =>
+            prev.map((u) => {
+              if ((u.username || '').toLowerCase() === record.username.toLowerCase()) {
+                const existingRoles = u.extendedRoles || [];
+                const nextRoles: UserExtendedRole[] = existingRoles.includes('秘书处')
+                  ? existingRoles
+                  : [...existingRoles, '秘书处'];
+                const nextTags = Array.from(
+                  new Set([...(u.tags || []), '秘书处', '秘书处管理员'])
+                );
+                return {
+                  ...u,
+                  realName: record.realName || u.realName,
+                  phone: record.phone || u.phone,
+                  extendedRoles: nextRoles,
+                  tags: nextTags,
+                };
+              }
+              return u;
+            })
+          );
+          handleAddAuditLog({
+            operator: currentUser.username || 'admin',
+            ip: currentUser.currentLoginIp,
+            location: currentUser.currentLoginLocation,
+            device: 'Windows 11 / Chrome 130.0',
+            action: '审核通过秘书处管理员认证',
+            result: '成功',
+            detail: `账号：@${record.username}，姓名：${record.realName}，所属单位：${record.organization}`,
+          });
+        }}
+        onRejectSecretariatSync={(record, reason) => {
+          setPlatformUsers((prev) =>
+            prev.map((u) => {
+              if (
+                (u.username || '').toLowerCase() === record.username.toLowerCase() &&
+                u.id !== 'u-super-admin'
+              ) {
+                return {
+                  ...u,
+                  extendedRoles: (u.extendedRoles || []).filter((r) => r !== '秘书处'),
+                  tags: (u.tags || []).filter((t) => t !== '秘书处' && t !== '秘书处管理员'),
+                };
+              }
+              return u;
+            })
+          );
+          handleAddAuditLog({
+            operator: currentUser.username || 'admin',
+            ip: currentUser.currentLoginIp,
+            location: currentUser.currentLoginLocation,
+            device: 'Windows 11 / Chrome 130.0',
+            action: '驳回秘书处管理员认证',
+            result: '失败',
+            detail: `账号：@${record.username}，姓名：${record.realName}，驳回原因：${reason}`,
+          });
+        }}
+        onEditSecretariatSync={(record) => {
+          setPlatformUsers((prev) =>
+            prev.map((u) => {
+              if ((u.username || '').toLowerCase() === record.username.toLowerCase()) {
+                return {
+                  ...u,
+                  realName: record.realName || u.realName,
+                  phone: record.phone || u.phone,
+                };
+              }
+              return u;
+            })
+          );
+          handleAddAuditLog({
+            operator: currentUser.username || 'admin',
+            ip: currentUser.currentLoginIp,
+            location: currentUser.currentLoginLocation,
+            device: 'Windows 11 / Chrome 130.0',
+            action: '编辑秘书处管理员认证信息',
+            result: '成功',
+            detail: `账号：@${record.username}，姓名：${record.realName}，所属单位：${record.organization}`,
+          });
+        }}
+        onDeleteSecretariatSync={(record) => {
+          setPlatformUsers((prev) =>
+            prev.map((u) => {
+              if (
+                (u.username || '').toLowerCase() === record.username.toLowerCase() &&
+                u.id !== 'u-super-admin'
+              ) {
+                return {
+                  ...u,
+                  extendedRoles: (u.extendedRoles || []).filter((r) => r !== '秘书处'),
+                  tags: (u.tags || []).filter((t) => t !== '秘书处' && t !== '秘书处管理员'),
+                };
+              }
+              return u;
+            })
+          );
+          handleAddAuditLog({
+            operator: currentUser.username || 'admin',
+            ip: currentUser.currentLoginIp,
+            location: currentUser.currentLoginLocation,
+            device: 'Windows 11 / Chrome 130.0',
+            action: '删除秘书处管理员认证记录',
+            result: '成功',
+            detail: `账号：@${record.username}，姓名：${record.realName}，所属单位：${record.organization}`,
+          });
+        }}
         expertCertRecords={expertCertRecords}
         onUpdateExpertCertRecords={setExpertCertRecords}
         onApproveExpertCertSync={(record, isChangeApproval) => {
@@ -1797,7 +1913,7 @@ export default function App() {
               aria-label="全国大学生信息安全竞赛暨“长城杯”网数智安全大赛首页"
             >
               <img
-                src="/assets/aistudio/a6bc12eea187e8a67c2f5cf56dee6355_97675138.png"
+                src="/assets/aistudio/a5c24fa948bc29dc184d836f980674ef_8e9f579c.png"
                 alt="全国大学生信息安全竞赛暨“长城杯”网数智安全大赛"
                 className="h-9 sm:h-10 xl:h-11 w-auto max-w-[260px] sm:max-w-[300px] xl:max-w-[330px] object-contain mix-blend-multiply transition-opacity group-hover:opacity-90"
               />

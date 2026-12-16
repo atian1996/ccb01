@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useRef } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import {
   Search,
   Settings,
@@ -42,6 +42,7 @@ import {
   Image as ImageIcon,
   CalendarClock,
   FileCheck2,
+  BarChart3,
 } from 'lucide-react';
 import {
   INITIAL_DIVISIONS,
@@ -117,6 +118,7 @@ import {
   resolveAttachmentExt,
   type PreviewableAttachmentMeta,
 } from '../utils/attachmentPreview';
+import { RegistrationStatsPage } from './RegistrationStatsPage';
 
 interface AdminWorksRegistrationManagementProps {
   competitions: CompetitionCatalogItem[];
@@ -262,9 +264,25 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
   const [tab1DeadlineError, setTab1DeadlineError] = useState<string | null>(null);
 
   // 高校 Tab 2：多选队伍 & 申报晋级队伍（双栏穿梭）
-  const [tab2DeclareSchool, setTab2DeclareSchool] = useState('');
+  const [tab2DeclareSchool, setTab2DeclareSchool] = useState(() =>
+    adminRole === 'school_admin' ? adminInstitutionName : ''
+  );
   const [tab2DeclareSchoolHighlight, setTab2DeclareSchoolHighlight] = useState(false);
-  const [promoDeclareUniv, setPromoDeclareUniv] = useState('');
+  const [promoDeclareUniv, setPromoDeclareUniv] = useState(() =>
+    adminRole === 'school_admin' ? adminInstitutionName : ''
+  );
+  useEffect(() => {
+    if (adminRole === 'school_admin') {
+      setTab2DeclareSchool(adminInstitutionName);
+      setPromoDeclareUniv(adminInstitutionName);
+      setTab2DeclareSchoolHighlight(false);
+    } else {
+      setTab2DeclareSchool('');
+      setPromoDeclareUniv('');
+      setTab2DeclareSchoolHighlight(false);
+      setTab2SchoolFilter('all');
+    }
+  }, [adminRole, adminInstitutionName]);
   const [selectedSchoolTeamIds, setSelectedSchoolTeamIds] = useState<string[]>([]);
   const [showPromoDeclareModal, setShowPromoDeclareModal] = useState(false);
   const [promoSelectMode, setPromoSelectMode] = useState<'auto' | 'manual'>('auto');
@@ -313,6 +331,7 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
   const [finalRosterKeyword, setFinalRosterKeyword] = useState('');
   const [finalRosterSchoolFilter, setFinalRosterSchoolFilter] = useState<string>('all');
   const [selectedFinalistIds, setSelectedFinalistIds] = useState<string[]>([]);
+  const [worksStatsWindowOpen, setWorksStatsWindowOpen] = useState(false);
   const [confirmRemoveFinalistsModal, setConfirmRemoveFinalistsModal] = useState(false);
   const [finalistExportPreview, setFinalistExportPreview] = useState<{
     teams: WorksTeamRecord[];
@@ -689,6 +708,12 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
       ),
     [schoolReviewCandidates]
   );
+
+  // Tab 2 当前选中的院校（高校管理员默认绑定本校；超管/秘书处须从上方筛选或右侧申报院校中选定）
+  const selectedTab2Univ = useMemo(() => {
+    if (adminRole === 'school_admin') return adminInstitutionName;
+    return tab2DeclareSchool || (tab2SchoolFilter !== 'all' ? tab2SchoolFilter : '');
+  }, [adminRole, adminInstitutionName, tab2DeclareSchool, tab2SchoolFilter]);
 
   // 晋级名单初审：本赛事各高校提交的晋级批次（保留全部状态供 Tab 2 回显；Tab 3 列表隐藏已撤回批次）
   const eventBatches = useMemo(
@@ -1670,12 +1695,28 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
       })
     );
 
-    // 同步保存评审截止时间至赛事报名配置
+    // 同步保存评审截止时间至赛事报名配置（校内阶段同步写入对应院校的独立截止时间）
+    const targetSchoolName =
+      stage === 'school'
+        ? adminRole === 'school_admin'
+          ? adminInstitutionName
+          : selectedTab2Univ || assignDrawerTargetTeams[0]?.university || ''
+        : '';
     onUpdateWorksConfigs(
       worksConfigs.map((cfg) =>
         cfg.id === activeConfig.id
           ? stage === 'school'
-            ? { ...cfg, schoolReviewDeadline: payload.deadline || undefined }
+            ? {
+                ...cfg,
+                schoolReviewDeadline: payload.deadline || cfg.schoolReviewDeadline,
+                schoolReviewDeadlinesByUni:
+                  targetSchoolName && payload.deadline
+                    ? {
+                        ...(cfg.schoolReviewDeadlinesByUni || {}),
+                        [targetSchoolName]: payload.deadline,
+                      }
+                    : cfg.schoolReviewDeadlinesByUni,
+              }
             : { ...cfg, prelimReviewDeadline: payload.deadline || cfg.prelimReviewDeadline }
           : cfg
       )
@@ -2206,13 +2247,16 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
     setSecBatchAuditError(null);
   };
 
-  // 供【分配评审专家】弹窗计算待分配目标作品清单（严格仅包含对应阶段状态为“未分配”的队伍）
+  // 供【分配评审专家】弹窗计算待分配目标作品清单（严格仅包含对应阶段状态为“未分配”的队伍；校赛阶段按已选院校隔离）
   const assignDrawerTargetTeams = useMemo(() => {
     if (assignDrawerStage === 'school') {
+      const univScoped = selectedTab2Univ
+        ? unassignedSchoolTeams.filter((t) => t.university === selectedTab2Univ)
+        : unassignedSchoolTeams;
       if (selectedSchoolTeamIds.length > 0) {
-        return unassignedSchoolTeams.filter((t) => selectedSchoolTeamIds.includes(t.id));
+        return univScoped.filter((t) => selectedSchoolTeamIds.includes(t.id));
       }
-      return unassignedSchoolTeams;
+      return univScoped;
     }
     if (assignDrawerStage === 'prelim') {
       if (selectedPrelimTeamIds.length > 0) {
@@ -2223,6 +2267,7 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
     return [];
   }, [
     assignDrawerStage,
+    selectedTab2Univ,
     selectedSchoolTeamIds,
     unassignedSchoolTeams,
     selectedPrelimTeamIds,
@@ -4918,6 +4963,14 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                         onChange={(val) => {
                           setTab2SchoolFilter(val);
                           setSelectedSchoolTeamIds([]);
+                          if (val !== 'all') {
+                            setTab2DeclareSchoolHighlight(false);
+                            if (declarableSchoolsInEvent.includes(val)) {
+                              setTab2DeclareSchool(val);
+                            }
+                          } else {
+                            setTab2DeclareSchool('');
+                          }
                         }}
                         options={availableSchoolsInEvent}
                         allLabel="全部所属院校"
@@ -4996,10 +5049,16 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                       (b) => b.university === targetTab2Univ && b.status !== 'approved'
                     ) || null
                   : null;
+                const needsSchoolPickBeforeAssign =
+                  adminRole !== 'school_admin' && !selectedTab2Univ;
+                const scopedUnassignedSchoolTeams = selectedTab2Univ
+                  ? unassignedSchoolTeams.filter((t) => t.university === selectedTab2Univ)
+                  : unassignedSchoolTeams;
                 const selectedUnassignedCount =
                   selectedSchoolTeamIds.length > 0
-                    ? unassignedSchoolTeams.filter((t) => selectedSchoolTeamIds.includes(t.id))
-                        .length
+                    ? scopedUnassignedSchoolTeams.filter((t) =>
+                        selectedSchoolTeamIds.includes(t.id)
+                      ).length
                     : 0;
                 return (
                   <div className="bg-white rounded-2xl border border-slate-200/90 p-4 flex flex-wrap items-center justify-between gap-3 shadow-2xs">
@@ -5008,14 +5067,17 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                         type="button"
                         disabled={
                           !activeConfig.enableSchoolReview ||
-                          unassignedSchoolTeams.length === 0 ||
+                          (!needsSchoolPickBeforeAssign &&
+                            scopedUnassignedSchoolTeams.length === 0) ||
                           isFinalistListPublished
                         }
                         title={
                           !activeConfig.enableSchoolReview
                             ? '校内评审开关处于关闭状态，无法分配评审专家'
-                            : unassignedSchoolTeams.length === 0
-                            ? '当前暂无“未分配”校内专家的队伍'
+                            : needsSchoolPickBeforeAssign
+                            ? '请先选择一个院校后再打开分配评审专家弹窗'
+                            : scopedUnassignedSchoolTeams.length === 0
+                            ? `【${selectedTab2Univ}】当前暂无“未分配”校内专家的队伍`
                             : undefined
                         }
                         onClick={() => {
@@ -5023,12 +5085,22 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                             notify('校内评审开关处于关闭状态，无法分配评审专家！');
                             return;
                           }
+                          if (adminRole !== 'school_admin' && !selectedTab2Univ) {
+                            setTab2DeclareSchoolHighlight(true);
+                            notify('请先在【所属院校】或【当前申报院校】选择一个高校，再分配评审专家！');
+                            return;
+                          }
+                          if (scopedUnassignedSchoolTeams.length === 0) {
+                            notify(`【${selectedTab2Univ}】当前暂无“未分配”校内评审专家的队伍！`);
+                            return;
+                          }
                           if (selectedSchoolTeamIds.length > 0 && selectedUnassignedCount === 0) {
                             notify(
-                              '所选队伍均已分配过校内评审专家，仅支持对“未分配”队伍批量分配；如需调整已分配队伍，请点击行内【分配详情】。'
+                              `当前勾选队伍不属于【${selectedTab2Univ}】或均已分配过校内评审专家，请重新勾选或取消勾选后再分配；如需调整已分配队伍，请点击行内【分配详情】。`
                             );
                             return;
                           }
+                          setTab2DeclareSchoolHighlight(false);
                           setAssignDrawerStage('school');
                         }}
                         className="px-4 py-2 rounded-xl bg-white hover:bg-sky-50 border border-[#0284C7] text-[#0284C7] disabled:bg-slate-100 disabled:border-slate-200 disabled:text-slate-400 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
@@ -5042,9 +5114,11 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                           分配评审专家
                           {!activeConfig.enableSchoolReview
                             ? '（校内评审未开启）'
+                            : needsSchoolPickBeforeAssign
+                            ? '（请先选院校）'
                             : selectedSchoolTeamIds.length > 0
                             ? `（待分配 ${selectedUnassignedCount} 队）`
-                            : `（未分配 ${unassignedSchoolTeams.length} 队）`}
+                            : `（未分配 ${scopedUnassignedSchoolTeams.length} 队）`}
                         </span>
                       </button>
 
@@ -5061,7 +5135,7 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                           <span className="font-bold text-slate-600 shrink-0">当前申报院校：</span>
                           <div
                             className={`w-52 rounded-lg transition-all ${
-                              tab2DeclareSchoolHighlight && !targetTab2Univ
+                              tab2DeclareSchoolHighlight && !selectedTab2Univ
                                 ? 'ring-2 ring-red-500 ring-offset-1'
                                 : ''
                             }`}
@@ -5074,19 +5148,27 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                               }}
                               options={declarableSchoolsInEvent}
                               allLabel=""
-                              placeholder="请先选择申报院校"
+                              placeholder="请先选择院校"
                             />
                           </div>
-                          {tab2DeclareSchoolHighlight && !targetTab2Univ && (
+                          {tab2DeclareSchoolHighlight && !selectedTab2Univ && (
                             <span className="text-[11px] font-bold text-red-600">
                               请先选定院校
                             </span>
                           )}
                         </div>
                       ) : (
-                        <span className="text-xs font-bold text-slate-600">
-                          当前申报院校：【{adminInstitutionName}】
-                        </span>
+                        <div className="flex items-center gap-1.5 text-xs">
+                          <span className="font-bold text-slate-600 shrink-0">当前申报院校：</span>
+                          <select
+                            disabled
+                            value={adminInstitutionName}
+                            aria-label="当前申报院校"
+                            className="px-3 py-1.5 text-xs bg-slate-100 border border-slate-200 rounded-lg text-slate-700 font-bold cursor-not-allowed"
+                          >
+                            <option value={adminInstitutionName}>{adminInstitutionName}</option>
+                          </select>
+                        </div>
                       )}
 
                       {currentTab2EditableBatch && currentTab2EditableBatch.status === 'pending' && (
@@ -6265,6 +6347,17 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                           : ''}
                       </span>
                     </button>
+
+                    {(adminRole === 'super_admin' || adminRole === 'secretariat_admin') && (
+                      <button
+                        type="button"
+                        onClick={() => setWorksStatsWindowOpen(true)}
+                        className="px-4 py-2 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
+                      >
+                        <BarChart3 className="w-4 h-4" />
+                        <span>报名统计</span>
+                      </button>
+                    )}
 
                     <button
                       type="button"
@@ -7671,9 +7764,12 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
         })()}
 
         {/* ================== 业务台弹窗 6：3步走【分配评审专家】全屏抽屉（校赛 & 初赛统一） ================== */}
-        {assignDrawerStage && (
+        {assignDrawerStage &&
+          (assignDrawerStage === 'prelim' ||
+            adminRole === 'school_admin' ||
+            Boolean(selectedTab2Univ)) && (
           <WorksExpertAssignDrawer
-            key={`${assignDrawerStage}-${activeConfig.id}`}
+            key={`${assignDrawerStage}-${activeConfig.id}-${selectedTab2Univ || 'all'}`}
             isOpen={Boolean(assignDrawerStage)}
             stage={assignDrawerStage}
             competitionTitle={activeCompetition?.title || activeConfig.eventId}
@@ -9344,6 +9440,24 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
         )}
         {renderAttachmentPreviewModal()}
         {renderVersionHistoryModal()}
+        {worksStatsWindowOpen &&
+          activeConfig &&
+          (adminRole === 'super_admin' || adminRole === 'secretariat_admin') && (
+            <RegistrationStatsPage
+              kind="works"
+              competitionId={activeConfig.eventId}
+              competitionTitle={activeCompetition?.title || activeConfig.eventId}
+              adminRole={adminRole}
+              competitions={competitions}
+              captainTeams={[]}
+              worksTeams={worksTeams}
+              worksConfigs={worksConfigs}
+              institutions={institutions}
+              divisions={divisions}
+              platformUsers={platformUsers}
+              onClose={() => setWorksStatsWindowOpen(false)}
+            />
+          )}
       </div>
     );
   }

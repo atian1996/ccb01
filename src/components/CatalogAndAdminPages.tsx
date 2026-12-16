@@ -96,6 +96,11 @@ import {
 import { AdminUserManagement } from './AdminUserManagement';
 import { AdminExcellentWorksManagement } from './ExcellentWorksPortal';
 import {
+  AdminSecretariatVerificationManagement,
+  INITIAL_SECRETARIAT_CERT_RECORDS,
+  type SecretariatAdminCertRecord,
+} from './AdminSecretariatVerificationManagement';
+import {
   INITIAL_PAST_REVIEWS,
   INITIAL_EXCELLENT_WORKS,
   type PastReviewItem,
@@ -109,6 +114,7 @@ import {
 } from '../data/expertAndReviewData';
 import { AdminExpertCertificationManagement } from './AdminExpertCertificationManagement';
 import { AdminWorksReviewManagement } from './AdminWorksReviewManagement';
+import { AdminAnalyticsDashboard } from './AdminAnalyticsDashboard';
 import {
   Settings,
   UserCog,
@@ -121,6 +127,7 @@ import {
   HelpCircle,
   Award,
   ClipboardCheck,
+  BarChart3,
 } from 'lucide-react';
 
 // ============================================================================
@@ -1064,6 +1071,14 @@ interface AdminDashboardPageProps {
   >;
   onApproveVerificationSync?: (record: VerificationApplicationRecord) => void;
   onRejectVerificationSync?: (record: VerificationApplicationRecord, reason: string) => void;
+  secretariatCertRecords?: SecretariatAdminCertRecord[];
+  onUpdateSecretariatCertRecords?: React.Dispatch<
+    React.SetStateAction<SecretariatAdminCertRecord[]>
+  >;
+  onApproveSecretariatSync?: (record: SecretariatAdminCertRecord) => void;
+  onRejectSecretariatSync?: (record: SecretariatAdminCertRecord, reason: string) => void;
+  onEditSecretariatSync?: (record: SecretariatAdminCertRecord) => void;
+  onDeleteSecretariatSync?: (record: SecretariatAdminCertRecord) => void;
   expertCertRecords?: ExpertCertApplicationRecord[];
   onUpdateExpertCertRecords?: React.Dispatch<React.SetStateAction<ExpertCertApplicationRecord[]>>;
   onApproveExpertCertSync?: (
@@ -1129,6 +1144,12 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   onUpdateVerificationRecords,
   onApproveVerificationSync,
   onRejectVerificationSync,
+  secretariatCertRecords = INITIAL_SECRETARIAT_CERT_RECORDS,
+  onUpdateSecretariatCertRecords = () => {},
+  onApproveSecretariatSync,
+  onRejectSecretariatSync,
+  onEditSecretariatSync,
+  onDeleteSecretariatSync,
   expertCertRecords = INITIAL_EXPERT_CERT_RECORDS,
   onUpdateExpertCertRecords = () => {},
   onApproveExpertCertSync,
@@ -1209,11 +1230,13 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     | 'competitions'
     | 'registrations-defense'
     | 'registrations-works'
+    | 'analytics'
     | 'works-review-school'
     | 'works-review-prelim'
     | 'verify-student'
     | 'verify-teacher'
     | 'verify-univ-admin'
+    | 'verify-secretariat-admin'
     | 'verify-school-expert'
     | 'verify-competition-expert'
     | 'institutions'
@@ -1710,13 +1733,14 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
       <aside className="w-full lg:w-64 xl:w-72 bg-white text-slate-800 shrink-0 flex flex-col justify-between border-r border-slate-200/90 shadow-2xs">
         <div>
           {/* 后台品牌 Header */}
-          <div className="h-16 px-5 flex items-center gap-3 border-b border-slate-200/80 bg-gradient-to-r from-sky-50/70 to-white">
-            <div className="w-9 h-9 rounded-xl bg-[#0284C7] flex items-center justify-center text-white shadow-xs">
-              <Shield className="w-5 h-5" />
-            </div>
-            <div>
-              <div className="text-sm font-extrabold tracking-tight text-slate-900">“XX杯”运营管理后台</div>
-              <div className="text-[11px] font-medium text-slate-500">赛事与内容配置中心</div>
+          <div className="px-4 py-3 border-b border-slate-200/80 bg-gradient-to-r from-sky-50/70 to-white space-y-1">
+            <img
+              src="/assets/aistudio/a5c24fa948bc29dc184d836f980674ef_8e9f579c.png"
+              alt="全国大学生信息安全竞赛暨“长城杯”网数智安全大赛"
+              className="w-full max-h-9 object-contain object-left mix-blend-multiply"
+            />
+            <div className="text-[11px] font-bold text-[#0369A1] tracking-wide">
+              运营管理后台 · 赛事与内容配置中心
             </div>
           </div>
 
@@ -1840,6 +1864,28 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               </div>
             )}
 
+            {/* 数据分析（报名管理后同级一级菜单：仅超级管理员、秘书处管理员可见） */}
+            {(adminRole === 'super_admin' || adminRole === 'secretariat_admin') && (
+              <button
+                type="button"
+                onClick={() => setActiveMenu('analytics')}
+                className={`w-full px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-between transition-colors cursor-pointer ${
+                  activeMenu === 'analytics'
+                    ? 'bg-[#0284C7] text-white shadow-xs'
+                    : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <BarChart3
+                    className={`w-4 h-4 ${
+                      activeMenu === 'analytics' ? 'text-white' : 'text-[#0284C7]'
+                    }`}
+                  />
+                  <span>数据分析</span>
+                </span>
+              </button>
+            )}
+
             {/* 作品评审（报名管理后同级一级菜单，包含二级子菜单：校内评审、初赛评审） */}
             <div className="pt-1">
               <button
@@ -1864,7 +1910,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
 
               {reviewMenuExpanded && (
                 <div className="mt-1.5 ml-4 pl-3 border-l-2 border-slate-200 space-y-1">
-                  {adminRole !== 'secretariat_admin' && adminRole !== 'competition_expert' && (
+                  {adminRole !== 'competition_expert' && (
                     <button
                       type="button"
                       onClick={() => setActiveMenu('works-review-school')}
@@ -1929,6 +1975,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                     activeMenu === 'verify-student' ||
                     activeMenu === 'verify-teacher' ||
                     activeMenu === 'verify-univ-admin' ||
+                    activeMenu === 'verify-secretariat-admin' ||
                     activeMenu === 'verify-school-expert' ||
                     activeMenu === 'verify-competition-expert'
                       ? 'bg-sky-50 text-[#0284C7] border border-sky-200/80'
@@ -2038,6 +2085,32 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                             (r) => r.applicantType === 'univ_admin'
                           ).length
                         }
+                      </span>
+                    </button>
+                  )}
+
+                  {adminRole !== 'school_admin' && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveMenu('verify-secretariat-admin')}
+                      className={`w-full px-3 py-2 rounded-lg text-xs font-bold flex items-center justify-between transition-colors cursor-pointer ${
+                        activeMenu === 'verify-secretariat-admin'
+                          ? 'bg-[#0284C7] text-white shadow-xs'
+                          : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2">
+                        <UserCheck className="w-3.5 h-3.5" />
+                        <span>秘书处管理员认证</span>
+                      </span>
+                      <span
+                        className={`text-[11px] font-mono-num px-1.5 py-0.5 rounded ${
+                          activeMenu === 'verify-secretariat-admin'
+                            ? 'bg-white/20 text-white'
+                            : 'bg-slate-100 text-slate-600 border border-slate-200/80'
+                        }`}
+                      >
+                        {secretariatCertRecords.length}
                       </span>
                     </button>
                   )}
@@ -2424,6 +2497,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               <span className="font-bold text-slate-900">报名管理 &rsaquo; 防护赛报名管理</span>
             ) : activeMenu === 'registrations-works' ? (
               <span className="font-bold text-slate-900">报名管理 &rsaquo; 作品赛报名管理</span>
+            ) : activeMenu === 'analytics' ? (
+              <span className="font-bold text-slate-900">数据分析</span>
             ) : activeMenu === 'works-review-school' ? (
               <span className="font-bold text-slate-900">作品评审 &rsaquo; 校内评审</span>
             ) : activeMenu === 'works-review-prelim' ? (
@@ -2454,6 +2529,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               <span className="font-bold text-slate-900">认证管理 &rsaquo; 教师认证</span>
             ) : activeMenu === 'verify-univ-admin' ? (
               <span className="font-bold text-slate-900">认证管理 &rsaquo; 高校管理员认证</span>
+            ) : activeMenu === 'verify-secretariat-admin' ? (
+              <span className="font-bold text-slate-900">认证管理 &rsaquo; 秘书处管理员认证</span>
             ) : activeMenu === 'verify-school-expert' ? (
               <span className="font-bold text-slate-900">认证管理 &rsaquo; 高校专家认证</span>
             ) : activeMenu === 'verify-competition-expert' ? (
@@ -2526,10 +2603,13 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                   if (
                     activeMenu !== 'registrations-defense' &&
                     activeMenu !== 'registrations-works' &&
+                    activeMenu !== 'analytics' &&
+                    activeMenu !== 'works-review-school' &&
                     activeMenu !== 'works-review-prelim' &&
                     activeMenu !== 'verify-school-expert' &&
                     activeMenu !== 'verify-competition-expert' &&
-                    activeMenu !== 'verify-univ-admin'
+                    activeMenu !== 'verify-univ-admin' &&
+                    activeMenu !== 'verify-secretariat-admin'
                   ) {
                     setActiveMenu('registrations-defense');
                   }
@@ -2714,6 +2794,23 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               onSendSystemNotification={onSendSystemNotification}
               onToast={showToast}
             />
+          ) : activeMenu === 'analytics' ? (
+            <AdminAnalyticsDashboard
+              adminRole={adminRole}
+              competitions={competitions}
+              captainTeams={captainTeams}
+              worksTeams={worksTeams}
+              worksConfigs={worksConfigs}
+              institutions={institutions}
+              divisions={divisions}
+              platformUsers={platformUsers}
+              managedNotices={managedNotices}
+              managedNews={managedNews}
+              managedMoments={managedMoments}
+              excellentWorks={excellentWorks}
+              auditLogs={auditLogs}
+              onToast={showToast}
+            />
           ) : activeMenu === 'works-review-school' ? (
             <AdminWorksReviewManagement
               reviewStage="school"
@@ -2721,6 +2818,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               worksConfigs={worksConfigs}
               worksTeams={worksTeams}
               onUpdateWorksTeams={onUpdateWorksTeams}
+              institutions={institutions}
               adminRole={adminRole}
               adminName={effectiveAdminDisplayName}
               adminInstitutionName={effectiveAdminInstitutionName}
@@ -2733,6 +2831,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               worksConfigs={worksConfigs}
               worksTeams={worksTeams}
               onUpdateWorksTeams={onUpdateWorksTeams}
+              institutions={institutions}
               adminRole={adminRole}
               adminName={effectiveAdminDisplayName}
               adminInstitutionName={effectiveAdminInstitutionName}
@@ -2786,6 +2885,17 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               }
               onApproveSyncUser={onApproveVerificationSync}
               onRejectSyncUser={onRejectVerificationSync}
+            />
+          ) : activeMenu === 'verify-secretariat-admin' ? (
+            <AdminSecretariatVerificationManagement
+              records={secretariatCertRecords}
+              onChangeRecords={onUpdateSecretariatCertRecords}
+              platformUsers={platformUsers}
+              reviewerName={effectiveAdminDisplayName}
+              onApproveSync={onApproveSecretariatSync}
+              onRejectSync={onRejectSecretariatSync}
+              onEditSync={onEditSecretariatSync}
+              onDeleteSync={onDeleteSecretariatSync}
             />
           ) : activeMenu === 'verify-school-expert' ? (
             <AdminExpertCertificationManagement

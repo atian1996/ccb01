@@ -49,6 +49,7 @@ import {
   openDocumentPreviewInNewWindow,
 } from '../utils/attachmentPreview';
 import type { BackendAdminRoleType } from './AdminRegistrationManagement';
+import { SearchableSchoolSelect } from './SearchableSchoolSelect';
 
 interface AdminWorksReviewManagementProps {
   reviewStage: 'school' | 'prelim';
@@ -56,6 +57,7 @@ interface AdminWorksReviewManagementProps {
   worksConfigs: WorksRegistrationConfig[];
   worksTeams: WorksTeamRecord[];
   onUpdateWorksTeams: React.Dispatch<React.SetStateAction<WorksTeamRecord[]>>;
+  institutions?: { id: string; name: string; platformStatus?: string }[];
   adminRole?: BackendAdminRoleType;
   adminName: string;
   adminInstitutionName: string;
@@ -183,6 +185,7 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
   worksConfigs,
   worksTeams,
   onUpdateWorksTeams,
+  institutions = [],
   adminRole = 'school_admin',
   adminName,
   adminInstitutionName,
@@ -190,6 +193,50 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
 }) => {
   const isSchoolStage = reviewStage === 'school';
   const stageLabel = isSchoolStage ? '校内评审' : '初赛评审';
+  const showSchoolFilterForManager =
+    isSchoolStage && (adminRole === 'super_admin' || adminRole === 'secretariat_admin');
+
+  // 超级管理员/秘书处管理员视角下，校内评审可选院校列表（优先包含已有校内评审作品的院校，其次补充启用中的院校）
+  const schoolFilterOptions = useMemo(() => {
+    const ordered = new Set<string>();
+    worksTeams.forEach((t) => {
+      if (
+        t.university &&
+        (t.status === 'school_reviewing' || t.schoolAssignedExperts.length > 0)
+      ) {
+        ordered.add(t.university);
+      }
+    });
+    worksTeams.forEach((t) => {
+      if (t.university) ordered.add(t.university);
+    });
+    institutions
+      .filter((inst) => inst.platformStatus !== 'disabled')
+      .forEach((inst) => {
+        if (inst.name) ordered.add(inst.name);
+      });
+    return Array.from(ordered);
+  }, [worksTeams, institutions]);
+
+  const [selectedSchoolFilter, setSelectedSchoolFilter] = useState<string>(
+    () => schoolFilterOptions[0] || ''
+  );
+
+  useEffect(() => {
+    if (!showSchoolFilterForManager) return;
+    if (
+      schoolFilterOptions.length > 0 &&
+      (!selectedSchoolFilter || !schoolFilterOptions.includes(selectedSchoolFilter))
+    ) {
+      setSelectedSchoolFilter(schoolFilterOptions[0]);
+    }
+  }, [showSchoolFilterForManager, schoolFilterOptions, selectedSchoolFilter]);
+
+  const effectiveSchoolName = isSchoolStage
+    ? showSchoolFilterForManager
+      ? selectedSchoolFilter || schoolFilterOptions[0] || ''
+      : adminInstitutionName
+    : '';
 
   // 一级页面 / 二级页面切换
   const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
@@ -252,16 +299,12 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
     if (onToast) onToast(msg);
   };
 
-  // 获取某个赛事在当前评审阶段（校内按角色作用域看本校或全校 / 初赛看全国）对应的作品集合
+  // 获取某个赛事在当前评审阶段（校内按所选院校或本校 / 初赛看全国）对应的作品集合
   const getStageTeamsForEvent = (eventId: string): WorksTeamRecord[] => {
     return worksTeams.filter((team) => {
       if (team.competitionId !== eventId) return false;
       if (isSchoolStage) {
-        if (
-          adminRole !== 'super_admin' &&
-          adminRole !== 'secretariat_admin' &&
-          team.university !== adminInstitutionName
-        ) {
+        if (effectiveSchoolName && team.university !== effectiveSchoolName) {
           return false;
         }
         return (
@@ -289,7 +332,9 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
         if (!comp) return null;
         const compStatus = computeCompetitionStatus(comp.startDate, comp.endDate);
         const deadline = isSchoolStage
-          ? cfg.schoolReviewDeadline || cfg.regEndTime
+          ? (effectiveSchoolName && cfg.schoolReviewDeadlinesByUni?.[effectiveSchoolName]) ||
+            cfg.schoolReviewDeadline ||
+            cfg.regEndTime
           : cfg.prelimReviewDeadline || cfg.regEndTime;
         const isDeadlinePassed = deadline < PLATFORM_REF_TIME;
         const stageTeams = getStageTeamsForEvent(cfg.eventId);
@@ -331,9 +376,8 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
     competitions,
     worksTeams,
     reviewStage,
-    adminRole,
+    effectiveSchoolName,
     adminName,
-    adminInstitutionName,
     compSearchKw,
     compStatusFilter,
   ]);
@@ -746,19 +790,21 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
               <ClipboardCheck className="w-5 h-5" />
             </div>
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-lg font-extrabold text-slate-900">作品评审 · {stageLabel}</h2>
                 <span className="px-2.5 py-0.5 rounded-md bg-sky-50 border border-sky-200 text-[#0284C7] text-xs font-bold">
                   {isSchoolStage
-                    ? adminRole === 'super_admin' || adminRole === 'secretariat_admin'
-                      ? '数据源：全国各高校校内评审'
+                    ? showSchoolFilterForManager
+                      ? `当前筛选院校：${effectiveSchoolName || '未选择'}`
                       : `数据源：本校（${adminInstitutionName}）`
                     : '数据源：全国入围作品'}
                 </span>
               </div>
               <p className="text-xs text-slate-500 mt-0.5">
                 {isSchoolStage
-                  ? '面向本校已进入校内评审阶段的作品赛队伍开展专家评审、防泄密预览与动态维度打分'
+                  ? showSchoolFilterForManager
+                    ? '按院校区分各高校的校内评审截止时间、校内专家池及校内评审进度（默认选中第一个院校）'
+                    : '面向本校已进入校内评审阶段的作品赛队伍开展专家评审、防泄密预览与动态维度打分'
                   : '面向全国经高校晋级申报并进入全国初赛评审的作品开展盲评打分、附件导出与进度追踪'}
               </p>
             </div>
@@ -767,6 +813,20 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
 
         {/* 筛选条 */}
         <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-2xs flex flex-wrap items-center gap-3">
+          {showSchoolFilterForManager && (
+            <div className="w-full sm:w-64 shrink-0">
+              <SearchableSchoolSelect
+                value={selectedSchoolFilter}
+                onChange={(val) => {
+                  setSelectedSchoolFilter(val);
+                  setSelectedTeamIds([]);
+                }}
+                options={schoolFilterOptions}
+                allLabel=""
+                placeholder="搜索并选择高校..."
+              />
+            </div>
+          )}
           <div className="relative flex-1 min-w-[220px]">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
@@ -794,6 +854,9 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
             onClick={() => {
               setCompSearchKw('');
               setCompStatusFilter('all');
+              if (showSchoolFilterForManager && schoolFilterOptions[0]) {
+                setSelectedSchoolFilter(schoolFilterOptions[0]);
+              }
             }}
             className="px-3 py-2 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-600 text-xs font-bold flex items-center gap-1 cursor-pointer"
           >
@@ -983,6 +1046,11 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
                 <span className="px-2 py-0.5 rounded bg-sky-50 border border-sky-200 text-[#0284C7] text-xs font-bold">
                   {stageLabel}
                 </span>
+                {isSchoolStage && effectiveSchoolName && (
+                  <span className="px-2 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-700 text-xs font-bold">
+                    所属院校：{effectiveSchoolName}
+                  </span>
+                )}
               </div>
               <div className="flex flex-wrap items-center gap-4 text-xs text-slate-500 mt-1">
                 <span>

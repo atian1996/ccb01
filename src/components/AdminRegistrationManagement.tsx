@@ -30,6 +30,7 @@ import {
   Award,
   Sparkles,
   FileText,
+  BarChart3,
 } from 'lucide-react';
 import {
   type CompetitionCatalogItem,
@@ -63,6 +64,11 @@ import {
   removeMemberAdjustingCaptainOrder,
   AuditStageBadgeWithTooltip,
 } from './TeamRegistrationSystem';
+import {
+  INITIAL_INSTITUTIONS,
+  type InstitutionRecord,
+} from './InstitutionAndContentManagement';
+import { RegistrationStatsPage } from './RegistrationStatsPage';
 import type { AuditLogEntry } from './AuthAndUserCenter';
 
 export type BackendAdminRoleType =
@@ -523,13 +529,7 @@ interface AdminRegistrationManagementProps {
   captainTeams: CaptainTeamRecord[];
   onUpdateCaptainTeams: (next: CaptainTeamRecord[]) => void;
   platformUsers?: PlatformDirectoryUser[];
-  institutions?: Array<{
-    name: string;
-    location?: string;
-    province?: string;
-    city?: string;
-    district?: string;
-  }>;
+  institutions?: InstitutionRecord[];
   divisions?: DivisionRecord[];
   adminName: string;
   adminRole?: BackendAdminRoleType;
@@ -547,7 +547,7 @@ export const AdminRegistrationManagement: React.FC<AdminRegistrationManagementPr
   captainTeams,
   onUpdateCaptainTeams,
   platformUsers = PLATFORM_DIRECTORY_USERS,
-  institutions,
+  institutions = INITIAL_INSTITUTIONS,
   divisions = INITIAL_DIVISIONS,
   adminName,
   adminRole = 'super_admin',
@@ -597,6 +597,7 @@ export const AdminRegistrationManagement: React.FC<AdminRegistrationManagementPr
   const [activeAuditTab, setActiveAuditTab] = useState<
     'school' | 'secretariat' | 'final_roster'
   >('school');
+  const [defenseStatsWindowOpen, setDefenseStatsWindowOpen] = useState(false);
 
   // 高校晋级名单提报聚合表（秘书处以“高校维度”审核）
   const [universitySubmissions, setUniversitySubmissions] = useState<
@@ -4756,20 +4757,33 @@ export const AdminRegistrationManagement: React.FC<AdminRegistrationManagementPr
               </div>
 
               <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleTriggerExportExcel(
-                      false,
-                      filteredFinalRosterTeams,
-                      `${activeEventForTeams.title}_最终参赛队伍清单_含校内排名`
-                    )
-                  }
-                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
-                >
-                  <Download className="w-4 h-4" />
-                  <span>导出最终参赛队伍清单 (Excel)</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleTriggerExportExcel(
+                        false,
+                        filteredFinalRosterTeams,
+                        `${activeEventForTeams.title}_最终参赛队伍清单_含校内排名`
+                      )
+                    }
+                    className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
+                  >
+                    <Download className="w-4 h-4" />
+                    <span>导出最终参赛队伍清单 (Excel)</span>
+                  </button>
+
+                  {(adminRole === 'super_admin' || adminRole === 'secretariat_admin') && (
+                    <button
+                      type="button"
+                      onClick={() => setDefenseStatsWindowOpen(true)}
+                      className="px-4 py-2 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
+                    >
+                      <BarChart3 className="w-4 h-4" />
+                      <span>报名统计</span>
+                    </button>
+                  )}
+                </div>
 
                 <button
                   type="button"
@@ -6586,6 +6600,23 @@ export const AdminRegistrationManagement: React.FC<AdminRegistrationManagementPr
             </div>
           </div>
         )}
+
+        {defenseStatsWindowOpen &&
+          (adminRole === 'super_admin' || adminRole === 'secretariat_admin') && (
+            <RegistrationStatsPage
+              kind="defense"
+              competitionId={activeEventForTeams.id}
+              competitionTitle={activeEventForTeams.title}
+              adminRole={adminRole}
+              competitions={competitions}
+              captainTeams={captainTeams}
+              worksTeams={[]}
+              institutions={institutions}
+              divisions={divisions}
+              platformUsers={platformUsers}
+              onClose={() => setDefenseStatsWindowOpen(false)}
+            />
+          )}
       </div>
     );
   }

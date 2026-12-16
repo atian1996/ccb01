@@ -308,10 +308,22 @@ export const WorksExpertAssignDrawer: React.FC<WorksExpertAssignDrawerProps> = (
   const [poolSecondaryKw, setPoolSecondaryKw] = useState<string>('all');
   const [step1Page, setStep1Page] = useState<number>(1);
   const [step2Page, setStep2Page] = useState<number>(1);
-  const [deadlineInput, setDeadlineInput] = useState<string>(() =>
+  const targetSchoolForDeadline =
+    stage === 'school'
+      ? adminRole === 'school_admin'
+        ? adminInstitutionName
+        : targetTeams[0]?.university || adminInstitutionName
+      : '';
+  const resolvedStageDeadline =
     stage === 'prelim'
-      ? formatStdToDatetimeLocal(activeConfig.prelimReviewDeadline || '2026-11-18 23:59:59')
-      : formatStdToDatetimeLocal(activeConfig.schoolReviewDeadline || '2026-11-05 23:59:59')
+      ? activeConfig.prelimReviewDeadline || '2026-11-18 23:59:59'
+      : (targetSchoolForDeadline &&
+          activeConfig.schoolReviewDeadlinesByUni?.[targetSchoolForDeadline]) ||
+        activeConfig.schoolReviewDeadline ||
+        '2026-11-05 23:59:59';
+
+  const [deadlineInput, setDeadlineInput] = useState<string>(() =>
+    formatStdToDatetimeLocal(resolvedStageDeadline)
   );
   const [expertsPerWork, setExpertsPerWork] = useState<number>(3);
   const [step1Error, setStep1Error] = useState<string | null>(null);
@@ -364,19 +376,14 @@ export const WorksExpertAssignDrawer: React.FC<WorksExpertAssignDrawerProps> = (
     setStep2Page(1);
     setShowManualAddModal(false);
     setManualAddError(null);
-    setDeadlineInput(
-      stage === 'prelim'
-        ? formatStdToDatetimeLocal(activeConfig.prelimReviewDeadline || '2026-11-18 23:59:59')
-        : formatStdToDatetimeLocal(activeConfig.schoolReviewDeadline || '2026-11-05 23:59:59')
-    );
+    setDeadlineInput(formatStdToDatetimeLocal(resolvedStageDeadline));
   }, [
     isOpen,
     stage,
     adminRole,
     adminInstitutionName,
     baseStageExperts,
-    activeConfig.prelimReviewDeadline,
-    activeConfig.schoolReviewDeadline,
+    resolvedStageDeadline,
   ]);
 
   // 专家池可选所属高校列表

@@ -243,7 +243,8 @@ export interface WorksRegistrationConfig {
   prelimPromoValue: number;
   scoreDiffThreshold: number; // 分差提醒阈值（如 3 分）
   scoringDimensions: WorksScoringDimension[]; // 动态评分维度模板
-  schoolReviewDeadline?: string; // 校内评审截止时间
+  schoolReviewDeadline?: string; // 校内评审截止时间（默认兜底）
+  schoolReviewDeadlinesByUni?: Record<string, string>; // 各高校独立的校内评审截止时间
   prelimReviewDeadline?: string; // 初赛评审截止时间
   enableBlindReview?: boolean; // 是否开启盲评（隐藏队伍名称显示队伍编号）
   propositionDirections?: string[]; // 命题挑战赛可选命题方向列表
@@ -1578,6 +1579,24 @@ export const INITIAL_WORKS_REGISTRATION_CONFIGS: WorksRegistrationConfig[] =
         ? {
             北京航空航天大学: '2026-11-26 23:59:59',
             清华大学: '2026-11-28 23:59:59',
+          }
+        : {}),
+    schoolReviewDeadlinesByUni:
+      cfg.schoolReviewDeadlinesByUni ||
+      (idx === 0
+        ? {
+            北京航空航天大学: '2026-12-10 23:59:59',
+            清华大学: '2026-12-08 18:00:00',
+            北京大学: '2026-12-12 20:00:00',
+            北京邮电大学: '2026-12-05 23:59:59',
+            上海交通大学: '2026-12-14 23:59:59',
+            浙江大学: '2026-12-09 22:00:00',
+            武汉大学: '2026-12-16 18:00:00',
+          }
+        : idx === 1
+        ? {
+            北京航空航天大学: '2026-12-15 23:59:59',
+            清华大学: '2026-12-13 18:00:00',
           }
         : {}),
     propositionDirections: [...WORKS_PROPOSITION_DIRECTIONS],
