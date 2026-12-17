@@ -263,10 +263,18 @@ export function exportAnalyticsDashboardExcel(params: {
   );
 
   // Sheet 1: 统一查询口径与汇总指标
-  const trendScopeNote =
+  const visitModeDescMap = {
+    default_365: '默认近一年 365 天',
+    reg_range: '按报名时间范围',
+    comp_range: '按比赛时间范围',
+    union_range: '按报名与比赛时间并集',
+  };
+  const regTrendNote =
     filter.regStartDate || filter.regEndDate
-      ? `按日统计（筛选区间 ${dailyTrend[0]?.date || ''} ~ ${dailyTrend[dailyTrend.length - 1]?.date || ''}，共 ${dailyTrend.length} 天）；其余指标为所选条件全量`
-      : `报名趋势与平台访问量趋势默认近一年 365 天（${dailyTrend[0]?.date || ''} ~ ${dailyTrend[dailyTrend.length - 1]?.date || ''}，按日）；其余核心指标、画像、作品分布及热度排行榜为全量数据`;
+      ? `报名趋势按筛选报名时间（${dailyTrend[0]?.date || ''} ~ ${dailyTrend[dailyTrend.length - 1]?.date || ''}，${dailyTrend.length} 天）`
+      : `报名趋势默认近一年 365 天（${dailyTrend[0]?.date || ''} ~ ${dailyTrend[dailyTrend.length - 1]?.date || ''}）`;
+  const visitTrendNote = `赛事访问量趋势统计筛选条件下所有赛事详情页访问量，${visitModeDescMap[heatData.trendRangeMode]}（${heatData.trendRangeLabel}，共 ${heatData.trendPoints.length} 天）`;
+  const trendScopeNote = `${regTrendNote}；${visitTrendNote}；其余核心指标、画像、作品分布及热度排行榜为全量数据`;
   const metaSheetRows: (string | number)[][] = [
     ['项目', '内容'],
     ['导出范围', '数据分析全量汇总（综合总览 / 报名趋势 / 参赛画像 / 作品分布 / 赛事热度）'],
@@ -281,11 +289,13 @@ export function exportAnalyticsDashboardExcel(params: {
     ['覆盖省份数', portrait.provinceRanking.length],
     ['平均入围率', `${passRate}%`],
     ['网站总访问量', heatData.totalVisits],
+    ['赛事总访问量（趋势汇总）', heatData.totalCompetitionVisits],
+    ['赛事总访问量覆盖赛事数', `覆盖 ${heatData.leaderboard.length} 个赛事`],
     ['往届优秀作品预览', `${heatData.workPreviewCount} 次`],
   ];
   XLSX.utils.book_append_sheet(
     wb,
-    applySheetCols(XLSX.utils.aoa_to_sheet(metaSheetRows), [24, 96]),
+    applySheetCols(XLSX.utils.aoa_to_sheet(metaSheetRows), [26, 108]),
     '查询口径与快照'
   );
 
@@ -540,7 +550,7 @@ export function exportAnalyticsDashboardExcel(params: {
 
   let cumVisits = 0;
   const visitTrendRows = [
-    ['日期', '日访问量', '区间累计访问量'],
+    ['日期', '赛事详情页日访问量', '区间累计访问量'],
     ...heatData.trendPoints.map((p) => {
       cumVisits += p.visits;
       return [p.date, p.visits, cumVisits];
@@ -548,8 +558,8 @@ export function exportAnalyticsDashboardExcel(params: {
   ];
   XLSX.utils.book_append_sheet(
     wb,
-    applySheetCols(XLSX.utils.aoa_to_sheet(visitTrendRows), [14, 14, 18]),
-    '访问量趋势统计'
+    applySheetCols(XLSX.utils.aoa_to_sheet(visitTrendRows), [14, 20, 18]),
+    '赛事访问量趋势统计'
   );
 
   // Sheet: 队伍明细（含状态区分）
@@ -775,24 +785,59 @@ export function exportAnalyticsPdfReport(params: {
 
   // Page 1: 综合总览
   const p1 = renderPage((ctx) => {
-    const kpis = [
-      { label: '累计报名队伍', val: `${scopedTeams.length} 支`, accent: '#0284C7' },
-      { label: '累计参赛人数', val: `${totalPeople} 人`, accent: '#0369A1' },
-      { label: '覆盖高校数', val: `${uniCount} 所`, accent: '#16A34A' },
-      { label: '平均入围率', val: `${passRate}%`, accent: '#D97706' },
-      { label: '网站总访问量', val: heatData.totalVisits.toLocaleString(), accent: '#4F46E5' },
+    const kpis: { label: string; val: string; sub: string; accent: string }[] = [
+      {
+        label: '累计报名队伍',
+        val: `${scopedTeams.length} 支`,
+        sub: `已提交 ${submittedBase.length} 支`,
+        accent: '#0284C7',
+      },
+      {
+        label: '累计参赛人数',
+        val: `${totalPeople} 人`,
+        sub: `学生 ${portrait.studentCount} · 教师 ${portrait.advisorCount}`,
+        accent: '#0369A1',
+      },
+      {
+        label: '覆盖高校数',
+        val: `${uniCount} 所`,
+        sub: `覆盖 ${portrait.provinceRanking.length} 个省份`,
+        accent: '#16A34A',
+      },
+      {
+        label: '平均入围率',
+        val: `${passRate}%`,
+        sub: `入围 ${finalistBase.length} / 提交 ${submittedBase.length}`,
+        accent: '#D97706',
+      },
+      {
+        label: '网站总访问量',
+        val: heatData.totalVisits.toLocaleString(),
+        sub: `作品预览 ${heatData.workPreviewCount.toLocaleString()} 次`,
+        accent: '#4F46E5',
+      },
+      {
+        label: '赛事总访问量',
+        val: heatData.totalCompetitionVisits.toLocaleString(),
+        sub: `覆盖 ${heatData.leaderboard.length} 个赛事`,
+        accent: '#0284C7',
+      },
     ];
-    const cardW = (W - 80 - 16 * 4) / 5;
+    const gap = 14;
+    const cardW = (W - 80 - gap * (kpis.length - 1)) / kpis.length;
     kpis.forEach((k, i) => {
-      const x = 40 + i * (cardW + 16);
+      const x = 40 + i * (cardW + gap);
       const y = 200;
-      drawRoundedRect(ctx, x, y, cardW, 118, 12, '#FFFFFF', '#E2E8F0');
+      drawRoundedRect(ctx, x, y, cardW, 124, 12, '#FFFFFF', '#E2E8F0');
       ctx.fillStyle = '#64748B';
-      ctx.font = 'bold 15px "Noto Sans SC", sans-serif';
-      ctx.fillText(k.label, x + 20, y + 38);
+      ctx.font = 'bold 14px "Noto Sans SC", sans-serif';
+      ctx.fillText(k.label, x + 18, y + 34);
       ctx.fillStyle = k.accent;
-      ctx.font = 'bold 30px "JetBrains Mono", "Noto Sans SC", sans-serif';
-      ctx.fillText(k.val, x + 20, y + 86);
+      ctx.font = 'bold 26px "JetBrains Mono", "Noto Sans SC", sans-serif';
+      ctx.fillText(k.val, x + 18, y + 76);
+      ctx.fillStyle = '#64748B';
+      ctx.font = '12px "JetBrains Mono", "Noto Sans SC", sans-serif';
+      ctx.fillText(k.sub, x + 18, y + 106);
     });
 
     // Funnel card
@@ -1135,31 +1180,35 @@ export function exportAnalyticsPdfReport(params: {
     });
   }, '作品分布分析', 4);
 
-  // Page 5: 赛事热度分析（汇总指标 + 近一年 365 天按日平台访问量趋势 + 全量赛事热度排行榜）
+  // Page 5: 赛事热度分析（汇总指标 + 赛事访问量趋势分析 + 全量赛事热度排行榜）
   const p5 = renderPage((ctx) => {
-    const hasCustomRegDate = Boolean(filter?.regStartDate || filter?.regEndDate);
-    const vStart = heatData.trendPoints[0]?.date || '';
-    const vEnd = heatData.trendPoints[heatData.trendPoints.length - 1]?.date || '';
+    const visitModeLabelMap = {
+      default_365: '默认近一年 365 天',
+      reg_range: '报名时间范围',
+      comp_range: '比赛时间范围',
+      union_range: '报名与比赛时间并集',
+    };
+    const visitModeLabel = visitModeLabelMap[heatData.trendRangeMode];
 
     // 1. Top visit summary card
     drawRoundedRect(ctx, 40, 196, W - 80, 86, 14, '#FFFFFF', '#E2E8F0');
     ctx.fillStyle = '#0F172A';
     ctx.font = 'bold 17px "Noto Sans SC", sans-serif';
-    ctx.fillText('平台访问量汇总指标（全量口径）', 70, 228);
+    ctx.fillText('赛事与网站访问量汇总指标（全量口径）', 70, 228);
     ctx.fillStyle = '#0284C7';
-    ctx.font = 'bold 22px "JetBrains Mono", "Noto Sans SC", sans-serif';
+    ctx.font = 'bold 20px "JetBrains Mono", "Noto Sans SC", sans-serif';
     ctx.fillText(
-      `平台总访问量：${heatData.totalVisits.toLocaleString()}   |   往届优秀作品预览：${heatData.workPreviewCount.toLocaleString()} 次`,
+      `网站总访问量：${heatData.totalVisits.toLocaleString()}   |   赛事总访问量：${heatData.totalCompetitionVisits.toLocaleString()}（覆盖 ${heatData.leaderboard.length} 个赛事）   |   往届优秀作品预览：${heatData.workPreviewCount.toLocaleString()} 次`,
       70,
       264
     );
 
-    // 2. Middle 365-day daily visit trend chart
+    // 2. Middle daily competition detail-page visit trend chart
     drawRoundedRect(ctx, 40, 298, W - 80, 304, 14, '#FFFFFF', '#E2E8F0');
     ctx.fillStyle = '#0F172A';
     ctx.font = 'bold 19px "Noto Sans SC", sans-serif';
     ctx.fillText(
-      `平台访问量趋势分析（按日 · ${hasCustomRegDate ? '筛选区间' : '默认近一年 365 天'}：${vStart} ~ ${vEnd}）`,
+      `赛事访问量趋势分析（按日 · ${visitModeLabel}：${heatData.trendRangeLabel}）`,
       70,
       336
     );

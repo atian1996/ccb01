@@ -135,9 +135,18 @@ export interface HeatLeaderboardRow {
   conversionRate: number;
 }
 
+export type VisitTrendRangeMode =
+  | 'default_365'
+  | 'reg_range'
+  | 'comp_range'
+  | 'union_range';
+
 export interface HeatAnalyticsResult {
   totalVisits: number;
+  totalCompetitionVisits: number;
   workPreviewCount: number;
+  trendRangeMode: VisitTrendRangeMode;
+  trendRangeLabel: string;
   trendPoints: {
     date: string;
     label: string;
@@ -201,20 +210,31 @@ function formatLocalDate(d: Date): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
-export function resolveTrendDateRange(
+function resolveSingleDateInterval(
   startDate?: string,
   endDate?: string
-): { start: string; end: string; dates: string[] } {
-  const now = new Date();
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+): { start: Date; end: Date } | null {
   const parsedStart = parseLocalDate(startDate);
   const parsedEnd = parseLocalDate(endDate);
+  if (!parsedStart && !parsedEnd) return null;
 
-  let endObj = parsedEnd ? new Date(parsedEnd) : new Date(today);
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+
+  let endObj: Date;
   let startObj: Date;
-  if (parsedStart) {
+
+  if (parsedStart && parsedEnd) {
     startObj = new Date(parsedStart);
+    endObj = new Date(parsedEnd);
+  } else if (parsedStart) {
+    startObj = new Date(parsedStart);
+    endObj =
+      parsedStart.getTime() > today.getTime()
+        ? new Date(parsedStart)
+        : new Date(today);
   } else {
+    endObj = new Date(parsedEnd!);
     startObj = new Date(endObj);
     startObj.setDate(startObj.getDate() - 364);
   }
@@ -225,11 +245,32 @@ export function resolveTrendDateRange(
     endObj = tmp;
   }
 
-  // 安全限制跨度最多 1096 天（约 3 年），避免异常输入导致渲染卡顿
   const minAllowedStart = new Date(endObj);
   minAllowedStart.setDate(minAllowedStart.getDate() - 1095);
   if (startObj.getTime() < minAllowedStart.getTime()) {
     startObj = minAllowedStart;
+  }
+
+  return { start: startObj, end: endObj };
+}
+
+export function resolveTrendDateRange(
+  startDate?: string,
+  endDate?: string
+): { start: string; end: string; dates: string[] } {
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const single = resolveSingleDateInterval(startDate, endDate);
+
+  let startObj: Date;
+  let endObj: Date;
+  if (single) {
+    startObj = single.start;
+    endObj = single.end;
+  } else {
+    endObj = new Date(today);
+    startObj = new Date(endObj);
+    startObj.setDate(startObj.getDate() - 364);
   }
 
   const dates: string[] = [];
@@ -244,6 +285,78 @@ export function resolveTrendDateRange(
     end: formatLocalDate(endObj),
     dates,
   };
+}
+
+export function resolveUnionTrendDateRange(params: {
+  regStartDate?: string;
+  regEndDate?: string;
+  compStartDate?: string;
+  compEndDate?: string;
+}): {
+  mode: VisitTrendRangeMode;
+  rangeLabel: string;
+  dates: string[];
+} {
+  const regInterval = resolveSingleDateInterval(params.regStartDate, params.regEndDate);
+  const compInterval = resolveSingleDateInterval(params.compStartDate, params.compEndDate);
+
+  if (!regInterval && !compInterval) {
+    const def = resolveTrendDateRange();
+    return {
+      mode: 'default_365',
+      rangeLabel: `${def.start} ~ ${def.end}`,
+      dates: def.dates,
+    };
+  }
+
+  let mode: VisitTrendRangeMode;
+  let rawIntervals: { start: Date; end: Date }[];
+
+  if (regInterval && compInterval) {
+    mode = 'union_range';
+    rawIntervals = [regInterval, compInterval];
+  } else if (regInterval) {
+    mode = 'reg_range';
+    rawIntervals = [regInterval];
+  } else {
+    mode = 'comp_range';
+    rawIntervals = [compInterval!];
+  }
+
+  rawIntervals.sort((a, b) => a.start.getTime() - b.start.getTime());
+  const merged: { start: Date; end: Date }[] = [];
+  rawIntervals.forEach((iv) => {
+    if (merged.length === 0) {
+      merged.push({ start: new Date(iv.start), end: new Date(iv.end) });
+      return;
+    }
+    const prev = merged[merged.length - 1];
+    const nextAfterPrev = new Date(prev.end);
+    nextAfterPrev.setDate(nextAfterPrev.getDate() + 1);
+    if (iv.start.getTime() <= nextAfterPrev.getTime()) {
+      if (iv.end.getTime() > prev.end.getTime()) {
+        prev.end = new Date(iv.end);
+      }
+    } else {
+      merged.push({ start: new Date(iv.start), end: new Date(iv.end) });
+    }
+  });
+
+  const allDates: string[] = [];
+  merged.forEach((iv) => {
+    const cursor = new Date(iv.start);
+    while (cursor.getTime() <= iv.end.getTime()) {
+      allDates.push(formatLocalDate(cursor));
+      cursor.setDate(cursor.getDate() + 1);
+    }
+  });
+
+  const dates = allDates.length > 1096 ? allDates.slice(-1096) : allDates;
+  const rangeLabel = merged
+    .map((iv) => `${formatLocalDate(iv.start)} ~ ${formatLocalDate(iv.end)}`)
+    .join(' ∪ ');
+
+  return { mode, rangeLabel, dates };
 }
 
 export function buildDailyRegistrationTrendSeries(
@@ -840,8 +953,11 @@ export function computeHeatAnalytics(params: {
   managedMoments: ManagedMomentItem[];
   excellentWorks: ExcellentWorkItem[];
   auditLogs: AuditLogEntry[];
-  startDate?: string;
-  endDate?: string;
+  hasTeamLevelFilter?: boolean;
+  regStartDate?: string;
+  regEndDate?: string;
+  compStartDate?: string;
+  compEndDate?: string;
 }): HeatAnalyticsResult {
   const {
     competitions,
@@ -852,23 +968,30 @@ export function computeHeatAnalytics(params: {
     managedMoments,
     excellentWorks,
     auditLogs,
-    startDate,
-    endDate,
+    hasTeamLevelFilter = false,
+    regStartDate,
+    regEndDate,
+    compStartDate,
+    compEndDate,
   } = params;
 
-  const compIdsInScope = new Set(
-    filteredTeams.length > 0
-      ? filteredTeams.map((t) => t.competitionId)
-      : competitions.map((c) => c.id)
-  );
-
-  const scopedComps = competitions.filter((c) => compIdsInScope.has(c.id));
-  const activeComps = scopedComps.length > 0 ? scopedComps : competitions;
+  const compIdsInFilteredTeams = new Set(filteredTeams.map((t) => t.competitionId));
+  const activeComps = hasTeamLevelFilter
+    ? competitions.filter((c) => compIdsInFilteredTeams.has(c.id))
+    : competitions;
 
   const baseNoticeViews = managedNotices.reduce((acc, n) => acc + (n.viewsCount || 0), 0);
   const baseNewsViews = managedNews.reduce((acc, n) => acc + (n.viewsCount || 0), 0);
   const baseMomentViews = managedMoments.reduce((acc, m) => acc + (m.viewsCount || 0), 0);
   const workPreviewCount = excellentWorks.reduce((acc, w) => acc + (w.viewsCount || 0), 0);
+
+  const compMetaMap = new Map<string, { start: string; end: string }>();
+  activeComps.forEach((c) => {
+    compMetaMap.set(c.id, {
+      start: normalizeDatePart(c.startDate),
+      end: normalizeDatePart(c.endDate),
+    });
+  });
 
   const leaderboard: HeatLeaderboardRow[] = activeComps
     .map((comp) => {
@@ -898,37 +1021,60 @@ export function computeHeatAnalytics(params: {
 
   const compVisitsSum = leaderboard.reduce((acc, r) => acc + r.detailVisits, 0);
   const contentShare =
-    activeComps.length === competitions.length
+    activeComps.length === 0
+      ? 0
+      : activeComps.length === competitions.length
       ? baseNoticeViews + baseNewsViews + baseMomentViews + workPreviewCount
       : Math.round(
           ((baseNoticeViews + baseNewsViews + baseMomentViews + workPreviewCount) *
             activeComps.length) /
             Math.max(1, competitions.length)
         );
-  const logBoost = auditLogs.length * 36;
-  const totalVisits = compVisitsSum + contentShare + logBoost;
+  const logBoost = activeComps.length > 0 ? auditLogs.length * 36 : 0;
 
-  const { dates } = resolveTrendDateRange(startDate, endDate);
-  const teamByDate = new Map<string, number>();
-  filteredTeams.forEach((t) => {
+  const { mode, rangeLabel, dates } = resolveUnionTrendDateRange({
+    regStartDate,
+    regEndDate,
+    compStartDate,
+    compEndDate,
+  });
+
+  const teamsForBoost = hasTeamLevelFilter ? filteredTeams : allSubmittedTeams;
+  const compTeamByDate = new Map<string, number>();
+  teamsForBoost.forEach((t) => {
     if (t.submittedDate) {
-      teamByDate.set(t.submittedDate, (teamByDate.get(t.submittedDate) || 0) + 1);
+      const k = `${t.competitionId}::${t.submittedDate}`;
+      compTeamByDate.set(k, (compTeamByDate.get(k) || 0) + 1);
     }
   });
-  const baseDaily = Math.max(
-    120,
-    Math.round(totalVisits / Math.max(180, dates.length * 1.15))
-  );
+
   const trendPoints = dates.map((d) => {
-    const teamBoost = (teamByDate.get(d) || 0) * 340;
-    const wave = 0.72 + (stableHash(d) % 56) * 0.01;
-    const visits = Math.round(baseDaily * wave + teamBoost);
-    return { date: d, label: d.slice(2), visits };
+    let dayDetailVisits = 0;
+    leaderboard.forEach((row) => {
+      const compBaseDaily = Math.max(12, Math.round(row.detailVisits / 365));
+      const meta = compMetaMap.get(row.competitionId);
+      const inCompWindow =
+        meta && meta.start && meta.end && d >= meta.start && d <= meta.end;
+      const windowFactor = inCompWindow ? 1.28 : 0.92;
+      const wave = 0.72 + (stableHash(`${row.competitionId}::${d}`) % 56) * 0.01;
+      const teamBoost = (compTeamByDate.get(`${row.competitionId}::${d}`) || 0) * 180;
+      dayDetailVisits += Math.round(compBaseDaily * windowFactor * wave + teamBoost);
+    });
+    return { date: d, label: d.slice(2), visits: dayDetailVisits };
   });
 
+  const totalCompetitionVisits = trendPoints.reduce((acc, p) => acc + p.visits, 0);
+  const adjustedTotalVisits =
+    activeComps.length > 0
+      ? Math.max(compVisitsSum, totalCompetitionVisits) + contentShare + logBoost
+      : 0;
+
   return {
-    totalVisits,
+    totalVisits: adjustedTotalVisits,
+    totalCompetitionVisits,
     workPreviewCount,
+    trendRangeMode: mode,
+    trendRangeLabel: rangeLabel,
     trendPoints,
     leaderboard,
   };

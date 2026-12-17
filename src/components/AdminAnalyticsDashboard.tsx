@@ -57,6 +57,7 @@ import {
   matchesDateRange,
   matchesRegionSelection,
   normalizeAllAnalyticsTeams,
+  normalizeDatePart,
 } from '../utils/analyticsEngine';
 import {
   exportAnalyticsDashboardExcel,
@@ -111,7 +112,7 @@ const ANALYTICS_SECTIONS: {
   { key: 'trend', label: '报名趋势分析', subtitle: '默认统计近一年 365 天按日新增报名队伍数与参赛总人数动态走势', icon: TrendingUp },
   { key: 'portrait', label: '参赛画像分析', subtitle: '省域分布、高校 TOP20 排行、学历层次与身份构成', icon: Users },
   { key: 'works_dist', label: '作品分布分析', subtitle: '作品赛道结构、附件存储规模与各命题方向作品数量 TOP10', icon: Layers },
-  { key: 'heat', label: '赛事热度分析', subtitle: '默认按日统计近一年 365 天平台访问量走势与各赛事访问量及报名转化排行', icon: Flame },
+  { key: 'heat', label: '赛事热度分析', subtitle: '默认按日统计近一年 365 天赛事访问量走势与各赛事访问量及报名转化排行', icon: Flame },
 ];
 
 export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = ({
@@ -321,49 +322,76 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
     [scopedTeams]
   );
 
-  const heatAnalytics = useMemo(
-    () =>
-      computeHeatAnalytics({
-        competitions: competitions.filter((c) => {
-          if (
-            appliedFilter.category !== 'all' &&
-            (c.competitionType || '防护赛') !== appliedFilter.category
-          ) {
-            return false;
-          }
-          if (
-            appliedFilter.competitionIds.length > 0 &&
-            !appliedFilter.competitionIds.includes(c.id)
-          ) {
-            return false;
-          }
-          return true;
-        }),
-        filteredTeams: scopedTeams,
-        allSubmittedTeams: allNormalizedTeams.filter((t) => t.isSubmitted),
-        managedNotices,
-        managedNews,
-        managedMoments,
-        excellentWorks,
-        auditLogs,
-        startDate: appliedFilter.regStartDate,
-        endDate: appliedFilter.regEndDate,
-      }),
-    [
-      competitions,
-      appliedFilter.category,
-      appliedFilter.competitionIds,
-      appliedFilter.regStartDate,
-      appliedFilter.regEndDate,
-      scopedTeams,
-      allNormalizedTeams,
+  const heatAnalytics = useMemo(() => {
+    const hasTeamLevelFilter =
+      appliedFilter.trackFilter !== 'all' ||
+      appliedFilter.region.divisions.length > 0 ||
+      appliedFilter.region.provinces.length > 0 ||
+      appliedFilter.region.cities.length > 0 ||
+      Boolean(appliedFilter.regStartDate) ||
+      Boolean(appliedFilter.regEndDate) ||
+      appliedFilter.statusScope !== 'all_submitted';
+
+    const filteredCompetitions = competitions.filter((c) => {
+      if (
+        appliedFilter.category !== 'all' &&
+        (c.competitionType || '防护赛') !== appliedFilter.category
+      ) {
+        return false;
+      }
+      if (
+        appliedFilter.competitionIds.length > 0 &&
+        !appliedFilter.competitionIds.includes(c.id)
+      ) {
+        return false;
+      }
+      const compStart = normalizeDatePart(c.startDate);
+      if (
+        !matchesDateRange(
+          compStart,
+          appliedFilter.compStartDate,
+          appliedFilter.compEndDate
+        )
+      ) {
+        return false;
+      }
+      return true;
+    });
+
+    return computeHeatAnalytics({
+      competitions: filteredCompetitions,
+      filteredTeams: scopedTeams,
+      allSubmittedTeams: allNormalizedTeams.filter((t) => t.isSubmitted),
       managedNotices,
       managedNews,
       managedMoments,
       excellentWorks,
       auditLogs,
-    ]
-  );
+      hasTeamLevelFilter,
+      regStartDate: appliedFilter.regStartDate,
+      regEndDate: appliedFilter.regEndDate,
+      compStartDate: appliedFilter.compStartDate,
+      compEndDate: appliedFilter.compEndDate,
+    });
+  }, [
+    competitions,
+    appliedFilter.category,
+    appliedFilter.competitionIds,
+    appliedFilter.trackFilter,
+    appliedFilter.region,
+    appliedFilter.regStartDate,
+    appliedFilter.regEndDate,
+    appliedFilter.compStartDate,
+    appliedFilter.compEndDate,
+    appliedFilter.statusScope,
+    scopedTeams,
+    allNormalizedTeams,
+    managedNotices,
+    managedNews,
+    managedMoments,
+    excellentWorks,
+    auditLogs,
+  ]);
 
   // 9. 报名趋势按日序列（默认近一年 365 天，若设置报名时间筛选则按筛选区间按日展开）
   const dailyTrendSeries = useMemo(
@@ -801,7 +829,7 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
       </div>
 
       {/* =====================================================================
-          栏目 1：综合总览（5 个核心 KPI 指标卡 + 报名漏斗转化图 + 赛区分布）
+          栏目 1：综合总览（6 个核心 KPI 指标卡 + 报名漏斗转化图 + 赛区分布）
          ===================================================================== */}
       <section
         id="analytics-section-overview"
@@ -820,13 +848,13 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
         </div>
 
         <div className="space-y-5">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
             <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-2xs h-full flex flex-col justify-between">
               <div className="flex items-center justify-between text-xs text-slate-500">
                 <span className="font-bold">累计报名队伍</span>
                 <Trophy className="w-4 h-4 text-[#0284C7]" />
               </div>
-              <div className="mt-2 text-2xl font-extrabold font-mono-num text-slate-900">
+              <div className="mt-2 text-xl xl:text-[22px] 2xl:text-2xl font-extrabold font-mono-num text-slate-900">
                 {scopedTeams.length.toLocaleString()}
                 <span className="text-xs font-semibold text-slate-500 ml-1">支</span>
               </div>
@@ -840,7 +868,7 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
                 <span className="font-bold">累计参赛人数</span>
                 <Users className="w-4 h-4 text-[#0369A1]" />
               </div>
-              <div className="mt-2 text-2xl font-extrabold font-mono-num text-slate-900">
+              <div className="mt-2 text-xl xl:text-[22px] 2xl:text-2xl font-extrabold font-mono-num text-slate-900">
                 {portraitMetrics.totalPeople.toLocaleString()}
                 <span className="text-xs font-semibold text-slate-500 ml-1">人</span>
               </div>
@@ -854,7 +882,7 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
                 <span className="font-bold">覆盖高校数</span>
                 <Building2 className="w-4 h-4 text-emerald-600" />
               </div>
-              <div className="mt-2 text-2xl font-extrabold font-mono-num text-slate-900">
+              <div className="mt-2 text-xl xl:text-[22px] 2xl:text-2xl font-extrabold font-mono-num text-slate-900">
                 {portraitMetrics.universityRanking.length}
                 <span className="text-xs font-semibold text-slate-500 ml-1">所</span>
               </div>
@@ -868,7 +896,7 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
                 <span className="font-bold">平均入围率</span>
                 <Award className="w-4 h-4 text-amber-600" />
               </div>
-              <div className="mt-2 text-2xl font-extrabold font-mono-num text-slate-900">
+              <div className="mt-2 text-xl xl:text-[22px] 2xl:text-2xl font-extrabold font-mono-num text-slate-900">
                 {avgPassRate}
                 <span className="text-xs font-semibold text-slate-500 ml-0.5">%</span>
               </div>
@@ -882,11 +910,24 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
                 <span className="font-bold">网站总访问量</span>
                 <Eye className="w-4 h-4 text-indigo-600" />
               </div>
-              <div className="mt-2 text-2xl font-extrabold font-mono-num text-slate-900">
+              <div className="mt-2 text-xl xl:text-[22px] 2xl:text-2xl font-extrabold font-mono-num text-slate-900">
                 {heatAnalytics.totalVisits.toLocaleString()}
               </div>
               <div className="mt-1.5 text-[11px] font-mono-num text-slate-500">
                 含优秀作品预览 {heatAnalytics.workPreviewCount.toLocaleString()} 次
+              </div>
+            </div>
+
+            <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-2xs h-full flex flex-col justify-between">
+              <div className="flex items-center justify-between text-xs text-slate-500">
+                <span className="font-bold">赛事总访问量</span>
+                <Flame className="w-4 h-4 text-[#0284C7]" />
+              </div>
+              <div className="mt-2 text-xl xl:text-[22px] 2xl:text-2xl font-extrabold font-mono-num text-slate-900">
+                {heatAnalytics.totalCompetitionVisits.toLocaleString()}
+              </div>
+              <div className="mt-1.5 text-[11px] font-mono-num text-slate-500">
+                覆盖 {heatAnalytics.leaderboard.length} 个赛事
               </div>
             </div>
           </div>
@@ -1412,21 +1453,25 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
         </div>
 
         <div className="space-y-5">
-          {/* 1. 访问量趋势折线图（默认按日查看近一年 365 天） */}
+          {/* 1. 赛事访问量趋势折线图（默认按日查看近一年 365 天，随报名/比赛时间或二者并集联动） */}
           <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-5 sm:p-6 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="text-sm sm:text-base font-extrabold text-slate-900">
-                  平台访问量趋势分析
+                  赛事访问量趋势分析
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  按日追踪平台访问量变化趋势（默认统计近一年 365 天，其余指标保持全量汇总）
+                  统计当前筛选条件下所有赛事详情页的每日访问量变化趋势（默认展示近一年 365 天；设置报名或比赛时间时按对应区间或并集展示）
                 </p>
               </div>
               <div className="text-xs font-mono-num text-slate-600 bg-slate-50 border border-slate-200 px-3 py-1.5 rounded-lg">
-                {appliedFilter.regStartDate || appliedFilter.regEndDate
-                  ? `按日统计 · ${heatAnalytics.trendPoints[0]?.date || ''} ~ ${heatAnalytics.trendPoints[heatAnalytics.trendPoints.length - 1]?.date || ''}（共 ${heatAnalytics.trendPoints.length} 天）`
-                  : `按日统计 · 默认近一年 ${heatAnalytics.trendPoints.length} 天（${heatAnalytics.trendPoints[0]?.date || ''} ~ ${heatAnalytics.trendPoints[heatAnalytics.trendPoints.length - 1]?.date || ''}）`}
+                {heatAnalytics.trendRangeMode === 'default_365'
+                  ? `按日统计 · 默认近一年 ${heatAnalytics.trendPoints.length} 天（${heatAnalytics.trendRangeLabel}）`
+                  : heatAnalytics.trendRangeMode === 'reg_range'
+                  ? `按日统计 · 报名时间范围（${heatAnalytics.trendRangeLabel} · 共 ${heatAnalytics.trendPoints.length} 天）`
+                  : heatAnalytics.trendRangeMode === 'comp_range'
+                  ? `按日统计 · 比赛时间范围（${heatAnalytics.trendRangeLabel} · 共 ${heatAnalytics.trendPoints.length} 天）`
+                  : `按日统计 · 报名与比赛时间并集（${heatAnalytics.trendRangeLabel} · 共 ${heatAnalytics.trendPoints.length} 天）`}
               </div>
             </div>
 
@@ -1436,7 +1481,7 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
                 tooltipLabel: p.date,
                 seriesA: p.visits,
               }))}
-              seriesALabel="访问量"
+              seriesALabel="赛事详情页访问量"
               colorA="#0284C7"
             />
           </div>
