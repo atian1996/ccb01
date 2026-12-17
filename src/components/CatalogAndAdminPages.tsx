@@ -1075,9 +1075,7 @@ interface AdminDashboardPageProps {
   onUpdateSecretariatCertRecords?: React.Dispatch<
     React.SetStateAction<SecretariatAdminCertRecord[]>
   >;
-  onApproveSecretariatSync?: (record: SecretariatAdminCertRecord) => void;
-  onRejectSecretariatSync?: (record: SecretariatAdminCertRecord, reason: string) => void;
-  onEditSecretariatSync?: (record: SecretariatAdminCertRecord) => void;
+  onAddSecretariatSync?: (record: SecretariatAdminCertRecord) => void;
   onDeleteSecretariatSync?: (record: SecretariatAdminCertRecord) => void;
   expertCertRecords?: ExpertCertApplicationRecord[];
   onUpdateExpertCertRecords?: React.Dispatch<React.SetStateAction<ExpertCertApplicationRecord[]>>;
@@ -1146,9 +1144,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   onRejectVerificationSync,
   secretariatCertRecords = INITIAL_SECRETARIAT_CERT_RECORDS,
   onUpdateSecretariatCertRecords = () => {},
-  onApproveSecretariatSync,
-  onRejectSecretariatSync,
-  onEditSecretariatSync,
+  onAddSecretariatSync,
   onDeleteSecretariatSync,
   expertCertRecords = INITIAL_EXPERT_CERT_RECORDS,
   onUpdateExpertCertRecords = () => {},
@@ -2891,10 +2887,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               records={secretariatCertRecords}
               onChangeRecords={onUpdateSecretariatCertRecords}
               platformUsers={platformUsers}
-              reviewerName={effectiveAdminDisplayName}
-              onApproveSync={onApproveSecretariatSync}
-              onRejectSync={onRejectSecretariatSync}
-              onEditSync={onEditSecretariatSync}
+              creatorName={effectiveAdminDisplayName}
+              onAddSync={onAddSecretariatSync}
               onDeleteSync={onDeleteSecretariatSync}
             />
           ) : activeMenu === 'verify-school-expert' ? (
@@ -2910,12 +2904,14 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               worksTeams={worksTeams}
               worksConfigs={worksConfigs}
               platformUsers={platformUsers}
+              onUpdatePlatformUsers={onUpdatePlatformUsers}
               institutions={institutions}
               reviewerName={effectiveAdminDisplayName}
               onApproveSyncExpert={onApproveExpertCertSync}
               onRejectSyncExpert={onRejectExpertCertSync}
               onEditSyncExpert={onEditExpertCertSync}
               onDeleteSyncExpert={onDeleteExpertCertSync}
+              onAddAuditLog={onAddAuditLog}
               onToast={showToast}
             />
           ) : activeMenu === 'verify-competition-expert' ? (
@@ -2926,12 +2922,14 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               worksTeams={worksTeams}
               worksConfigs={worksConfigs}
               platformUsers={platformUsers}
+              onUpdatePlatformUsers={onUpdatePlatformUsers}
               institutions={institutions}
               reviewerName={effectiveAdminDisplayName}
               onApproveSyncExpert={onApproveExpertCertSync}
               onRejectSyncExpert={onRejectExpertCertSync}
               onEditSyncExpert={onEditExpertCertSync}
               onDeleteSyncExpert={onDeleteExpertCertSync}
+              onAddAuditLog={onAddAuditLog}
               onToast={showToast}
             />
           ) : activeMenu === 'institutions' ? (

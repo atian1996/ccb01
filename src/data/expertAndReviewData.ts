@@ -243,7 +243,7 @@ export const DEFAULT_USER_COMPETITION_EXPERT_STATE: UserExpertCertState = {
   attachments: [
     {
       id: 'exp-att-default-1',
-      name: '高校专家职称聘任证书扫描件.pdf',
+      name: '高校专家任职聘书扫描件.pdf',
       url: 'https://images.unsplash.com/photo-1589829085413-56de8ae18c73?auto=format&fit=crop&w=1000&q=80',
       size: '1.8 MB',
       fileType: 'pdf',
@@ -353,7 +353,7 @@ export const INITIAL_EXPERT_CERT_RECORDS: ExpertCertApplicationRecord[] = [
     attachments: [
       {
         id: 'att-exp-p2-1',
-        name: '高级工程师职称证书与任职文件.jpg',
+        name: '高级工程师任职资格证书与聘任文件.jpg',
         url: 'https://images.unsplash.com/photo-1554224155-6726b3ff858f?auto=format&fit=crop&w=1000&q=80',
         size: '1.6 MB',
         fileType: 'image',
@@ -521,7 +521,7 @@ export const INITIAL_EXPERT_CERT_RECORDS: ExpertCertApplicationRecord[] = [
       attachments: [
         {
           id: 'att-exp-c2-new-1',
-          name: '浙江大学教授职称晋升正式聘书.pdf',
+          name: '浙江大学教授职位晋升正式聘书.pdf',
           url: 'https://images.unsplash.com/photo-1589829085413-56de8ae18c73?auto=format&fit=crop&w=1000&q=80',
           size: '1.5 MB',
           fileType: 'pdf',
@@ -734,7 +734,7 @@ export const INITIAL_EXPERT_CERT_RECORDS: ExpertCertApplicationRecord[] = [
     submittedAt: '2026-10-20 15:10:00',
     reviewedAt: '2026-10-21 11:25:00',
     reviewer: '王秘书（秘书处管理员）',
-    reviewComment: '证明材料不清晰且缺少高级职称证书或单位盖章专家推荐函，请补充清晰材料后重新提交。',
+    reviewComment: '证明材料不清晰且缺少职位聘书或单位盖章专家推荐函，请补充清晰材料后重新提交。',
     activeTasks: [],
     historicalSnapshots: [],
   },
@@ -771,7 +771,7 @@ export const INITIAL_EXPERT_CERT_RECORDS: ExpertCertApplicationRecord[] = [
     submittedAt: '2026-10-18 09:05:00',
     reviewedAt: '2026-10-19 14:12:00',
     reviewer: '组委会超级管理员',
-    reviewComment: '仅上传了校园一卡通，未上传职称聘书或院系盖章的专家资格证明材料，请补充后重新认证。',
+    reviewComment: '仅上传了校园一卡通，未上传职位聘书或院系盖章的专家资格证明材料，请补充后重新认证。',
     activeTasks: [],
     historicalSnapshots: [],
   },
@@ -1235,7 +1235,7 @@ export const INITIAL_EXPERT_CERT_RECORDS: ExpertCertApplicationRecord[] = [
     attachments: [
       {
         id: 'att-exp-a10-1',
-        name: '正高级工程师职称证书与单位推荐函.pdf',
+        name: '正高级工程师聘书与单位推荐函.pdf',
         url: 'https://images.unsplash.com/photo-1589829085413-56de8ae18c73?auto=format&fit=crop&w=1000&q=80',
         size: '2.4 MB',
         fileType: 'pdf',

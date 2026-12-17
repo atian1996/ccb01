@@ -1247,7 +1247,7 @@ export default function App() {
         onUpdateVerificationRecords={setVerificationRecords}
         secretariatCertRecords={secretariatCertRecords}
         onUpdateSecretariatCertRecords={setSecretariatCertRecords}
-        onApproveSecretariatSync={(record) => {
+        onAddSecretariatSync={(record) => {
           setPlatformUsers((prev) =>
             prev.map((u) => {
               if ((u.username || '').toLowerCase() === record.username.toLowerCase()) {
@@ -1260,8 +1260,6 @@ export default function App() {
                 );
                 return {
                   ...u,
-                  realName: record.realName || u.realName,
-                  phone: record.phone || u.phone,
                   extendedRoles: nextRoles,
                   tags: nextTags,
                 };
@@ -1270,62 +1268,13 @@ export default function App() {
             })
           );
           handleAddAuditLog({
-            operator: currentUser.username || 'admin',
+            operator: record.creator || currentUser.username || 'admin',
             ip: currentUser.currentLoginIp,
             location: currentUser.currentLoginLocation,
             device: 'Windows 11 / Chrome 130.0',
-            action: '审核通过秘书处管理员认证',
+            action: '新增秘书处管理员',
             result: '成功',
-            detail: `账号：@${record.username}，姓名：${record.realName}，所属单位：${record.organization}`,
-          });
-        }}
-        onRejectSecretariatSync={(record, reason) => {
-          setPlatformUsers((prev) =>
-            prev.map((u) => {
-              if (
-                (u.username || '').toLowerCase() === record.username.toLowerCase() &&
-                u.id !== 'u-super-admin'
-              ) {
-                return {
-                  ...u,
-                  extendedRoles: (u.extendedRoles || []).filter((r) => r !== '秘书处'),
-                  tags: (u.tags || []).filter((t) => t !== '秘书处' && t !== '秘书处管理员'),
-                };
-              }
-              return u;
-            })
-          );
-          handleAddAuditLog({
-            operator: currentUser.username || 'admin',
-            ip: currentUser.currentLoginIp,
-            location: currentUser.currentLoginLocation,
-            device: 'Windows 11 / Chrome 130.0',
-            action: '驳回秘书处管理员认证',
-            result: '失败',
-            detail: `账号：@${record.username}，姓名：${record.realName}，驳回原因：${reason}`,
-          });
-        }}
-        onEditSecretariatSync={(record) => {
-          setPlatformUsers((prev) =>
-            prev.map((u) => {
-              if ((u.username || '').toLowerCase() === record.username.toLowerCase()) {
-                return {
-                  ...u,
-                  realName: record.realName || u.realName,
-                  phone: record.phone || u.phone,
-                };
-              }
-              return u;
-            })
-          );
-          handleAddAuditLog({
-            operator: currentUser.username || 'admin',
-            ip: currentUser.currentLoginIp,
-            location: currentUser.currentLoginLocation,
-            device: 'Windows 11 / Chrome 130.0',
-            action: '编辑秘书处管理员认证信息',
-            result: '成功',
-            detail: `账号：@${record.username}，姓名：${record.realName}，所属单位：${record.organization}`,
+            detail: `账号：@${record.username}，姓名：${record.realName}，手机号：${record.phone}，邮箱：${record.email}`,
           });
         }}
         onDeleteSecretariatSync={(record) => {
@@ -1349,9 +1298,9 @@ export default function App() {
             ip: currentUser.currentLoginIp,
             location: currentUser.currentLoginLocation,
             device: 'Windows 11 / Chrome 130.0',
-            action: '删除秘书处管理员认证记录',
+            action: '删除秘书处管理员记录',
             result: '成功',
-            detail: `账号：@${record.username}，姓名：${record.realName}，所属单位：${record.organization}`,
+            detail: `账号：@${record.username}，姓名：${record.realName}`,
           });
         }}
         expertCertRecords={expertCertRecords}

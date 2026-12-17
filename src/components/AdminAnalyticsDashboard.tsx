@@ -1,6 +1,5 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Activity,
   Award,
   BarChart3,
   Building2,
@@ -49,6 +48,7 @@ import {
   type AnalyticsStatusScope,
   type AnalyticsTabKey,
   CTF_DIRECTION_KEYS,
+  buildDailyRegistrationTrendSeries,
   buildRegionHierarchy,
   computeHeatAnalytics,
   computePortraitMetrics,
@@ -108,10 +108,10 @@ const ANALYTICS_SECTIONS: {
   icon: React.FC<{ className?: string }>;
 }[] = [
   { key: 'overview', label: '综合总览', subtitle: '核心规模指标、全链路转化漏斗与七大赛区分布', icon: BarChart3 },
-  { key: 'trend', label: '报名趋势分析', subtitle: '按日追踪新增报名队伍数与参赛总人数动态走势', icon: TrendingUp },
+  { key: 'trend', label: '报名趋势分析', subtitle: '默认统计近一年 365 天按日新增报名队伍数与参赛总人数动态走势', icon: TrendingUp },
   { key: 'portrait', label: '参赛画像分析', subtitle: '省域分布、高校 TOP20 排行、学历层次与身份构成', icon: Users },
-  { key: 'works_dist', label: '作品分布分析', subtitle: '作品赛道结构、附件存储规模、命题方向排行与晋级率', icon: Layers },
-  { key: 'heat', label: '赛事热度分析', subtitle: '全站访问量走势与各赛事访问转化综合热度排行', icon: Flame },
+  { key: 'works_dist', label: '作品分布分析', subtitle: '作品赛道结构、附件存储规模与各命题方向作品数量 TOP10', icon: Layers },
+  { key: 'heat', label: '赛事热度分析', subtitle: '默认按日统计近一年 365 天平台访问量走势与各赛事访问量及报名转化排行', icon: Flame },
 ];
 
 export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = ({
@@ -141,7 +141,6 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
     useState<AnalyticsGlobalFilter>(DEFAULT_GLOBAL_FILTER);
   const [appliedFilter, setAppliedFilter] =
     useState<AnalyticsGlobalFilter>(DEFAULT_GLOBAL_FILTER);
-  const [heatGranularity, setHeatGranularity] = useState<'day' | 'hour'>('day');
 
   const handleJumpToSection = (key: AnalyticsTabKey) => {
     setActiveSection(key);
@@ -150,6 +149,30 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
       el.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
   };
+
+  useEffect(() => {
+    if (!hasPermission || typeof IntersectionObserver === 'undefined') return;
+    const sectionKeys: AnalyticsTabKey[] = ['overview', 'trend', 'portrait', 'works_dist', 'heat'];
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const visible = entries
+          .filter((e) => e.isIntersecting)
+          .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
+        if (visible.length > 0) {
+          const matchedKey = visible[0].target.id.replace('analytics-section-', '') as AnalyticsTabKey;
+          if (sectionKeys.includes(matchedKey)) {
+            setActiveSection(matchedKey);
+          }
+        }
+      },
+      { rootMargin: '-140px 0px -55% 0px', threshold: 0.05 }
+    );
+    sectionKeys.forEach((key) => {
+      const el = document.getElementById(`analytics-section-${key}`);
+      if (el) observer.observe(el);
+    });
+    return () => observer.disconnect();
+  }, [hasPermission]);
 
   // 1. 统一标准化全部报名队伍（防护赛 + 作品赛）
   const allNormalizedTeams = useMemo(
@@ -323,12 +346,15 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
         managedMoments,
         excellentWorks,
         auditLogs,
-        granularity: heatGranularity,
+        startDate: appliedFilter.regStartDate,
+        endDate: appliedFilter.regEndDate,
       }),
     [
       competitions,
       appliedFilter.category,
       appliedFilter.competitionIds,
+      appliedFilter.regStartDate,
+      appliedFilter.regEndDate,
       scopedTeams,
       allNormalizedTeams,
       managedNotices,
@@ -336,52 +362,29 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
       managedMoments,
       excellentWorks,
       auditLogs,
-      heatGranularity,
     ]
   );
 
-  // 9. 报名趋势按日序列（队伍数 & 人数）
-  const dailyTrendSeries = useMemo(() => {
-    const map = new Map<
-      string,
-      { teams: number; people: number; finalist: number }
-    >();
-    scopedTeams.forEach((t) => {
-      const cur = map.get(t.submittedDate) || {
-        teams: 0,
-        people: 0,
-        finalist: 0,
-      };
-      cur.teams += 1;
-      cur.people += t.totalPeople;
-      if (t.isFinalist) cur.finalist += 1;
-      map.set(t.submittedDate, cur);
-    });
-    const dates = Array.from(map.keys()).sort((a, b) => a.localeCompare(b));
-    let cumTeams = 0;
-    let cumPeople = 0;
-    return dates.map((d) => {
-      const s = map.get(d)!;
-      cumTeams += s.teams;
-      cumPeople += s.people;
-      return {
-        date: d,
-        shortLabel: d.slice(5),
-        teams: s.teams,
-        people: s.people,
-        finalist: s.finalist,
-        cumTeams,
-        cumPeople,
-      };
-    });
-  }, [scopedTeams]);
+  // 9. 报名趋势按日序列（默认近一年 365 天，若设置报名时间筛选则按筛选区间按日展开）
+  const dailyTrendSeries = useMemo(
+    () =>
+      buildDailyRegistrationTrendSeries(
+        scopedTeams,
+        appliedFilter.regStartDate,
+        appliedFilter.regEndDate
+      ),
+    [scopedTeams, appliedFilter.regStartDate, appliedFilter.regEndDate]
+  );
+  const trendStartDate = dailyTrendSeries[0]?.date || '';
+  const trendEndDate = dailyTrendSeries[dailyTrendSeries.length - 1]?.date || '';
+  const activeRegistrationDays = useMemo(
+    () => dailyTrendSeries.filter((d) => d.teams > 0).length,
+    [dailyTrendSeries]
+  );
 
-  // 10. 作品分布与晋级率统计
+  // 10. 作品分布与命题方向 TOP10 统计
   const worksAnalysis = useMemo(() => {
     const worksScoped = scopedTeams.filter((t) => t.kind === 'works');
-    const worksBase = funnelTeamsBase.filter(
-      (t) => t.kind === 'works' && t.isSubmitted
-    );
     const challengeTeams = worksScoped.filter(
       (t) => t.trackType === '命题挑战赛'
     );
@@ -423,38 +426,8 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
     });
     const directionRanking = Array.from(dirRankMap.entries())
       .map(([name, count]) => ({ name, count }))
-      .sort((a, b) => b.count - a.count);
-
-    // 命题方向 vs 晋级率（基于已提交总池 -> 最终入围）
-    const dirConversionMap = new Map<
-      string,
-      { submitted: number; schoolPassed: number; finalist: number }
-    >();
-    worksBase.forEach((t) => {
-      const key =
-        t.trackType === '自由作品赛' ? '自由作品赛' : t.trackLabel;
-      const cur = dirConversionMap.get(key) || {
-        submitted: 0,
-        schoolPassed: 0,
-        finalist: 0,
-      };
-      cur.submitted += 1;
-      if (t.isSchoolPassed) cur.schoolPassed += 1;
-      if (t.isFinalist) cur.finalist += 1;
-      dirConversionMap.set(key, cur);
-    });
-    const conversionRows = Array.from(dirConversionMap.entries())
-      .map(([name, val]) => ({
-        name,
-        submitted: val.submitted,
-        schoolPassed: val.schoolPassed,
-        finalist: val.finalist,
-        rate:
-          val.submitted > 0
-            ? Number(((val.finalist / val.submitted) * 100).toFixed(1))
-            : 0,
-      }))
-      .sort((a, b) => b.submitted - a.submitted);
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 10);
 
     return {
       worksScopedCount: worksScoped.length,
@@ -462,9 +435,8 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
       freeCount: freeTeams.length,
       attTotals,
       directionRanking,
-      conversionRows,
     };
-  }, [scopedTeams, funnelTeamsBase]);
+  }, [scopedTeams]);
 
   // 防护赛分布兜底（当仅筛选防护赛时展示）
   const defenseFallbackCtf = useMemo(() => {
@@ -517,6 +489,7 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
   const handleGeneratePdf = () => {
     exportAnalyticsPdfReport({
       snapshotTime,
+      filter: appliedFilter,
       filterSummary: filterSummaryText,
       scopedTeams,
       funnelTeamsBase,
@@ -554,12 +527,12 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
   ];
 
   return (
-    <div className="space-y-5 pb-14">
+    <div className="space-y-6 pb-14">
       {/* =====================================================================
           1. 顶部全局筛选 / 导出栏
          ===================================================================== */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-4 sm:p-5 space-y-3.5">
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 xl:grid-cols-6 gap-3">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
           {/* 赛事类别 */}
           <div>
             <label className="block text-[11px] font-bold text-slate-600 mb-1">
@@ -654,13 +627,15 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
               }
             />
           </div>
+        </div>
 
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
           {/* 报名时间范围 */}
-          <div>
+          <div className="lg:col-span-4">
             <label className="block text-[11px] font-bold text-slate-600 mb-1">
               报名时间范围
             </label>
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-1.5">
               <input
                 type="date"
                 value={draftFilter.regStartDate}
@@ -670,9 +645,9 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
                     regStartDate: e.target.value,
                   }))
                 }
-                className="w-full px-2 py-2 text-[11px] font-mono-num bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:border-[#0284C7] focus:outline-none"
+                className="w-full px-2.5 py-2 text-[11px] font-mono-num bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:border-[#0284C7] focus:outline-none"
               />
-              <span className="text-slate-400 text-xs">-</span>
+              <span className="text-slate-400 text-xs shrink-0">-</span>
               <input
                 type="date"
                 value={draftFilter.regEndDate}
@@ -682,17 +657,17 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
                     regEndDate: e.target.value,
                   }))
                 }
-                className="w-full px-2 py-2 text-[11px] font-mono-num bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:border-[#0284C7] focus:outline-none"
+                className="w-full px-2.5 py-2 text-[11px] font-mono-num bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:border-[#0284C7] focus:outline-none"
               />
             </div>
           </div>
 
-          {/* 比赛时间范围 + 状态口径 */}
-          <div>
+          {/* 比赛时间范围 */}
+          <div className="lg:col-span-4">
             <label className="block text-[11px] font-bold text-slate-600 mb-1">
               比赛时间范围
             </label>
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-1.5">
               <input
                 type="date"
                 value={draftFilter.compStartDate}
@@ -702,9 +677,9 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
                     compStartDate: e.target.value,
                   }))
                 }
-                className="w-full px-2 py-2 text-[11px] font-mono-num bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:border-[#0284C7] focus:outline-none"
+                className="w-full px-2.5 py-2 text-[11px] font-mono-num bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:border-[#0284C7] focus:outline-none"
               />
-              <span className="text-slate-400 text-xs">-</span>
+              <span className="text-slate-400 text-xs shrink-0">-</span>
               <input
                 type="date"
                 value={draftFilter.compEndDate}
@@ -714,47 +689,45 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
                     compEndDate: e.target.value,
                   }))
                 }
-                className="w-full px-2 py-2 text-[11px] font-mono-num bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:border-[#0284C7] focus:outline-none"
+                className="w-full px-2.5 py-2 text-[11px] font-mono-num bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:border-[#0284C7] focus:outline-none"
               />
             </div>
           </div>
+
+          {/* 状态口径 */}
+          <div className="lg:col-span-4">
+            <label className="block text-[11px] font-bold text-slate-600 mb-1">
+              状态口径
+            </label>
+            <select
+              value={draftFilter.statusScope}
+              onChange={(e) =>
+                setDraftFilter((prev) => ({
+                  ...prev,
+                  statusScope: e.target.value as AnalyticsStatusScope,
+                }))
+              }
+              className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg font-bold text-[#0369A1] focus:bg-white focus:border-[#0284C7] focus:outline-none cursor-pointer"
+            >
+              <option value="all_submitted">全部提交队伍</option>
+              <option value="school_passed">校审已通过队伍</option>
+              <option value="finalist">最终入围队伍</option>
+            </select>
+          </div>
         </div>
 
-        <div className="pt-3 border-t border-slate-100 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          {/* 左侧：状态口径 + 当前生效条件 */}
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-bold text-slate-600 whitespace-nowrap">
-                状态口径：
-              </span>
-              <select
-                value={draftFilter.statusScope}
-                onChange={(e) =>
-                  setDraftFilter((prev) => ({
-                    ...prev,
-                    statusScope: e.target.value as AnalyticsStatusScope,
-                  }))
-                }
-                className="px-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg font-bold text-[#0369A1] focus:bg-white focus:border-[#0284C7] focus:outline-none cursor-pointer"
-              >
-                <option value="all_submitted">全部提交队伍</option>
-                <option value="school_passed">校审已通过队伍</option>
-                <option value="finalist">最终入围队伍</option>
-              </select>
-            </div>
-
-            <span className="text-[11px] text-slate-500">
-              当前统计口径：<strong className="text-slate-800">{statusScopeLabelMap[appliedFilter.statusScope]}</strong> · 命中{' '}
-              <strong className="font-mono-num text-[#0284C7]">{scopedTeams.length}</strong> 支队伍
-            </span>
-          </div>
+        <div className="pt-3 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <span className="text-xs text-slate-500">
+            当前统计口径：<strong className="text-slate-800">{statusScopeLabelMap[appliedFilter.statusScope]}</strong> · 命中{' '}
+            <strong className="font-mono-num text-[#0284C7]">{scopedTeams.length}</strong> 支队伍
+          </span>
 
           {/* 右侧：查询 / 重置 / 导出数据 / 生成报告 */}
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={handleApplyQuery}
-              className="px-4 py-2 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-2xs cursor-pointer"
+              className="px-4 py-2 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-2xs whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Search className="w-3.5 h-3.5" />
               <span>查询</span>
@@ -763,7 +736,7 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
             <button
               type="button"
               onClick={handleResetQuery}
-              className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
             >
               <RefreshCw className="w-3.5 h-3.5" />
               <span>重置</span>
@@ -774,7 +747,7 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
             <button
               type="button"
               onClick={handleExportExcel}
-              className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-2xs cursor-pointer"
+              className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-2xs whitespace-nowrap shrink-0 cursor-pointer"
             >
               <FileSpreadsheet className="w-3.5 h-3.5" />
               <span>导出数据</span>
@@ -783,7 +756,7 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
             <button
               type="button"
               onClick={handleGeneratePdf}
-              className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-2xs cursor-pointer"
+              className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-2xs whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
               <span>生成报告</span>
@@ -797,7 +770,7 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
          ===================================================================== */}
       <div className="sticky top-16 z-20 bg-white/95 backdrop-blur-md rounded-2xl border border-slate-200/90 shadow-xs px-3 py-2.5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-[11px] font-bold text-slate-400 px-2 hidden sm:inline">
+          <span className="text-[11px] font-bold text-slate-400 px-2 hidden sm:inline whitespace-nowrap">
             快速定位：
           </span>
           {ANALYTICS_SECTIONS.map((sec) => {
@@ -808,20 +781,20 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
                 key={sec.key}
                 type="button"
                 onClick={() => handleJumpToSection(sec.key)}
-                className={`px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                className={`px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   isActive
                     ? 'bg-[#0284C7] text-white shadow-xs'
                     : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                 }`}
               >
-                <Icon className="w-3.5 h-3.5" />
+                <Icon className="w-3.5 h-3.5 shrink-0" />
                 <span>{sec.label}</span>
               </button>
             );
           })}
         </div>
 
-        <div className="px-2 text-[11px] font-mono-num text-slate-500 flex items-center gap-1.5">
+        <div className="px-2 text-[11px] font-mono-num text-slate-500 flex items-center gap-1.5 whitespace-nowrap">
           <span>快照时间：</span>
           <strong className="text-slate-800">{snapshotTime}</strong>
         </div>
@@ -836,7 +809,7 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
       >
         <div className="flex items-center justify-between border-b border-slate-200/80 pb-2.5">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl bg-sky-50 border border-sky-200/80 text-[#0284C7] flex items-center justify-center">
+            <div className="w-8 h-8 rounded-xl bg-sky-50 border border-sky-200/80 text-[#0284C7] flex items-center justify-center shrink-0">
               <BarChart3 className="w-4 h-4" />
             </div>
             <div>
@@ -848,7 +821,7 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
 
         <div className="space-y-5">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-            <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-2xs">
+            <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-2xs h-full flex flex-col justify-between">
               <div className="flex items-center justify-between text-xs text-slate-500">
                 <span className="font-bold">累计报名队伍</span>
                 <Trophy className="w-4 h-4 text-[#0284C7]" />
@@ -862,7 +835,7 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
               </div>
             </div>
 
-            <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-2xs">
+            <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-2xs h-full flex flex-col justify-between">
               <div className="flex items-center justify-between text-xs text-slate-500">
                 <span className="font-bold">累计参赛人数</span>
                 <Users className="w-4 h-4 text-[#0369A1]" />
@@ -876,7 +849,7 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
               </div>
             </div>
 
-            <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-2xs">
+            <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-2xs h-full flex flex-col justify-between">
               <div className="flex items-center justify-between text-xs text-slate-500">
                 <span className="font-bold">覆盖高校数</span>
                 <Building2 className="w-4 h-4 text-emerald-600" />
@@ -890,7 +863,7 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
               </div>
             </div>
 
-            <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-2xs">
+            <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-2xs h-full flex flex-col justify-between">
               <div className="flex items-center justify-between text-xs text-slate-500">
                 <span className="font-bold">平均入围率</span>
                 <Award className="w-4 h-4 text-amber-600" />
@@ -904,7 +877,7 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
               </div>
             </div>
 
-            <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-2xs">
+            <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-2xs h-full flex flex-col justify-between">
               <div className="flex items-center justify-between text-xs text-slate-500">
                 <span className="font-bold">网站总访问量</span>
                 <Eye className="w-4 h-4 text-indigo-600" />
@@ -918,9 +891,9 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
             </div>
           </div>
 
-          <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-stretch">
             {/* 中部主图：报名漏斗转化图 */}
-            <div className="xl:col-span-7 bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-5 sm:p-6 space-y-5">
+            <div className="xl:col-span-7 bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-5 sm:p-6 h-full flex flex-col justify-between gap-5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="text-sm sm:text-base font-extrabold text-slate-900">
@@ -930,37 +903,66 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
                     追踪当前筛选条件下「报名提交 &rarr; 高校审核通过/晋级初赛 &rarr; 最终入围」全链路转化
                   </p>
                 </div>
-                <span className="text-[11px] font-mono-num px-2.5 py-1 rounded-md bg-slate-100 text-slate-600 font-bold">
+                <span className="text-[11px] font-mono-num px-2.5 py-1 rounded-md bg-slate-100 text-slate-600 font-bold shrink-0">
                   总入围率 {avgPassRate}%
                 </span>
               </div>
 
-              <ConversionFunnelChart
-                stages={[
-                  {
-                    label: '1. 报名提交',
-                    description: '已正式提交资质审核的队伍总量',
-                    count: submittedAll.length,
-                    color: '#0284C7',
-                  },
-                  {
-                    label: '2. 高校审核通过 / 晋级初赛',
-                    description: '通过校内资格审核及初审选拔池',
-                    count: schoolPassedAll.length,
-                    color: '#4F46E5',
-                  },
-                  {
-                    label: '3. 最终入围（终审/决赛）',
-                    description: '防护赛终审通过与作品赛晋级决赛队伍',
-                    count: finalistAll.length,
-                    color: '#16A34A',
-                  },
-                ]}
-              />
+              <div className="flex-1 flex flex-col justify-center">
+                <ConversionFunnelChart
+                  stages={[
+                    {
+                      label: '1. 报名提交',
+                      description: '已正式提交资质审核的队伍总量',
+                      count: submittedAll.length,
+                      color: '#0284C7',
+                    },
+                    {
+                      label: '2. 高校审核通过 / 晋级初赛',
+                      description: '通过校内资格审核及初审选拔池',
+                      count: schoolPassedAll.length,
+                      color: '#4F46E5',
+                    },
+                    {
+                      label: '3. 最终入围（终审/决赛）',
+                      description: '防护赛终审通过与作品赛晋级决赛队伍',
+                      count: finalistAll.length,
+                      color: '#16A34A',
+                    },
+                  ]}
+                />
+              </div>
+
+              <div className="pt-3 border-t border-slate-100 grid grid-cols-3 gap-3 text-center text-xs">
+                <div className="px-3 py-2 rounded-xl bg-slate-50/90 border border-slate-200/70">
+                  <div className="text-[11px] text-slate-500">已提交基数</div>
+                  <div className="mt-0.5 font-mono-num font-extrabold text-slate-900">
+                    {submittedAll.length} 支
+                  </div>
+                </div>
+                <div className="px-3 py-2 rounded-xl bg-slate-50/90 border border-slate-200/70">
+                  <div className="text-[11px] text-slate-500">校审 / 初赛通过率</div>
+                  <div className="mt-0.5 font-mono-num font-extrabold text-[#4F46E5]">
+                    {submittedAll.length > 0
+                      ? ((schoolPassedAll.length / submittedAll.length) * 100).toFixed(1)
+                      : '0.0'}
+                    %
+                  </div>
+                </div>
+                <div className="px-3 py-2 rounded-xl bg-slate-50/90 border border-slate-200/70">
+                  <div className="text-[11px] text-slate-500">复选最终入围率</div>
+                  <div className="mt-0.5 font-mono-num font-extrabold text-emerald-700">
+                    {schoolPassedAll.length > 0
+                      ? ((finalistAll.length / schoolPassedAll.length) * 100).toFixed(1)
+                      : '0.0'}
+                    %
+                  </div>
+                </div>
+              </div>
             </div>
 
             {/* 右侧：各赛区规模概览 */}
-            <div className="xl:col-span-5 bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-5 sm:p-6 space-y-4">
+            <div className="xl:col-span-5 bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-5 sm:p-6 h-full flex flex-col justify-between gap-4">
               <div>
                 <h3 className="text-sm sm:text-base font-extrabold text-slate-900">
                   赛区参赛分布概览
@@ -969,24 +971,26 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
                   按全国七大赛区汇总当前口径队伍分布
                 </p>
               </div>
-              <HorizontalBarChart
-                items={divisions.map((div) => {
-                  const divTeams = scopedTeams.filter(
-                    (t) => t.divisionName === div.name
-                  );
-                  const divPeople = divTeams.reduce(
-                    (acc, t) => acc + t.totalPeople,
-                    0
-                  );
-                  return {
-                    label: div.name,
-                    value: divTeams.length,
-                    secondaryText: `(${divPeople} 人)`,
-                  };
-                })}
-                unit=" 队"
-                emptyText="暂无赛区分布数据"
-              />
+              <div className="flex-1 flex flex-col justify-center">
+                <HorizontalBarChart
+                  items={divisions.map((div) => {
+                    const divTeams = scopedTeams.filter(
+                      (t) => t.divisionName === div.name
+                    );
+                    const divPeople = divTeams.reduce(
+                      (acc, t) => acc + t.totalPeople,
+                      0
+                    );
+                    return {
+                      label: div.name,
+                      value: divTeams.length,
+                      secondaryText: `(${divPeople} 人)`,
+                    };
+                  })}
+                  unit=" 队"
+                  emptyText="暂无赛区分布数据"
+                />
+              </div>
             </div>
           </div>
         </div>
@@ -1018,17 +1022,20 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
                 每日报名队伍数与参赛人数变化趋势
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                双折线同步对比每日新增报名队伍数量与对应参赛总人数（含队长、队员及指导教师）
+                双折线同步对比每日新增报名队伍数量与对应参赛总人数（默认统计近一年 365 天，含队长、队员及指导教师）
               </p>
             </div>
             <div className="text-xs font-mono-num text-slate-600 bg-slate-50 border border-slate-200 px-3 py-1.5 rounded-lg">
-              统计跨度 {dailyTrendSeries.length} 个活跃报名日
+              {appliedFilter.regStartDate || appliedFilter.regEndDate
+                ? `统计区间 ${trendStartDate} ~ ${trendEndDate}（共 ${dailyTrendSeries.length} 天 · 活跃报名日 ${activeRegistrationDays} 天）`
+                : `默认近一年 ${dailyTrendSeries.length} 天（${trendStartDate} ~ ${trendEndDate} · 活跃报名日 ${activeRegistrationDays} 天）`}
             </div>
           </div>
 
           <DualLineChart
             points={dailyTrendSeries.map((d) => ({
               label: d.shortLabel,
+              tooltipLabel: d.tooltipLabel,
               seriesA: d.people,
               seriesB: d.teams,
             }))}
@@ -1062,10 +1069,10 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
         </div>
 
         <div className="space-y-5">
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-stretch">
             {/* 省市分布柱状图 */}
-            <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-5 sm:p-6 space-y-4">
-              <div className="flex items-center justify-between">
+            <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-5 sm:p-6 h-full flex flex-col gap-4">
+              <div className="flex items-center justify-between gap-2">
                 <div>
                   <h3 className="text-sm sm:text-base font-extrabold text-slate-900">
                     省份地区分布排行
@@ -1074,24 +1081,26 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
                     按高校所在省市区统计报名队伍数与总参赛人数
                   </p>
                 </div>
-                <span className="text-xs font-mono-num text-slate-500">
+                <span className="text-xs font-mono-num text-slate-500 shrink-0">
                   共 {portraitMetrics.provinceRanking.length} 省
                 </span>
               </div>
-              <HorizontalBarChart
-                items={portraitMetrics.provinceRanking.slice(0, 12).map((p) => ({
-                  label: `${p.province} · ${p.divisionName}`,
-                  value: p.teams,
-                  secondaryText: `(${p.people} 人)`,
-                }))}
-                unit=" 队"
-                emptyText="暂无省份分布数据"
-              />
+              <div className="h-[390px] overflow-y-auto pr-1.5">
+                <HorizontalBarChart
+                  items={portraitMetrics.provinceRanking.map((p) => ({
+                    label: `${p.province} · ${p.divisionName}`,
+                    value: p.teams,
+                    secondaryText: `(${p.people} 人)`,
+                  }))}
+                  unit=" 队"
+                  emptyText="暂无省份分布数据"
+                />
+              </div>
             </div>
 
             {/* 高校排名 TOP20 */}
-            <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-5 sm:p-6 space-y-4">
-              <div className="flex items-center justify-between">
+            <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-5 sm:p-6 h-full flex flex-col gap-4">
+              <div className="flex items-center justify-between gap-2">
                 <div>
                   <h3 className="text-sm sm:text-base font-extrabold text-slate-900">
                     参赛高校规模排名 TOP20
@@ -1100,11 +1109,11 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
                     按高校参赛队伍数降序排列（附总参赛人数）
                   </p>
                 </div>
-                <span className="text-xs font-mono-num text-slate-500">
+                <span className="text-xs font-mono-num text-slate-500 shrink-0">
                   展示前 {Math.min(20, portraitMetrics.universityRanking.length)} 所
                 </span>
               </div>
-              <div className="max-h-[420px] overflow-y-auto pr-1">
+              <div className="h-[390px] overflow-y-auto pr-1.5">
                 <HorizontalBarChart
                   items={portraitMetrics.universityRanking.slice(0, 20).map((u) => ({
                     label: u.university,
@@ -1118,10 +1127,10 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
             </div>
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-stretch">
             {/* 学历层级占比 */}
-            <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-5 sm:p-6 space-y-4">
-              <div className="flex items-center justify-between">
+            <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-5 sm:p-6 h-full flex flex-col justify-between gap-4">
+              <div className="flex items-center justify-between gap-2">
                 <div>
                   <h3 className="text-sm sm:text-base font-extrabold text-slate-900">
                     参赛人员学历层次分布
@@ -1130,40 +1139,42 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
                     按专科、本科、硕士、博士及以上四个学历层级统计
                   </p>
                 </div>
-                <GraduationCap className="w-5 h-5 text-[#0284C7]" />
+                <GraduationCap className="w-5 h-5 text-[#0284C7] shrink-0" />
               </div>
 
-              <DonutBreakdownCard
-                centerValue={`${portraitMetrics.totalPeople}`}
-                centerLabel="总人次"
-                segments={[
-                  {
-                    label: '专科',
-                    value: portraitMetrics.eduCounts['专科'],
-                    color: '#64748B',
-                  },
-                  {
-                    label: '本科',
-                    value: portraitMetrics.eduCounts['本科'],
-                    color: '#0284C7',
-                  },
-                  {
-                    label: '硕士',
-                    value: portraitMetrics.eduCounts['硕士'],
-                    color: '#4F46E5',
-                  },
-                  {
-                    label: '博士及以上',
-                    value: portraitMetrics.eduCounts['博士及以上'],
-                    color: '#16A34A',
-                  },
-                ]}
-              />
+              <div className="flex-1 flex items-center">
+                <DonutBreakdownCard
+                  centerValue={`${portraitMetrics.totalPeople}`}
+                  centerLabel="总人次"
+                  segments={[
+                    {
+                      label: '专科',
+                      value: portraitMetrics.eduCounts['专科'],
+                      color: '#64748B',
+                    },
+                    {
+                      label: '本科',
+                      value: portraitMetrics.eduCounts['本科'],
+                      color: '#0284C7',
+                    },
+                    {
+                      label: '硕士',
+                      value: portraitMetrics.eduCounts['硕士'],
+                      color: '#4F46E5',
+                    },
+                    {
+                      label: '博士及以上',
+                      value: portraitMetrics.eduCounts['博士及以上'],
+                      color: '#16A34A',
+                    },
+                  ]}
+                />
+              </div>
             </div>
 
             {/* 角色身份画像（学生 vs 指导教师） */}
-            <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-5 sm:p-6 space-y-4">
-              <div className="flex items-center justify-between">
+            <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-5 sm:p-6 h-full flex flex-col justify-between gap-4">
+              <div className="flex items-center justify-between gap-2">
                 <div>
                   <h3 className="text-sm sm:text-base font-extrabold text-slate-900">
                     角色身份比例画像
@@ -1172,32 +1183,34 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
                     区分参赛学生（队长及队员）与高校指导教师人数占比
                   </p>
                 </div>
-                <Users className="w-5 h-5 text-emerald-600" />
+                <Users className="w-5 h-5 text-emerald-600 shrink-0" />
               </div>
 
-              <DonutBreakdownCard
-                centerValue={`${portraitMetrics.totalPeople}`}
-                centerLabel="总人数"
-                segments={[
-                  {
-                    label: '学生（队长+队员）',
-                    value: portraitMetrics.studentCount,
-                    color: '#0284C7',
-                  },
-                  {
-                    label: '指导教师',
-                    value: portraitMetrics.advisorCount,
-                    color: '#D97706',
-                  },
-                ]}
-              />
+              <div className="flex-1 flex items-center">
+                <DonutBreakdownCard
+                  centerValue={`${portraitMetrics.totalPeople}`}
+                  centerLabel="总人数"
+                  segments={[
+                    {
+                      label: '学生（队长+队员）',
+                      value: portraitMetrics.studentCount,
+                      color: '#0284C7',
+                    },
+                    {
+                      label: '指导教师',
+                      value: portraitMetrics.advisorCount,
+                      color: '#D97706',
+                    },
+                  ]}
+                />
+              </div>
             </div>
           </div>
         </div>
       </section>
 
       {/* =====================================================================
-          栏目 4：作品分布分析（赛道分布 + 命题方向排行 + 附件规模 + 方向vs晋级率）
+          栏目 4：作品分布分析（赛道分布 + 附件规模 + 各命题方向作品数量TOP10）
          ===================================================================== */}
       <section
         id="analytics-section-works_dist"
@@ -1205,7 +1218,7 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
       >
         <div className="flex items-center justify-between border-b border-slate-200/80 pb-2.5">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl bg-sky-50 border border-sky-200/80 text-[#0284C7] flex items-center justify-center">
+            <div className="w-8 h-8 rounded-xl bg-sky-50 border border-sky-200/80 text-[#0284C7] flex items-center justify-center shrink-0">
               <Layers className="w-4 h-4" />
             </div>
             <div>
@@ -1242,11 +1255,11 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
               )}
             </div>
           ) : (
-            <>
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-                {/* 赛道分布（命题挑战赛 vs 自由作品赛） */}
-                <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-5 sm:p-6 space-y-4">
-                  <div className="flex items-center justify-between">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+              {/* 左栏：赛道分布 + 作品附件类型及存储大小概览 */}
+              <div className="lg:col-span-5 flex flex-col gap-5">
+                <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-5 sm:p-6 flex flex-col justify-between gap-4">
+                  <div className="flex items-center justify-between gap-2">
                     <div>
                       <h3 className="text-sm sm:text-base font-extrabold text-slate-900">
                         赛道分布（命题挑战赛 vs 自由作品赛）
@@ -1255,7 +1268,7 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
                         统计当前作品赛口径下两大核心赛道的参赛数量与占比
                       </p>
                     </div>
-                    <Compass className="w-5 h-5 text-[#0284C7]" />
+                    <Compass className="w-5 h-5 text-[#0284C7] shrink-0" />
                   </div>
                   <DonutBreakdownCard
                     centerValue={`${worksAnalysis.worksScopedCount}`}
@@ -1275,72 +1288,71 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
                   />
                 </div>
 
-                {/* 作品附件类型及大小分布 */}
-                <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-5 sm:p-6 space-y-4">
-                  <div className="flex items-center justify-between">
+                <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-5 sm:p-6 flex-1 flex flex-col justify-between gap-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <h3 className="text-sm sm:text-base font-extrabold text-slate-900">
                         作品附件类型及存储大小概览
                       </h3>
                       <p className="text-xs text-slate-500 mt-0.5">
-                        按文档、视频、代码包、其他补充材料分类汇总文件数与存储占用
+                        按文档、视频、代码包、其他补充材料汇总文件数与存储占用
                       </p>
                     </div>
-                    <span className="text-xs font-mono-num font-bold text-[#0284C7] bg-sky-50 border border-sky-200 px-2.5 py-1 rounded-lg">
+                    <span className="text-xs font-mono-num font-bold text-[#0284C7] bg-sky-50 border border-sky-200 px-2.5 py-1 rounded-lg whitespace-nowrap shrink-0">
                       合计 {worksAnalysis.attTotals.totalCount} 份 ·{' '}
                       {formatBytesReadable(worksAnalysis.attTotals.totalBytes)}
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-3 text-xs">
-                    <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80">
+                  <div className="grid grid-cols-2 gap-3 text-xs flex-1 content-center">
+                    <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 flex flex-col justify-between">
                       <div className="flex items-center gap-1.5 text-slate-600 font-bold">
-                        <FileText className="w-4 h-4 text-[#0284C7]" />
+                        <FileText className="w-4 h-4 text-[#0284C7] shrink-0" />
                         <span>技术方案文档</span>
                       </div>
-                      <div className="mt-2 text-lg font-extrabold font-mono-num text-slate-900">
+                      <div className="mt-2.5 text-lg font-extrabold font-mono-num text-slate-900">
                         {worksAnalysis.attTotals.docsCount} 份
                       </div>
-                      <div className="text-[11px] font-mono-num text-slate-500">
+                      <div className="text-[11px] font-mono-num text-slate-500 mt-0.5">
                         占用 {formatBytesReadable(worksAnalysis.attTotals.docsBytes)}
                       </div>
                     </div>
 
-                    <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80">
+                    <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 flex flex-col justify-between">
                       <div className="flex items-center gap-1.5 text-slate-600 font-bold">
-                        <Film className="w-4 h-4 text-indigo-600" />
+                        <Film className="w-4 h-4 text-indigo-600 shrink-0" />
                         <span>系统演示视频</span>
                       </div>
-                      <div className="mt-2 text-lg font-extrabold font-mono-num text-slate-900">
+                      <div className="mt-2.5 text-lg font-extrabold font-mono-num text-slate-900">
                         {worksAnalysis.attTotals.videoCount} 部
                       </div>
-                      <div className="text-[11px] font-mono-num text-slate-500">
+                      <div className="text-[11px] font-mono-num text-slate-500 mt-0.5">
                         占用 {formatBytesReadable(worksAnalysis.attTotals.videoBytes)}
                       </div>
                     </div>
 
-                    <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80">
+                    <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 flex flex-col justify-between">
                       <div className="flex items-center gap-1.5 text-slate-600 font-bold">
-                        <Code2 className="w-4 h-4 text-emerald-600" />
+                        <Code2 className="w-4 h-4 text-emerald-600 shrink-0" />
                         <span>源码及工程代码包</span>
                       </div>
-                      <div className="mt-2 text-lg font-extrabold font-mono-num text-slate-900">
+                      <div className="mt-2.5 text-lg font-extrabold font-mono-num text-slate-900">
                         {worksAnalysis.attTotals.codeCount} 个
                       </div>
-                      <div className="text-[11px] font-mono-num text-slate-500">
+                      <div className="text-[11px] font-mono-num text-slate-500 mt-0.5">
                         占用 {formatBytesReadable(worksAnalysis.attTotals.codeBytes)}
                       </div>
                     </div>
 
-                    <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80">
+                    <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 flex flex-col justify-between">
                       <div className="flex items-center gap-1.5 text-slate-600 font-bold">
-                        <Paperclip className="w-4 h-4 text-amber-600" />
+                        <Paperclip className="w-4 h-4 text-amber-600 shrink-0" />
                         <span>其他补充材料</span>
                       </div>
-                      <div className="mt-2 text-lg font-extrabold font-mono-num text-slate-900">
+                      <div className="mt-2.5 text-lg font-extrabold font-mono-num text-slate-900">
                         {worksAnalysis.attTotals.otherCount} 份
                       </div>
-                      <div className="text-[11px] font-mono-num text-slate-500">
+                      <div className="text-[11px] font-mono-num text-slate-500 mt-0.5">
                         占用 {formatBytesReadable(worksAnalysis.attTotals.otherBytes)}
                       </div>
                     </div>
@@ -1348,17 +1360,22 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-                {/* 命题方向作品数排行 */}
-                <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-5 sm:p-6 space-y-4">
+              {/* 右栏：各命题方向作品数量TOP10 */}
+              <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-5 sm:p-6 h-full flex flex-col justify-between gap-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h3 className="text-sm sm:text-base font-extrabold text-slate-900">
-                      各命题方向 / 赛道作品数量排行
+                      各命题方向作品数量TOP10
                     </h3>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      展示各赛道与命题方向申报作品规模对比
+                      展示各命题方向申报作品数量前十排行（自由作品赛视作一个命题方向合并统计）
                     </p>
                   </div>
+                  <span className="text-xs font-mono-num text-slate-500 shrink-0">
+                    展示前 {worksAnalysis.directionRanking.length} 项 · 共 {worksAnalysis.worksScopedCount} 件
+                  </span>
+                </div>
+                <div className="flex-1 flex flex-col justify-center">
                   <HorizontalBarChart
                     items={worksAnalysis.directionRanking.map((d, idx) => ({
                       label: d.name,
@@ -1369,48 +1386,8 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
                     emptyText="暂无命题方向分布数据"
                   />
                 </div>
-
-                {/* 命题方向 vs 晋级率对比图 */}
-                <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-5 sm:p-6 space-y-4">
-                  <div>
-                    <h3 className="text-sm sm:text-base font-extrabold text-slate-900">
-                      命题方向 vs 决赛晋级率对比
-                    </h3>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                      对比各方向总提交作品数、最终晋级决赛数与晋级率（%）
-                    </p>
-                  </div>
-                  <div className="space-y-3">
-                    {worksAnalysis.conversionRows.map((row) => (
-                      <div
-                        key={row.name}
-                        className="p-3 rounded-xl bg-slate-50/70 border border-slate-200/80 space-y-1.5 text-xs"
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="font-bold text-slate-800">
-                            {row.name}
-                          </span>
-                          <span className="font-mono-num text-slate-600">
-                            提交 {row.submitted} 队 &rarr; 决赛{' '}
-                            <strong className="text-emerald-700">
-                              {row.finalist} 队
-                            </strong>{' '}
-                            · 晋级率{' '}
-                            <strong className="text-[#0284C7]">{row.rate}%</strong>
-                          </span>
-                        </div>
-                        <div className="h-2.5 rounded-full bg-slate-200/80 overflow-hidden">
-                          <div
-                            className="h-full rounded-full bg-emerald-600 transition-all duration-300"
-                            style={{ width: `${Math.max(4, row.rate)}%` }}
-                          />
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
               </div>
-            </>
+            </div>
           )}
         </div>
       </section>
@@ -1424,7 +1401,7 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
       >
         <div className="flex items-center justify-between border-b border-slate-200/80 pb-2.5">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl bg-sky-50 border border-sky-200/80 text-[#0284C7] flex items-center justify-center">
+            <div className="w-8 h-8 rounded-xl bg-sky-50 border border-sky-200/80 text-[#0284C7] flex items-center justify-center shrink-0">
               <Flame className="w-4 h-4" />
             </div>
             <div>
@@ -1435,21 +1412,7 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
         </div>
 
         <div className="space-y-5">
-          {/* 数据来源说明 */}
-          <div className="bg-sky-50/80 border border-sky-200 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-[#0369A1]">
-            <div className="flex items-center gap-2">
-              <Activity className="w-4 h-4 shrink-0" />
-              <span>
-                <strong>数据采集说明：</strong>
-                赛事热度数据综合采集自系统操作与访问日志（{auditLogs.length} 条会话事件）、赛事详情页访问量、报名转化漏斗及往届优秀作品预览记录（{heatAnalytics.workPreviewCount.toLocaleString()} 次）。
-              </span>
-            </div>
-            <div className="font-mono-num font-bold">
-              总访问量：{heatAnalytics.totalVisits.toLocaleString()}
-            </div>
-          </div>
-
-          {/* 1. 访问量趋势折线图（支持按日 / 按小时切换） */}
+          {/* 1. 访问量趋势折线图（默认按日查看近一年 365 天） */}
           <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-5 sm:p-6 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
@@ -1457,38 +1420,20 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
                   平台访问量趋势分析
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  支持按日观察赛事周期访问量波动，或按小时分析单日平台访问峰谷规律
+                  按日追踪平台访问量变化趋势（默认统计近一年 365 天，其余指标保持全量汇总）
                 </p>
               </div>
-              <div className="inline-flex rounded-xl border border-slate-200 p-1 bg-slate-50 text-xs">
-                <button
-                  type="button"
-                  onClick={() => setHeatGranularity('day')}
-                  className={`px-3 py-1.5 rounded-lg font-bold cursor-pointer ${
-                    heatGranularity === 'day'
-                      ? 'bg-[#0284C7] text-white shadow-2xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  按日查看
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setHeatGranularity('hour')}
-                  className={`px-3 py-1.5 rounded-lg font-bold cursor-pointer ${
-                    heatGranularity === 'hour'
-                      ? 'bg-[#0284C7] text-white shadow-2xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  按小时查看
-                </button>
+              <div className="text-xs font-mono-num text-slate-600 bg-slate-50 border border-slate-200 px-3 py-1.5 rounded-lg">
+                {appliedFilter.regStartDate || appliedFilter.regEndDate
+                  ? `按日统计 · ${heatAnalytics.trendPoints[0]?.date || ''} ~ ${heatAnalytics.trendPoints[heatAnalytics.trendPoints.length - 1]?.date || ''}（共 ${heatAnalytics.trendPoints.length} 天）`
+                  : `按日统计 · 默认近一年 ${heatAnalytics.trendPoints.length} 天（${heatAnalytics.trendPoints[0]?.date || ''} ~ ${heatAnalytics.trendPoints[heatAnalytics.trendPoints.length - 1]?.date || ''}）`}
               </div>
             </div>
 
             <DualLineChart
               points={heatAnalytics.trendPoints.map((p) => ({
                 label: p.label,
+                tooltipLabel: p.date,
                 seriesA: p.visits,
               }))}
               seriesALabel="访问量"
@@ -1504,10 +1449,10 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
                   赛事热度排行榜
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  按赛事详情页访问量、报名提交数与访问转化率综合计算热度指数
+                  依据赛事详情页访问量由高到低排名，同步展示已报名队伍数与报名转化率
                 </p>
               </div>
-              <span className="text-xs font-mono-num text-slate-500">
+              <span className="text-xs font-mono-num text-slate-500 shrink-0">
                 共 {heatAnalytics.leaderboard.length} 项赛事
               </span>
             </div>
@@ -1516,13 +1461,12 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold">
-                    <th className="py-3 px-4">排名</th>
-                    <th className="py-3 px-4 min-w-[220px]">赛事名称</th>
-                    <th className="py-3 px-4">赛制</th>
-                    <th className="py-3 px-4">详情页访问量</th>
-                    <th className="py-3 px-4">已提交队伍</th>
-                    <th className="py-3 px-4">报名转化率</th>
-                    <th className="py-3 px-4 text-right">综合热度指数</th>
+                    <th className="py-3 px-4 w-16 whitespace-nowrap">排名</th>
+                    <th className="py-3 px-4 min-w-[260px]">赛事名称</th>
+                    <th className="py-3 px-4 w-28 whitespace-nowrap">赛制</th>
+                    <th className="py-3 px-4 text-right whitespace-nowrap">赛事访问量</th>
+                    <th className="py-3 px-4 text-right whitespace-nowrap">已报名队伍</th>
+                    <th className="py-3 px-4 text-right whitespace-nowrap">报名转化率</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -1546,7 +1490,7 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
                       <td className="py-3 px-4 font-bold text-slate-900">
                         {row.title}
                       </td>
-                      <td className="py-3 px-4">
+                      <td className="py-3 px-4 whitespace-nowrap">
                         <span
                           className={`px-2 py-0.5 rounded font-bold text-[11px] ${
                             row.category === '作品赛'
@@ -1557,17 +1501,14 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
                           {row.category}
                         </span>
                       </td>
-                      <td className="py-3 px-4 font-mono-num font-bold text-slate-800">
+                      <td className="py-3 px-4 text-right font-mono-num font-bold text-slate-900 whitespace-nowrap">
                         {row.detailVisits.toLocaleString()}
                       </td>
-                      <td className="py-3 px-4 font-mono-num font-bold text-emerald-700">
+                      <td className="py-3 px-4 text-right font-mono-num font-bold text-emerald-700 whitespace-nowrap">
                         {row.submittedTeams} 支
                       </td>
-                      <td className="py-3 px-4 font-mono-num font-bold text-[#0284C7]">
+                      <td className="py-3 px-4 text-right font-mono-num font-bold text-[#0284C7] whitespace-nowrap">
                         {row.conversionRate}%
-                      </td>
-                      <td className="py-3 px-4 text-right font-mono-num font-extrabold text-slate-900">
-                        {row.heatIndex.toLocaleString()}
                       </td>
                     </tr>
                   ))}

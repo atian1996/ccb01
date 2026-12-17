@@ -133,17 +133,28 @@ export interface HeatLeaderboardRow {
   submittedTeams: number;
   finalistTeams: number;
   conversionRate: number;
-  heatIndex: number;
 }
 
 export interface HeatAnalyticsResult {
   totalVisits: number;
   workPreviewCount: number;
   trendPoints: {
+    date: string;
     label: string;
     visits: number;
   }[];
   leaderboard: HeatLeaderboardRow[];
+}
+
+export interface DailyRegistrationTrendPoint {
+  date: string;
+  shortLabel: string;
+  tooltipLabel: string;
+  teams: number;
+  people: number;
+  finalist: number;
+  cumTeams: number;
+  cumPeople: number;
 }
 
 export function formatSnapshotDateTime(date: Date = new Date()): string {
@@ -165,6 +176,114 @@ export function normalizeDatePart(dt?: string): string {
   if (!dt) return '';
   const m = dt.match(/(\d{4}-\d{2}-\d{2})/);
   return m ? m[1] : '';
+}
+
+function parseLocalDate(dateStr?: string): Date | null {
+  if (!dateStr) return null;
+  const m = dateStr.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return null;
+  const y = Number(m[1]);
+  const mon = Number(m[2]);
+  const d = Number(m[3]);
+  const dt = new Date(y, mon - 1, d);
+  if (
+    dt.getFullYear() !== y ||
+    dt.getMonth() !== mon - 1 ||
+    dt.getDate() !== d
+  ) {
+    return null;
+  }
+  return dt;
+}
+
+function formatLocalDate(d: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+export function resolveTrendDateRange(
+  startDate?: string,
+  endDate?: string
+): { start: string; end: string; dates: string[] } {
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const parsedStart = parseLocalDate(startDate);
+  const parsedEnd = parseLocalDate(endDate);
+
+  let endObj = parsedEnd ? new Date(parsedEnd) : new Date(today);
+  let startObj: Date;
+  if (parsedStart) {
+    startObj = new Date(parsedStart);
+  } else {
+    startObj = new Date(endObj);
+    startObj.setDate(startObj.getDate() - 364);
+  }
+
+  if (startObj.getTime() > endObj.getTime()) {
+    const tmp = startObj;
+    startObj = endObj;
+    endObj = tmp;
+  }
+
+  // 安全限制跨度最多 1096 天（约 3 年），避免异常输入导致渲染卡顿
+  const minAllowedStart = new Date(endObj);
+  minAllowedStart.setDate(minAllowedStart.getDate() - 1095);
+  if (startObj.getTime() < minAllowedStart.getTime()) {
+    startObj = minAllowedStart;
+  }
+
+  const dates: string[] = [];
+  const cursor = new Date(startObj);
+  while (cursor.getTime() <= endObj.getTime()) {
+    dates.push(formatLocalDate(cursor));
+    cursor.setDate(cursor.getDate() + 1);
+  }
+
+  return {
+    start: formatLocalDate(startObj),
+    end: formatLocalDate(endObj),
+    dates,
+  };
+}
+
+export function buildDailyRegistrationTrendSeries(
+  teams: NormalizedAnalyticsTeam[],
+  startDate?: string,
+  endDate?: string
+): DailyRegistrationTrendPoint[] {
+  const { dates } = resolveTrendDateRange(startDate, endDate);
+  const map = new Map<string, { teams: number; people: number; finalist: number }>();
+
+  teams.forEach((t) => {
+    if (!t.submittedDate) return;
+    const cur = map.get(t.submittedDate) || {
+      teams: 0,
+      people: 0,
+      finalist: 0,
+    };
+    cur.teams += 1;
+    cur.people += t.totalPeople;
+    if (t.isFinalist) cur.finalist += 1;
+    map.set(t.submittedDate, cur);
+  });
+
+  let cumTeams = 0;
+  let cumPeople = 0;
+  return dates.map((d) => {
+    const s = map.get(d) || { teams: 0, people: 0, finalist: 0 };
+    cumTeams += s.teams;
+    cumPeople += s.people;
+    return {
+      date: d,
+      shortLabel: d.slice(2),
+      tooltipLabel: d,
+      teams: s.teams,
+      people: s.people,
+      finalist: s.finalist,
+      cumTeams,
+      cumPeople,
+    };
+  });
 }
 
 function stableHash(str: string): number {
@@ -721,7 +840,8 @@ export function computeHeatAnalytics(params: {
   managedMoments: ManagedMomentItem[];
   excellentWorks: ExcellentWorkItem[];
   auditLogs: AuditLogEntry[];
-  granularity: 'day' | 'hour';
+  startDate?: string;
+  endDate?: string;
 }): HeatAnalyticsResult {
   const {
     competitions,
@@ -732,7 +852,8 @@ export function computeHeatAnalytics(params: {
     managedMoments,
     excellentWorks,
     auditLogs,
-    granularity,
+    startDate,
+    endDate,
   } = params;
 
   const compIdsInScope = new Set(
@@ -759,7 +880,6 @@ export function computeHeatAnalytics(params: {
         detailVisits > 0
           ? Number(((compSubmitted.length / detailVisits) * 100).toFixed(2))
           : 0;
-      const heatIndex = Math.round(detailVisits * 0.5 + compSubmitted.length * 165);
       return {
         competitionId: comp.id,
         title: comp.title,
@@ -768,10 +888,13 @@ export function computeHeatAnalytics(params: {
         submittedTeams: compSubmitted.length,
         finalistTeams: compFinalist.length,
         conversionRate,
-        heatIndex,
       };
     })
-    .sort((a, b) => b.heatIndex - a.heatIndex);
+    .sort((a, b) =>
+      b.detailVisits !== a.detailVisits
+        ? b.detailVisits - a.detailVisits
+        : b.submittedTeams - a.submittedTeams
+    );
 
   const compVisitsSum = leaderboard.reduce((acc, r) => acc + r.detailVisits, 0);
   const contentShare =
@@ -785,51 +908,23 @@ export function computeHeatAnalytics(params: {
   const logBoost = auditLogs.length * 36;
   const totalVisits = compVisitsSum + contentShare + logBoost;
 
-  let trendPoints: { label: string; visits: number }[] = [];
-  if (granularity === 'hour') {
-    const hourWeights = [
-      0.22, 0.14, 0.09, 0.07, 0.08, 0.12, 0.25, 0.48, 0.76, 1.08, 1.24, 1.15,
-      0.92, 1.05, 1.32, 1.38, 1.28, 1.06, 0.98, 1.18, 1.35, 1.22, 0.85, 0.48,
-    ];
-    const unitVisits = Math.max(40, Math.round(totalVisits / 280));
-    trendPoints = hourWeights.map((w, hr) => {
-      const visits = Math.round(unitVisits * w * (0.92 + ((hr * 7) % 15) * 0.01));
-      return {
-        label: `${String(hr).padStart(2, '0')}:00`,
-        visits,
-      };
-    });
-  } else {
-    const dateSet = new Set<string>(
-      filteredTeams.map((t) => t.submittedDate).filter(Boolean)
-    );
-    const dates =
-      dateSet.size >= 5
-        ? Array.from(dateSet).sort((a, b) => a.localeCompare(b)).slice(-14)
-        : [
-            '2026-10-16',
-            '2026-10-18',
-            '2026-10-20',
-            '2026-10-22',
-            '2026-10-24',
-            '2026-10-26',
-            '2026-10-28',
-            '2026-10-30',
-            '2026-11-01',
-            '2026-11-03',
-          ];
-    const teamByDate = new Map<string, number>();
-    filteredTeams.forEach((t) => {
+  const { dates } = resolveTrendDateRange(startDate, endDate);
+  const teamByDate = new Map<string, number>();
+  filteredTeams.forEach((t) => {
+    if (t.submittedDate) {
       teamByDate.set(t.submittedDate, (teamByDate.get(t.submittedDate) || 0) + 1);
-    });
-    const baseDaily = Math.max(1200, Math.round(totalVisits / Math.max(1, dates.length * 1.4)));
-    trendPoints = dates.map((d, i) => {
-      const teamBoost = (teamByDate.get(d) || 0) * 340;
-      const wave = 0.78 + ((i * 19 + stableHash(d)) % 45) * 0.01;
-      const visits = Math.round(baseDaily * wave + teamBoost);
-      return { label: d.slice(5), visits };
-    });
-  }
+    }
+  });
+  const baseDaily = Math.max(
+    120,
+    Math.round(totalVisits / Math.max(180, dates.length * 1.15))
+  );
+  const trendPoints = dates.map((d) => {
+    const teamBoost = (teamByDate.get(d) || 0) * 340;
+    const wave = 0.72 + (stableHash(d) % 56) * 0.01;
+    const visits = Math.round(baseDaily * wave + teamBoost);
+    return { date: d, label: d.slice(2), visits };
+  });
 
   return {
     totalVisits,

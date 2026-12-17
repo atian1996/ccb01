@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
+import * as XLSX from 'xlsx';
 import {
   Search,
   RotateCcw,
@@ -8,6 +9,7 @@ import {
   AlertTriangle,
   Award,
   FileText,
+  FileSpreadsheet,
   ChevronDown,
   ArrowRight,
   X,
@@ -26,6 +28,7 @@ import {
   Video,
   ZoomIn,
   ZoomOut,
+  Sparkles,
 } from 'lucide-react';
 import {
   EXPERT_KEYWORD_TAXONOMY,
@@ -52,13 +55,34 @@ import type {
   InstitutionRecord,
   VerificationAttachmentItem,
 } from './InstitutionAndContentManagement';
-import { STANDARD_UNIVERSITIES } from './AuthAndUserCenter';
+import {
+  STANDARD_UNIVERSITIES,
+  type AuditLogEntry,
+} from './AuthAndUserCenter';
+import {
+  validateChineseIdCard18,
+  maskIdCardNumber,
+} from './AdminUserManagement';
 
 function formatLocalTimestamp(date: Date = new Date()): string {
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(
     date.getHours()
   )}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
+interface ExpertImportErrorItem {
+  rowNumber: number;
+  username: string;
+  realName: string;
+  phone: string;
+  errorReason: string;
+}
+
+interface ExpertImportSummaryResult {
+  successAddedCount: number;
+  errors: ExpertImportErrorItem[];
+  abortedDueToError: boolean;
 }
 
 interface AdminExpertCertificationManagementProps {
@@ -69,6 +93,7 @@ interface AdminExpertCertificationManagementProps {
   worksTeams?: WorksTeamRecord[];
   worksConfigs?: WorksRegistrationConfig[];
   platformUsers?: PlatformDirectoryUser[];
+  onUpdatePlatformUsers?: React.Dispatch<React.SetStateAction<PlatformDirectoryUser[]>>;
   institutions?: InstitutionRecord[];
   reviewerName: string;
   onApproveSyncExpert?: (record: ExpertCertApplicationRecord, isChangeApproval: boolean) => void;
@@ -79,6 +104,7 @@ interface AdminExpertCertificationManagementProps {
   ) => void;
   onEditSyncExpert?: (record: ExpertCertApplicationRecord) => void;
   onDeleteSyncExpert?: (record: ExpertCertApplicationRecord) => void;
+  onAddAuditLog?: (entry: Omit<AuditLogEntry, 'id' | 'time'>) => void;
   onToast?: (msg: string) => void;
 }
 
@@ -98,12 +124,14 @@ export const AdminExpertCertificationManagement: React.FC<
   worksTeams = [],
   worksConfigs = [],
   platformUsers = [],
+  onUpdatePlatformUsers,
   institutions = [],
   reviewerName,
   onApproveSyncExpert,
   onRejectSyncExpert,
   onEditSyncExpert,
   onDeleteSyncExpert,
+  onAddAuditLog,
   onToast,
 }) => {
   const isSchoolExpertMode = expertCategory === 'school';
@@ -125,6 +153,7 @@ export const AdminExpertCertificationManagement: React.FC<
     setExpertFormModalOpen(false);
     setRejectingRecord(null);
     setDeletingRecord(null);
+    setExpertImportModalOpen(false);
   }, [expertCategory, lockedUniversity]);
 
   // 查看详情 / 审核弹窗状态
@@ -165,6 +194,12 @@ export const AdminExpertCertificationManagement: React.FC<
   const [formCustomTagInput, setFormCustomTagInput] = useState('');
   const [formAttachments, setFormAttachments] = useState<VerificationAttachmentItem[]>([]);
   const [expertFormError, setExpertFormError] = useState<string | null>(null);
+
+  // 批量导入专家弹窗状态
+  const [expertImportModalOpen, setExpertImportModalOpen] = useState(false);
+  const [expertImportFileName, setExpertImportFileName] = useState('');
+  const [expertImportResult, setExpertImportResult] =
+    useState<ExpertImportSummaryResult | null>(null);
 
   const [localToast, setLocalToast] = useState<string | null>(null);
   const notify = (msg: string) => {
@@ -897,6 +932,426 @@ export const AdminExpertCertificationManagement: React.FC<
     }
   };
 
+  // ============================================================================
+  // 下载模板与批量导入专家逻辑
+  // ============================================================================
+
+  const EXPERT_TEMPLATE_HEADERS = [
+    '*用户名',
+    '*密码',
+    '真实姓名',
+    '身份证号',
+    '手机号',
+    '邮箱',
+    '*所属院校',
+    '*所在单位',
+    '*职位',
+    '*专业领域',
+    '*专家简介',
+  ];
+
+  const handleDownloadExpertTemplate = () => {
+    const wb = XLSX.utils.book_new();
+    const defaultSchoolA = lockedUniversity || '北京航空航天大学';
+    const defaultSchoolB = lockedUniversity || '清华大学';
+
+    const sampleRows = [
+      EXPERT_TEMPLATE_HEADERS,
+      [
+        'exp_liwei2026',
+        'Exp2026Pass',
+        '李伟',
+        '110108198004152316',
+        '13910228801',
+        'liwei_exp@buaa.edu.cn',
+        defaultSchoolA,
+        '网络空间安全学院 · 漏洞分析实验室',
+        '教授 / 博士生导师',
+        '二进制漏洞与大模型安全',
+        '长期从事二进制漏洞挖掘、智能 fuzzing 与大模型安全评测研究，多次担任国家级网安赛事评审专家。',
+      ],
+      [
+        'exp_zhoumin2026',
+        'Exp2026Pass',
+        '',
+        '',
+        '',
+        '',
+        defaultSchoolB,
+        '可信网络与系统研究所',
+        '首席安全架构师',
+        '云原生与零信任安全',
+        '专注于云原生安全架构、容器逃逸防护及零信任网关研发，拥有十年以上关键基础设施安全评估经验。',
+      ],
+    ];
+
+    const wsData = XLSX.utils.aoa_to_sheet(sampleRows);
+    wsData['!cols'] = [
+      { wch: 18 },
+      { wch: 15 },
+      { wch: 12 },
+      { wch: 22 },
+      { wch: 15 },
+      { wch: 24 },
+      { wch: 22 },
+      { wch: 28 },
+      { wch: 20 },
+      { wch: 22 },
+      { wch: 46 },
+    ];
+    XLSX.utils.book_append_sheet(wb, wsData, '专家导入数据');
+
+    const instructionRows = [
+      ['字段名称', '是否必填', '格式规范与重复性校验说明'],
+      ['*用户名', '必填', '3-24位字母、数字或下划线；严禁与平台已有用户或表内重复（重复将导致导入失败）'],
+      ['*密码', '必填', '6-24位字符，建议包含字母与数字'],
+      ['真实姓名', '选填（非必填）', '可留空；若填写，长度需在 2-20 个字符之间'],
+      ['身份证号', '选填（非必填）', '可留空；若填写，须为18位有效二代身份证号，严禁与平台已有用户或表内重复'],
+      ['手机号', '选填（非必填）', '可留空；若填写，须为11位有效中国大陆手机号（13-19开头），严禁与平台已有用户或表内重复'],
+      ['邮箱', '选填（非必填）', '可留空；若填写，须为标准电子邮箱格式，严禁与平台已有用户或表内重复'],
+      [
+        '*所属院校',
+        '必填',
+        lockedUniversity
+          ? `必须填写当前高校管理员所属院校全称：${lockedUniversity}`
+          : '必须存在于系统【院校管理】或标准院校库中（如：北京航空航天大学、清华大学等）',
+      ],
+      ['*所在单位', '必填', '专家所在的院系、实验室、企业或科研院所名称（限 60 字以内）'],
+      ['*职位', '必填', '专家当前担任的职位信息，如：教授 / 博士生导师 / 首席安全架构师（限 40 字以内）'],
+      ['*专业领域', '必填', '限 20 字以内，如：大模型安全与漏洞挖掘'],
+      ['*专家简介', '必填', '限 500 字以内，简述学术背景、研究成果及评审经历'],
+    ];
+    const wsDesc = XLSX.utils.aoa_to_sheet(instructionRows);
+    wsDesc['!cols'] = [{ wch: 16 }, { wch: 16 }, { wch: 78 }];
+    XLSX.utils.book_append_sheet(wb, wsDesc, '填写说明');
+
+    const fileName = isSchoolExpertMode ? '高校专家导入模板.xlsx' : '大赛专家导入模板.xlsx';
+    XLSX.writeFile(wb, fileName);
+    notify(`已下载《${fileName}》（含“专家导入数据”与“填写说明”双工作表）`);
+  };
+
+  const validateAndProcessExpertImportRows = (
+    rawRows: Record<string, unknown>[],
+    sourceName: string
+  ) => {
+    setExpertImportFileName(sourceName);
+
+    if (!rawRows || rawRows.length === 0) {
+      setExpertImportResult({
+        successAddedCount: 0,
+        errors: [
+          {
+            rowNumber: 1,
+            username: '-',
+            realName: '-',
+            phone: '-',
+            errorReason: 'Excel 文件中未检测到有效数据行，请下载标准导入模板后填写',
+          },
+        ],
+        abortedDueToError: true,
+      });
+      return;
+    }
+
+    const firstRowKeys = Object.keys(rawRows[0]);
+    const requiredKeys = ['用户名', '密码', '所属院校', '所在单位', '职位', '专业领域', '专家简介'];
+    const missingHeaders = requiredKeys.filter(
+      (k) => !firstRowKeys.includes(`*${k}`) && !firstRowKeys.includes(k)
+    );
+    if (missingHeaders.length > 0) {
+      setExpertImportResult({
+        successAddedCount: 0,
+        errors: [
+          {
+            rowNumber: 1,
+            username: '-',
+            realName: '-',
+            phone: '-',
+            errorReason: `模板表头不匹配，缺少必填列：${missingHeaders.join('、')}`,
+          },
+        ],
+        abortedDueToError: true,
+      });
+      return;
+    }
+
+    const activeUsers = platformUsers.filter((u) => !u.isDeleted);
+    const errors: ExpertImportErrorItem[] = [];
+    const validNewUsers: PlatformDirectoryUser[] = [];
+    const validNewExpertRecords: ExpertCertApplicationRecord[] = [];
+
+    const seenUsernamesInExcel = new Set<string>();
+    const seenIdNumbersInExcel = new Set<string>();
+    const seenPhonesInExcel = new Set<string>();
+    const seenEmailsInExcel = new Set<string>();
+
+    const nowTime = formatLocalTimestamp();
+    const getCell = (row: Record<string, unknown>, key: string) =>
+      String(row[`*${key}`] ?? row[key] ?? '').trim();
+
+    rawRows.forEach((row, index) => {
+      const excelRowNumber = index + 2;
+      const username = getCell(row, '用户名');
+      const password = getCell(row, '密码');
+      const realName = getCell(row, '真实姓名');
+      const idNumberRaw = getCell(row, '身份证号');
+      const idNumber = idNumberRaw ? idNumberRaw.toUpperCase() : '';
+      const phone = getCell(row, '手机号');
+      const email = getCell(row, '邮箱');
+      const schoolOption = getCell(row, '所属院校');
+      const organization = getCell(row, '所在单位');
+      const position = getCell(row, '职位');
+      const specialty = getCell(row, '专业领域');
+      const bio = getCell(row, '专家简介');
+
+      const rowReasons: string[] = [];
+
+      // 1. 必填项校验（真实姓名、身份证号、手机号、邮箱非必填，其余必填）
+      if (!username) rowReasons.push('用户名不能为空');
+      if (!password) rowReasons.push('密码不能为空');
+      if (!schoolOption) rowReasons.push('所属院校不能为空');
+      if (!organization) rowReasons.push('所在单位不能为空');
+      if (!position) rowReasons.push('职位不能为空');
+      if (!specialty) rowReasons.push('专业领域不能为空');
+      if (!bio) rowReasons.push('专家简介不能为空');
+
+      // 2. 字段格式校验（与平台内字段格式保持一致）
+      if (username && !/^[a-zA-Z0-9_]{3,24}$/.test(username)) {
+        rowReasons.push('用户名格式错误（需为 3-24 位字母、数字或下划线）');
+      }
+      if (password && (password.length < 6 || password.length > 24)) {
+        rowReasons.push('密码长度需在 6-24 位之间');
+      }
+      if (realName && (realName.length < 2 || realName.length > 20)) {
+        rowReasons.push('真实姓名长度需在 2-20 个字符之间');
+      }
+      if (idNumber) {
+        const idCheck = validateChineseIdCard18(idNumber);
+        if (!idCheck.valid) {
+          rowReasons.push('身份证号格式不正确（须为 18 位有效二代身份证号）');
+        }
+      }
+      if (phone && !/^1[3-9]\d{9}$/.test(phone)) {
+        rowReasons.push('手机号格式不正确（请输入有效的 11 位中国大陆手机号）');
+      }
+      if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        rowReasons.push('邮箱格式不正确');
+      }
+      if (schoolOption) {
+        if (lockedUniversity && schoolOption !== lockedUniversity) {
+          rowReasons.push(
+            `当前高校管理员仅可导入本校（${lockedUniversity}）专家，“${schoolOption}”不在权限范围内`
+          );
+        } else if (!schoolOptionList.includes(schoolOption)) {
+          rowReasons.push(`所属院校“${schoolOption}”在系统标准院校库中不存在`);
+        }
+      }
+      if (organization && organization.length > 60) {
+        rowReasons.push('所在单位字数不能超过 60 字');
+      }
+      if (position && position.length > 40) {
+        rowReasons.push('职位字数不能超过 40 字');
+      }
+      if (specialty && specialty.length > 20) {
+        rowReasons.push('专业领域字数不能超过 20 字');
+      }
+      if (bio && bio.length > 500) {
+        rowReasons.push('专家简介字数不能超过 500 字');
+      }
+
+      // 3. 表内重复性校验
+      if (username) {
+        const uLower = username.toLowerCase();
+        if (seenUsernamesInExcel.has(uLower)) {
+          rowReasons.push(`Excel 表内用户名“${username}”重复`);
+        }
+        seenUsernamesInExcel.add(uLower);
+      }
+      if (idNumber) {
+        if (seenIdNumbersInExcel.has(idNumber)) {
+          rowReasons.push(`Excel 表内身份证号“${maskIdCardNumber(idNumber)}”重复`);
+        }
+        seenIdNumbersInExcel.add(idNumber);
+      }
+      if (phone) {
+        if (seenPhonesInExcel.has(phone)) {
+          rowReasons.push(`Excel 表内手机号“${phone}”重复`);
+        }
+        seenPhonesInExcel.add(phone);
+      }
+      if (email) {
+        const eLower = email.toLowerCase();
+        if (seenEmailsInExcel.has(eLower)) {
+          rowReasons.push(`Excel 表内邮箱“${email}”重复`);
+        }
+        seenEmailsInExcel.add(eLower);
+      }
+
+      // 4. 与已有用户重复性校验（用户名、身份证号、手机号、邮箱任一重复即导入失败并提示）
+      if (
+        username &&
+        (activeUsers.some((u) => (u.username || '').toLowerCase() === username.toLowerCase()) ||
+          records.some((r) => r.username.toLowerCase() === username.toLowerCase()))
+      ) {
+        rowReasons.push(`用户名“${username}”与系统已有用户重复`);
+      }
+      if (
+        idNumber &&
+        activeUsers.some((u) => (u.idNumber || '').trim().toUpperCase() === idNumber)
+      ) {
+        rowReasons.push(`身份证号“${maskIdCardNumber(idNumber)}”与系统已有用户重复`);
+      }
+      if (
+        phone &&
+        activeUsers.some((u) => (u.phone || '').trim() === phone)
+      ) {
+        rowReasons.push(`手机号“${phone}”与系统已有用户重复`);
+      }
+      if (
+        email &&
+        activeUsers.some((u) => (u.email || '').trim().toLowerCase() === email.toLowerCase())
+      ) {
+        rowReasons.push(`邮箱“${email}”与系统已有用户重复`);
+      }
+
+      if (rowReasons.length > 0) {
+        errors.push({
+          rowNumber: excelRowNumber,
+          username: username || '-',
+          realName: realName || '-',
+          phone: phone || '-',
+          errorReason: `第${excelRowNumber}行：${rowReasons.join('；')}`,
+        });
+        return;
+      }
+
+      const uniqueSuffix = `${Date.now()}-${index}`;
+      validNewUsers.push({
+        id: `u-exp-imp-${uniqueSuffix}`,
+        username,
+        password,
+        name: realName || username,
+        realName: realName || '',
+        phone: phone || '',
+        email: email || '',
+        idType: '身份证',
+        idNumber: idNumber || '',
+        baseRole: '普通用户',
+        extendedRoles: ['专家'],
+        assignedViaInstitutionModule: false,
+        expireTime: null,
+        status: '正常',
+        isDeleted: false,
+        createdAt: nowTime,
+        university: schoolOption,
+        identityType: 'teacher',
+        isRealNameVerified: Boolean(realName && idNumber),
+        isAcademicOrTeacherVerified: false,
+        tagHint: `批量导入 · ${isSchoolExpertMode ? '高校专家' : '大赛专家'}`,
+        tags: ['专家'],
+      });
+
+      validNewExpertRecords.push({
+        id: `exp-cert-${expertCategory}-imp-${uniqueSuffix}`,
+        expertType: expertCategory,
+        username,
+        realName: realName || '-',
+        phone: phone || '',
+        email: email || '',
+        status: 'approved',
+        schoolOption,
+        organization,
+        position,
+        specialty,
+        bio,
+        attachments: [],
+        keywordRows: EMPTY_KEYWORD_ROWS(),
+        customKeywords: [],
+        submittedAt: nowTime,
+        reviewedAt: nowTime,
+        reviewer: reviewerName,
+        reviewComment: 'Excel 批量导入（默认已通过，无需另行审核）',
+        activeTasks: [],
+        historicalSnapshots: [],
+      });
+    });
+
+    if (errors.length > 0) {
+      setExpertImportResult({
+        successAddedCount: 0,
+        errors,
+        abortedDueToError: true,
+      });
+      return;
+    }
+
+    if (validNewUsers.length > 0 && onUpdatePlatformUsers) {
+      onUpdatePlatformUsers((prev) => [...validNewUsers, ...prev]);
+    }
+    if (validNewExpertRecords.length > 0) {
+      onChangeRecords((prev) => [...validNewExpertRecords, ...prev]);
+      setActiveTab('approved');
+      onAddAuditLog?.({
+        operator: reviewerName,
+        ip: '202.112.128.45',
+        location: '北京市海淀区',
+        device: '后台管理系统',
+        action: `${isSchoolExpertMode ? '高校专家' : '大赛专家'}认证-Excel批量导入`,
+        result: '成功',
+        detail: `成功导入 ${validNewExpertRecords.length} 位${
+          isSchoolExpertMode ? '高校专家' : '大赛专家'
+        }（同步创建平台账号并授予“专家”角色，默认已通过状态无需审核）：${validNewExpertRecords
+          .map((r) => `@${r.username}`)
+          .join('、')}`,
+      });
+      notify(
+        `已成功导入 ${validNewExpertRecords.length} 位${
+          isSchoolExpertMode ? '高校专家' : '大赛专家'
+        }，默认已通过状态（无需另行审核），已直接纳入“已通过（专家库）”！`
+      );
+    }
+
+    setExpertImportResult({
+      successAddedCount: validNewExpertRecords.length,
+      errors: [],
+      abortedDueToError: false,
+    });
+  };
+
+  const handleExpertExcelFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (evt) => {
+      try {
+        const data = new Uint8Array(evt.target?.result as ArrayBuffer);
+        const workbook = XLSX.read(data, { type: 'array' });
+        const firstSheetName = workbook.SheetNames[0];
+        const worksheet = workbook.Sheets[firstSheetName];
+        const jsonRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(worksheet, {
+          defval: '',
+        });
+        validateAndProcessExpertImportRows(jsonRows, file.name);
+      } catch {
+        setExpertImportResult({
+          successAddedCount: 0,
+          errors: [
+            {
+              rowNumber: 1,
+              username: '-',
+              realName: '-',
+              phone: '-',
+              errorReason: '文件解析失败，请上传标准 .xlsx 或 .xls 格式的 Excel 文件',
+            },
+          ],
+          abortedDueToError: true,
+        });
+      }
+    };
+    reader.readAsArrayBuffer(file);
+    e.target.value = '';
+  };
+
   const renderStatusBadge = (status: AdminExpertCertTabStatus) => {
     if (status === 'pending') {
       return (
@@ -965,14 +1420,29 @@ export const AdminExpertCertificationManagement: React.FC<
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={handleOpenAddExpertModal}
-          className="px-4 py-2.5 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer shrink-0 self-start lg:self-auto"
-        >
-          <Plus className="w-4 h-4" />
-          <span>{isSchoolExpertMode ? '新增高校专家' : '新增大赛专家'}</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0 self-start lg:self-auto">
+          <button
+            type="button"
+            onClick={() => {
+              setExpertImportResult(null);
+              setExpertImportFileName('');
+              setExpertImportModalOpen(true);
+            }}
+            className="px-3.5 py-2.5 rounded-xl border border-sky-200 bg-sky-50 hover:bg-sky-100 text-[#0369A1] text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+          >
+            <Upload className="w-4 h-4" />
+            <span>导入专家</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleOpenAddExpertModal}
+            className="px-4 py-2.5 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            <span>{isSchoolExpertMode ? '新增高校专家' : '新增大赛专家'}</span>
+          </button>
+        </div>
       </div>
 
       {localToast && (
@@ -1138,7 +1608,7 @@ export const AdminExpertCertificationManagement: React.FC<
                     <tr key={rec.id} className="hover:bg-sky-50/35 transition-colors">
                       <td className="py-3 px-3 whitespace-nowrap">
                         <div className="font-bold text-slate-900 inline-flex items-center gap-1.5 whitespace-nowrap">
-                          <span>{rec.realName}</span>
+                          <span>{rec.realName || '-'}</span>
                         </div>
                         <div
                           className="text-[11px] text-slate-400 mt-0.5 truncate max-w-[160px]"
@@ -1148,7 +1618,7 @@ export const AdminExpertCertificationManagement: React.FC<
                         </div>
                       </td>
                       <td className="py-3 px-3 font-mono text-slate-700 whitespace-nowrap">
-                        {rec.phone || '—'}
+                        {rec.phone || '-'}
                       </td>
                       <td className="py-3 px-3 whitespace-nowrap">
                         <div className="font-bold text-slate-800 whitespace-nowrap">
@@ -2011,7 +2481,7 @@ export const AdminExpertCertificationManagement: React.FC<
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                     <div className="space-y-1">
                       <label className="block text-xs font-bold text-slate-700">
-                        职位 / 职称 <span className="text-red-500">*</span>
+                        职位 <span className="text-red-500">*</span>
                       </label>
                       <input
                         type="text"
@@ -2531,6 +3001,194 @@ export const AdminExpertCertificationManagement: React.FC<
                   ? `上传时间：${previewModalState.meta.uploadedAt}`
                   : '支持点击空白处或右上角关闭'}
               </span>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* =====================================================================
+          Excel 批量导入专家弹窗（11字段模板校验 + 与已有用户重复性拦截）
+         ===================================================================== */}
+      {expertImportModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 max-w-2xl w-full p-6 shadow-2xl space-y-5 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+              <div>
+                <h3 className="text-base sm:text-lg font-extrabold text-slate-900">
+                  Excel 批量导入{isSchoolExpertMode ? '高校专家' : '大赛专家'}
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  同步导入专家账号信息与专家资料（导入后默认设为“已通过”状态，无需另行审核）；用户名、身份证号、手机号、邮箱将与已有用户做严格重复性校验，重复即提示并导入失败
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setExpertImportModalOpen(false)}
+                className="text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* 上传区 */}
+            <div className="border-2 border-dashed border-sky-300 bg-sky-50/40 rounded-2xl p-6 text-center space-y-3">
+              <Upload className="w-9 h-9 text-[#0284C7] mx-auto" />
+              <div className="text-xs sm:text-sm font-bold text-slate-800">
+                点击选择或上传填好的《{isSchoolExpertMode ? '高校专家导入模板.xlsx' : '大赛专家导入模板.xlsx'}》
+              </div>
+              <p className="text-[11px] text-slate-500 max-w-xl mx-auto leading-relaxed">
+                必填字段：<strong>*用户名、*密码、*所属院校、*所在单位、*职位、*专业领域、*专家简介</strong>
+                <br />
+                选填字段：真实姓名、身份证号、手机号、邮箱（留空不校验；填写后将按平台标准格式及唯一性校验）
+              </p>
+              <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+                <label className="px-4 py-2 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold cursor-pointer inline-flex items-center gap-1.5 shadow-2xs">
+                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                  <span>选择本地 Excel 文件导入</span>
+                  <input
+                    type="file"
+                    accept=".xlsx,.xls"
+                    onChange={handleExpertExcelFileUpload}
+                    className="hidden"
+                  />
+                </label>
+                <button
+                  type="button"
+                  onClick={handleDownloadExpertTemplate}
+                  className="px-3.5 py-2 rounded-xl bg-white border border-slate-300 hover:border-[#0284C7] text-slate-700 text-xs font-bold cursor-pointer"
+                >
+                  下载标准 Excel 模板
+                </button>
+              </div>
+            </div>
+
+            {/* 快捷校验演示区 */}
+            <div className="bg-slate-50 rounded-xl border border-slate-200 p-4 space-y-2.5">
+              <div className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 text-[#0284C7]" />
+                <span>快速验证导入与重复拦截规则（可上传本地 Excel，也可点击下方样例包测试）：</span>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    validateAndProcessExpertImportRows(
+                      [
+                        {
+                          '*用户名': `exp_imp_${Math.floor(1000 + Math.random() * 8999)}`,
+                          '*密码': 'Exp2026Pass',
+                          真实姓名: '沈墨涵',
+                          身份证号: `11010819820715${Math.floor(1000 + Math.random() * 8999)}`,
+                          手机号: `1371088${Math.floor(1000 + Math.random() * 8999)}`,
+                          邮箱: `shenmh_${Math.floor(100 + Math.random() * 899)}@buaa.edu.cn`,
+                          '*所属院校': lockedUniversity || '北京航空航天大学',
+                          '*所在单位': '网络空间安全学院 · 智能攻防研究中心',
+                          '*职位': '教授 / 博士生导师',
+                          '*专业领域': 'AI安全与自动化攻防',
+                          '*专家简介': '长期专注人工智能安全与智能漏洞挖掘研究，担任多项国家级科研项目负责人。',
+                        },
+                        {
+                          '*用户名': `exp_opt_${Math.floor(1000 + Math.random() * 8999)}`,
+                          '*密码': 'Exp2026Pass',
+                          真实姓名: '',
+                          身份证号: '',
+                          手机号: '',
+                          邮箱: '',
+                          '*所属院校': lockedUniversity || '清华大学',
+                          '*所在单位': '软件安全实验室',
+                          '*职位': '高级研究员',
+                          '*专业领域': '固件逆向与工控安全',
+                          '*专家简介': '深耕工业控制协议解析与嵌入式系统脆弱性评估领域，具备丰富竞赛命题与评审经验。',
+                        },
+                      ],
+                      `${isSchoolExpertMode ? '高校' : '大赛'}专家正常导入样例(含选填留空).xlsx`
+                    )
+                  }
+                  className="px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold cursor-pointer"
+                >
+                  测试正常导入（含完整字段与选填留空专家）
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    validateAndProcessExpertImportRows(
+                      [
+                        {
+                          '*用户名': 'linyuanhang',
+                          '*密码': '123',
+                          真实姓名: '林远航',
+                          身份证号: '110108200403156812',
+                          手机号: '13810246921',
+                          邮箱: 'linyuanhang@buaa.edu.cn',
+                          '*所属院校': lockedUniversity || '北京航空航天大学',
+                          '*所在单位': '网络空间安全学院',
+                          '*职位': '副教授',
+                          '*专业领域': '系统安全',
+                          '*专家简介': '测试与已有用户用户名/身份证号/手机号/邮箱重复及密码长度报错拦截。',
+                        },
+                      ],
+                      '专家重复与格式异常拦截测试表.xlsx'
+                    )
+                  }
+                  className="px-3 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-xs font-bold cursor-pointer"
+                >
+                  测试重复性及格式校验失败拦截
+                </button>
+              </div>
+            </div>
+
+            {/* 导入结果反馈 */}
+            {expertImportResult && (
+              <div className="space-y-3 pt-2 border-t border-slate-100">
+                <div className="text-xs font-bold text-slate-700">
+                  检测文件：
+                  <span className="font-mono text-[#0284C7]">{expertImportFileName}</span>
+                </div>
+
+                {expertImportResult.abortedDueToError ? (
+                  <div className="p-4 rounded-xl bg-red-50 border border-red-200 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="text-xs font-extrabold text-red-800 flex items-center gap-1.5">
+                        <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+                        <span>
+                          检测到 {expertImportResult.errors.length}{' '}
+                          处重复或格式校验异常，导入已失败！请修正后重新导入：
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="bg-white rounded-lg border border-red-200 divide-y divide-red-100 max-h-48 overflow-y-auto text-xs">
+                      {expertImportResult.errors.map((err, idx) => (
+                        <div key={idx} className="p-2.5 text-red-700 font-medium">
+                          {err.errorReason}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 space-y-1.5">
+                    <div className="text-xs font-extrabold text-emerald-900 flex items-center gap-1.5">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                      <span>
+                        批量导入成功：已同步创建{' '}
+                        <strong className="font-mono">{expertImportResult.successAddedCount}</strong>{' '}
+                        位{isSchoolExpertMode ? '高校专家' : '大赛专家'}
+                        账号及认证记录，默认已通过状态（无需另行审核），已直接纳入“已通过（专家库）”！
+                      </span>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="flex items-center justify-end pt-3 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setExpertImportModalOpen(false)}
+                className="px-5 py-2 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold cursor-pointer"
+              >
+                关闭窗口
+              </button>
             </div>
           </div>
         </div>

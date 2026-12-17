@@ -519,6 +519,25 @@ export const ComboTrendChart: React.FC<{
   finalistLabel?: string;
 }> = ({ data, finalistLabel = '最终入围队伍数' }) => {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const [containerWidth, setContainerWidth] = useState<number>(640);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const updateWidth = () => {
+      const next = Math.round(el.getBoundingClientRect().width);
+      if (next > 240) setContainerWidth(next);
+    };
+    updateWidth();
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(updateWidth);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+    window.addEventListener('resize', updateWidth);
+    return () => window.removeEventListener('resize', updateWidth);
+  }, []);
 
   if (data.length === 0) {
     return (
@@ -528,10 +547,10 @@ export const ComboTrendChart: React.FC<{
     );
   }
 
-  const W = 560;
+  const W = Math.max(420, containerWidth);
   const H = 228;
-  const padL = 38;
-  const padR = 16;
+  const padL = 40;
+  const padR = 18;
   const padT = 18;
   const padB = 34;
   const innerW = W - padL - padR;
@@ -540,7 +559,7 @@ export const ComboTrendChart: React.FC<{
   const maxCum = Math.max(1, ...data.map((d) => d.cumSubmitted));
   const maxDaily = Math.max(1, ...data.map((d) => d.dailySubmitted));
   const slotW = innerW / Math.max(1, data.length);
-  const barW = Math.max(5, Math.min(18, slotW * 0.42));
+  const barW = Math.max(6, Math.min(20, slotW * 0.42));
 
   const getX = (i: number) => padL + slotW * i + slotW / 2;
   const getCumY = (val: number) => padT + innerH - (val / maxCum) * innerH;
@@ -556,7 +575,7 @@ export const ComboTrendChart: React.FC<{
   const hovered = hoverIdx !== null ? data[hoverIdx] : null;
 
   return (
-    <div className="space-y-3">
+    <div ref={containerRef} className="w-full space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
         <div className="flex flex-wrap items-center gap-4 text-slate-600">
           <span className="inline-flex items-center gap-1.5">
@@ -581,7 +600,7 @@ export const ComboTrendChart: React.FC<{
         )}
       </div>
 
-      <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-56 overflow-visible">
+      <svg viewBox={`0 0 ${W} ${H}`} className="w-full block overflow-visible" style={{ height: H }}>
         {[0, 0.25, 0.5, 0.75, 1].map((r, idx) => {
           const y = padT + innerH * (1 - r);
           const tickVal = Math.round(maxCum * r);
@@ -680,7 +699,7 @@ export const ComboTrendChart: React.FC<{
 // ============================================================================
 
 export const DualLineChart: React.FC<{
-  points: { label: string; seriesA: number; seriesB?: number }[];
+  points: { label: string; tooltipLabel?: string; seriesA: number; seriesB?: number }[];
   seriesALabel: string;
   seriesBLabel?: string;
   colorA?: string;
@@ -697,7 +716,27 @@ export const DualLineChart: React.FC<{
   unitB = '',
 }) => {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const [containerWidth, setContainerWidth] = useState<number>(1020);
   const hasSeriesB = Boolean(seriesBLabel);
+  const denseMode = points.length > 45;
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const updateWidth = () => {
+      const next = Math.round(el.getBoundingClientRect().width);
+      if (next > 240) setContainerWidth(next);
+    };
+    updateWidth();
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(updateWidth);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+    window.addEventListener('resize', updateWidth);
+    return () => window.removeEventListener('resize', updateWidth);
+  }, []);
 
   if (points.length === 0) {
     return (
@@ -707,10 +746,10 @@ export const DualLineChart: React.FC<{
     );
   }
 
-  const W = 780;
+  const W = Math.max(460, containerWidth);
   const H = 260;
-  const padL = 48;
-  const padR = 20;
+  const padL = 54;
+  const padR = 32;
   const padT = 18;
   const padB = 34;
   const innerW = W - padL - padR;
@@ -738,9 +777,10 @@ export const DualLineChart: React.FC<{
     : '';
 
   const hovered = hoverIdx !== null ? points[hoverIdx] : null;
+  const tickStep = Math.max(1, Math.ceil(points.length / 7));
 
   return (
-    <div className="space-y-3">
+    <div ref={containerRef} className="w-full space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
         <div className="flex items-center gap-4 text-slate-600">
           <span className="inline-flex items-center gap-1.5 font-semibold">
@@ -756,7 +796,7 @@ export const DualLineChart: React.FC<{
         </div>
         {hovered ? (
           <div className="font-mono-num text-xs font-bold text-slate-800 bg-slate-100 px-2.5 py-1 rounded">
-            {hovered.label} · {seriesALabel} {hovered.seriesA.toLocaleString()}
+            {hovered.tooltipLabel || hovered.label} · {seriesALabel} {hovered.seriesA.toLocaleString()}
             {unitA}
             {hasSeriesB && (
               <>
@@ -771,7 +811,7 @@ export const DualLineChart: React.FC<{
         )}
       </div>
 
-      <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-64 overflow-visible">
+      <svg viewBox={`0 0 ${W} ${H}`} className="w-full block overflow-visible" style={{ height: H }}>
         {[0, 0.25, 0.5, 0.75, 1].map((r, idx) => {
           const y = padT + innerH * (1 - r);
           const v = Math.round(maxVal * r);
@@ -797,16 +837,20 @@ export const DualLineChart: React.FC<{
           );
         })}
 
-        <path d={pathA} fill="none" stroke={colorA} strokeWidth={2.5} />
-        {hasSeriesB && <path d={pathB} fill="none" stroke={colorB} strokeWidth={2.5} />}
+        <path d={pathA} fill="none" stroke={colorA} strokeWidth={denseMode ? 1.8 : 2.5} />
+        {hasSeriesB && (
+          <path d={pathB} fill="none" stroke={colorB} strokeWidth={denseMode ? 1.8 : 2.5} />
+        )}
 
         {points.map((p, i) => {
           const cx = getX(i);
-          const slotW = points.length > 1 ? innerW / (points.length - 1) : innerW;
+          const slotW = Math.max(2, points.length > 1 ? innerW / (points.length - 1) : innerW);
+          const isLast = i === points.length - 1;
           const showLabel =
             points.length <= 12 ||
-            i % Math.ceil(points.length / 8) === 0 ||
-            i === points.length - 1;
+            isLast ||
+            (i % tickStep === 0 && points.length - 1 - i >= Math.ceil(tickStep * 0.55));
+          const showDot = !denseMode || hoverIdx === i;
           return (
             <g
               key={`${p.label}-${i}`}
@@ -831,15 +875,17 @@ export const DualLineChart: React.FC<{
                   strokeDasharray="3 3"
                 />
               )}
-              <circle
-                cx={cx}
-                cy={getY(p.seriesA)}
-                r={hoverIdx === i ? 5 : 3}
-                fill="#FFFFFF"
-                stroke={colorA}
-                strokeWidth={2}
-              />
-              {hasSeriesB && (
+              {showDot && (
+                <circle
+                  cx={cx}
+                  cy={getY(p.seriesA)}
+                  r={hoverIdx === i ? 5 : 3}
+                  fill="#FFFFFF"
+                  stroke={colorA}
+                  strokeWidth={2}
+                />
+              )}
+              {hasSeriesB && showDot && (
                 <circle
                   cx={cx}
                   cy={getY(p.seriesB ?? 0)}
@@ -954,8 +1000,8 @@ export const DonutBreakdownCard: React.FC<{
   let cumulativeOffset = 0;
 
   return (
-    <div className="flex flex-col sm:flex-row items-center gap-5">
-      <div className="relative w-36 h-36 shrink-0">
+    <div className="w-full flex flex-col sm:flex-row items-center gap-6">
+      <div className="relative w-36 h-36 sm:w-40 sm:h-40 shrink-0">
         <svg viewBox="0 0 140 140" className="w-full h-full -rotate-90">
           <circle
             cx="70"
@@ -1036,7 +1082,7 @@ export const ConversionFunnelChart: React.FC<{
   const topCount = Math.max(1, stages[0]?.count || 1);
 
   return (
-    <div className="space-y-4">
+    <div className="w-full space-y-5">
       {stages.map((st, idx) => {
         const pctFromTop = ((st.count / topCount) * 100).toFixed(1);
         const prevCount = idx > 0 ? Math.max(1, stages[idx - 1].count) : st.count;
@@ -1064,9 +1110,9 @@ export const ConversionFunnelChart: React.FC<{
                 </span>
               </div>
             </div>
-            <div className="w-full h-9 rounded-lg bg-slate-100 flex items-center px-1.5 overflow-hidden">
+            <div className="w-full h-10 rounded-lg bg-slate-100 flex items-center px-1.5 overflow-hidden">
               <div
-                className="h-6 rounded-md flex items-center justify-end pr-3 text-white text-[11px] font-mono-num font-bold transition-all duration-300"
+                className="h-7 rounded-md flex items-center justify-end pr-3 text-white text-[11px] font-mono-num font-bold transition-all duration-300"
                 style={{
                   width: `${barWidthPct}%`,
                   backgroundColor: st.color,

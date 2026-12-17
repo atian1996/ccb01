@@ -6,9 +6,15 @@ import {
   CTF_DIRECTION_KEYS,
   EDUCATION_BUCKETS,
   buildCumulativeTrendPoints,
+  buildDailyRegistrationTrendSeries,
   computePortraitMetrics,
   formatBytesReadable,
 } from './analyticsEngine';
+
+function applySheetCols(ws: XLSX.WorkSheet, widths: number[]) {
+  ws['!cols'] = widths.map((wch) => ({ wch }));
+  return ws;
+}
 
 function triggerBlobDownload(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
@@ -226,6 +232,7 @@ export function exportAnalyticsDashboardExcel(params: {
 }) {
   const {
     snapshotTime,
+    filter,
     filterSummary,
     scopedTeams,
     funnelTeamsBase,
@@ -244,81 +251,129 @@ export function exportAnalyticsDashboardExcel(params: {
       ? Number(((finalistBase.length / submittedBase.length) * 100).toFixed(1))
       : 0;
 
+  const defenseCount = scopedTeams.filter((t) => t.kind === 'defense').length;
+  const worksCount = scopedTeams.filter((t) => t.kind === 'works').length;
+  const totalContestants = scopedTeams.reduce((acc, t) => acc + t.contestantsCount, 0);
+  const totalAdvisors = scopedTeams.reduce((acc, t) => acc + t.advisorsCount, 0);
+  const portrait = computePortraitMetrics(scopedTeams);
+  const dailyTrend = buildDailyRegistrationTrendSeries(
+    scopedTeams,
+    filter.regStartDate,
+    filter.regEndDate
+  );
+
   // Sheet 1: 统一查询口径与汇总指标
+  const trendScopeNote =
+    filter.regStartDate || filter.regEndDate
+      ? `按日统计（筛选区间 ${dailyTrend[0]?.date || ''} ~ ${dailyTrend[dailyTrend.length - 1]?.date || ''}，共 ${dailyTrend.length} 天）；其余指标为所选条件全量`
+      : `报名趋势与平台访问量趋势默认近一年 365 天（${dailyTrend[0]?.date || ''} ~ ${dailyTrend[dailyTrend.length - 1]?.date || ''}，按日）；其余核心指标、画像、作品分布及热度排行榜为全量数据`;
   const metaSheetRows: (string | number)[][] = [
     ['项目', '内容'],
     ['导出范围', '数据分析全量汇总（综合总览 / 报名趋势 / 参赛画像 / 作品分布 / 赛事热度）'],
     ['快照时间', snapshotTime],
     ['当前查询条件', filterSummary],
+    ['趋势图时间口径', trendScopeNote],
     ['当前口径队伍数', scopedTeams.length],
+    ['其中：赛制分布', `防护赛 ${defenseCount} 支 / 作品赛 ${worksCount} 支`],
     ['当前口径参赛总人数', totalPeople],
+    ['其中：人员构成', `参赛学生 ${totalContestants} 人 / 指导教师 ${totalAdvisors} 人`],
     ['覆盖高校数', uniCount],
+    ['覆盖省份数', portrait.provinceRanking.length],
     ['平均入围率', `${passRate}%`],
     ['网站总访问量', heatData.totalVisits],
+    ['往届优秀作品预览', `${heatData.workPreviewCount} 次`],
   ];
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(metaSheetRows), '查询口径与快照');
+  XLSX.utils.book_append_sheet(
+    wb,
+    applySheetCols(XLSX.utils.aoa_to_sheet(metaSheetRows), [24, 96]),
+    '查询口径与快照'
+  );
 
   // Sheet 2: 报名漏斗转化
+  const schoolStepRate =
+    submittedBase.length > 0
+      ? `${((schoolPassedBase.length / submittedBase.length) * 100).toFixed(1)}%`
+      : '0.0%';
+  const finalStepRate =
+    schoolPassedBase.length > 0
+      ? `${((finalistBase.length / schoolPassedBase.length) * 100).toFixed(1)}%`
+      : '0.0%';
   const funnelRows = [
-    ['转化阶段', '队伍数量', '占报名提交比例', '说明'],
-    ['1. 报名提交', submittedBase.length, '100.0%', '全部已正式提交审核的参赛队伍'],
+    ['转化阶段', '队伍数量', '占报名提交比例', '环节转化率', '说明'],
+    ['1. 报名提交', submittedBase.length, '100.0%', '100.0%', '全部已正式提交审核的参赛队伍'],
     [
-      '2. 校审/初审通过',
+      '2. 高校审核通过 / 晋级初赛',
       schoolPassedBase.length,
-      `${submittedBase.length > 0 ? ((schoolPassedBase.length / submittedBase.length) * 100).toFixed(1) : '0.0'}%`,
+      schoolStepRate,
+      schoolStepRate,
       '通过高校资格审核进入校内选拔/初赛池',
     ],
     [
-      '3. 最终入围',
+      '3. 最终入围（终审/决赛）',
       finalistBase.length,
       `${submittedBase.length > 0 ? ((finalistBase.length / submittedBase.length) * 100).toFixed(1) : '0.0'}%`,
+      finalStepRate,
       '防护赛终审通过 / 作品赛晋级决赛队伍',
     ],
   ];
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(funnelRows), '报名漏斗转化');
+  XLSX.utils.book_append_sheet(
+    wb,
+    applySheetCols(XLSX.utils.aoa_to_sheet(funnelRows), [28, 12, 16, 14, 42]),
+    '报名漏斗转化'
+  );
 
-  // Sheet 3: 报名趋势明细
-  const dateStats = new Map<string, { teams: number; people: number; finalist: number }>();
-  scopedTeams.forEach((t) => {
-    const entry = dateStats.get(t.submittedDate) || { teams: 0, people: 0, finalist: 0 };
-    entry.teams += 1;
-    entry.people += t.totalPeople;
-    if (t.isFinalist) entry.finalist += 1;
-    dateStats.set(t.submittedDate, entry);
-  });
-  const sortedDates = Array.from(dateStats.keys()).sort((a, b) => a.localeCompare(b));
-  let cumTeams = 0;
-  let cumPeople = 0;
+  // Sheet 3: 报名趋势明细（默认近一年 365 天按日连续明细）
   const trendRows = [
-    ['日期', '新增报名队伍数', '新增参赛人数', '其中最终入围队伍数', '累计队伍数', '累计参赛人数'],
-    ...sortedDates.map((d) => {
-      const s = dateStats.get(d)!;
-      cumTeams += s.teams;
-      cumPeople += s.people;
-      return [d, s.teams, s.people, s.finalist, cumTeams, cumPeople];
-    }),
+    ['日期', '新增报名队伍数', '新增参赛人数', '其中最终入围队伍数', '区间累计队伍数', '区间累计参赛人数'],
+    ...dailyTrend.map((d) => [
+      d.date,
+      d.teams,
+      d.people,
+      d.finalist,
+      d.cumTeams,
+      d.cumPeople,
+    ]),
   ];
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(trendRows), '报名趋势明细');
+  XLSX.utils.book_append_sheet(
+    wb,
+    applySheetCols(XLSX.utils.aoa_to_sheet(trendRows), [14, 16, 16, 20, 16, 18]),
+    '报名趋势明细'
+  );
 
   // Sheet 4-6: 参赛画像（地区、高校TOP20、学历与角色）
-  const portrait = computePortraitMetrics(scopedTeams);
   const provRows = [
-    ['省份', '所属赛区', '队伍数', '参赛总人数'],
-    ...portrait.provinceRanking.map((p) => [p.province, p.divisionName, p.teams, p.people]),
+    ['排名', '省份', '所属赛区', '队伍数', '队伍占比', '参赛总人数'],
+    ...portrait.provinceRanking.map((p, idx) => [
+      idx + 1,
+      p.province,
+      p.divisionName,
+      p.teams,
+      `${scopedTeams.length > 0 ? ((p.teams / scopedTeams.length) * 100).toFixed(1) : '0.0'}%`,
+      p.people,
+    ]),
   ];
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(provRows), '地区分布统计');
+  XLSX.utils.book_append_sheet(
+    wb,
+    applySheetCols(XLSX.utils.aoa_to_sheet(provRows), [8, 16, 14, 12, 12, 14]),
+    '地区分布统计'
+  );
 
   const uniRows = [
-    ['排名', '所属高校', '省份', '队伍数', '参赛总人数'],
+    ['排名', '所属高校', '省份', '队伍数', '队伍占比', '参赛总人数'],
     ...portrait.universityRanking.slice(0, 20).map((u, idx) => [
       idx + 1,
       u.university,
       u.province,
       u.teams,
+      `${scopedTeams.length > 0 ? ((u.teams / scopedTeams.length) * 100).toFixed(1) : '0.0'}%`,
       u.people,
     ]),
   ];
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(uniRows), '高校排名TOP20');
+  XLSX.utils.book_append_sheet(
+    wb,
+    applySheetCols(XLSX.utils.aoa_to_sheet(uniRows), [8, 30, 14, 12, 12, 14]),
+    '高校排名TOP20'
+  );
 
   const eduRows = [
     ['维度', '类别', '人数', '占比'],
@@ -330,7 +385,7 @@ export function exportAnalyticsDashboardExcel(params: {
     ]),
     [
       '角色身份',
-      '学生',
+      '学生（队长+队员）',
       portrait.studentCount,
       `${portrait.totalPeople > 0 ? ((portrait.studentCount / portrait.totalPeople) * 100).toFixed(1) : '0.0'}%`,
     ],
@@ -341,18 +396,51 @@ export function exportAnalyticsDashboardExcel(params: {
       `${portrait.totalPeople > 0 ? ((portrait.advisorCount / portrait.totalPeople) * 100).toFixed(1) : '0.0'}%`,
     ],
   ];
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(eduRows), '学历与角色画像');
+  XLSX.utils.book_append_sheet(
+    wb,
+    applySheetCols(XLSX.utils.aoa_to_sheet(eduRows), [14, 22, 12, 12]),
+    '学历与角色画像'
+  );
 
-  // Sheet 7: 作品赛道与附件分布（含作品赛时输出）
+  // Sheet 7-8: 作品分布分析（各命题方向作品数量TOP10 + 赛道与附件大小概览；若无作品赛则输出防护赛CTF方向分布）
   const worksTeams = scopedTeams.filter((t) => t.kind === 'works');
   if (worksTeams.length > 0) {
-    const dirStats = new Map<string, { track: string; total: number; finalist: number; docs: number; video: number; code: number; other: number; bytes: number }>();
+    const dirStats = new Map<
+      string,
+      { track: string; total: number; docs: number; video: number; code: number; other: number; bytes: number }
+    >();
+    let challengeCount = 0;
+    let freeCount = 0;
+    let totalDocs = 0;
+    let totalDocsBytes = 0;
+    let totalVideo = 0;
+    let totalVideoBytes = 0;
+    let totalCode = 0;
+    let totalCodeBytes = 0;
+    let totalOther = 0;
+    let totalOtherBytes = 0;
+    let totalFiles = 0;
+    let totalBytes = 0;
+
     worksTeams.forEach((t) => {
-      const key = t.trackLabel;
+      if (t.trackType === '命题挑战赛') challengeCount += 1;
+      else freeCount += 1;
+
+      totalDocs += t.attachmentsSummary.docsCount;
+      totalDocsBytes += t.attachmentsSummary.docsBytes;
+      totalVideo += t.attachmentsSummary.videoCount;
+      totalVideoBytes += t.attachmentsSummary.videoBytes;
+      totalCode += t.attachmentsSummary.codeCount;
+      totalCodeBytes += t.attachmentsSummary.codeBytes;
+      totalOther += t.attachmentsSummary.otherCount;
+      totalOtherBytes += t.attachmentsSummary.otherBytes;
+      totalFiles += t.attachmentsSummary.totalCount;
+      totalBytes += t.attachmentsSummary.totalBytes;
+
+      const key = t.trackType === '自由作品赛' ? '自由作品赛' : t.trackLabel;
       const cur = dirStats.get(key) || {
         track: t.trackType,
         total: 0,
-        finalist: 0,
         docs: 0,
         video: 0,
         code: 0,
@@ -360,7 +448,6 @@ export function exportAnalyticsDashboardExcel(params: {
         bytes: 0,
       };
       cur.total += 1;
-      if (t.isFinalist) cur.finalist += 1;
       cur.docs += t.attachmentsSummary.docsCount;
       cur.video += t.attachmentsSummary.videoCount;
       cur.code += t.attachmentsSummary.codeCount;
@@ -368,14 +455,20 @@ export function exportAnalyticsDashboardExcel(params: {
       cur.bytes += t.attachmentsSummary.totalBytes;
       dirStats.set(key, cur);
     });
-    const distRows = [
-      ['赛道类型', '命题方向/赛道', '作品队伍数', '入围决赛数', '晋级率', '文档数', '视频数', '代码包数', '其他材料数', '附件存储占用'],
-      ...Array.from(dirStats.entries()).map(([dir, v]) => [
+
+    const top10Directions = Array.from(dirStats.entries())
+      .map(([dir, v]) => ({ dir, ...v }))
+      .sort((a, b) => b.total - a.total)
+      .slice(0, 10);
+
+    const top10Rows = [
+      ['排名', '命题方向（含自由作品赛）', '所属赛道类型', '作品数量', '占作品总数比例', '技术方案文档(份)', '演示视频(部)', '源码包(个)', '其他材料(份)', '附件存储占用'],
+      ...top10Directions.map((v, idx) => [
+        idx + 1,
+        v.dir,
         v.track,
-        dir,
         v.total,
-        v.finalist,
-        `${v.total > 0 ? ((v.finalist / v.total) * 100).toFixed(1) : '0.0'}%`,
+        `${worksTeams.length > 0 ? ((v.total / worksTeams.length) * 100).toFixed(1) : '0.0'}%`,
         v.docs,
         v.video,
         v.code,
@@ -383,12 +476,53 @@ export function exportAnalyticsDashboardExcel(params: {
         formatBytesReadable(v.bytes),
       ]),
     ];
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(distRows), '作品赛道与附件分布');
+    XLSX.utils.book_append_sheet(
+      wb,
+      applySheetCols(XLSX.utils.aoa_to_sheet(top10Rows), [8, 30, 16, 12, 16, 18, 14, 12, 14, 16]),
+      '各命题方向作品数量TOP10'
+    );
+
+    const overviewRows: (string | number)[][] = [
+      ['统计板块', '分类项', '数量', '占比 / 存储占用'],
+      ['赛道分布', '命题挑战赛', challengeCount, `${((challengeCount / worksTeams.length) * 100).toFixed(1)}%`],
+      ['赛道分布', '自由作品赛', freeCount, `${((freeCount / worksTeams.length) * 100).toFixed(1)}%`],
+      ['赛道分布', '作品赛合计', worksTeams.length, '100.0%'],
+      ['附件概览', '技术方案文档（份）', totalDocs, formatBytesReadable(totalDocsBytes)],
+      ['附件概览', '系统演示视频（部）', totalVideo, formatBytesReadable(totalVideoBytes)],
+      ['附件概览', '源码及工程代码包（个）', totalCode, formatBytesReadable(totalCodeBytes)],
+      ['附件概览', '其他补充材料（份）', totalOther, formatBytesReadable(totalOtherBytes)],
+      ['附件概览', '附件总计（份）', totalFiles, formatBytesReadable(totalBytes)],
+    ];
+    XLSX.utils.book_append_sheet(
+      wb,
+      applySheetCols(XLSX.utils.aoa_to_sheet(overviewRows), [14, 24, 12, 18]),
+      '作品赛道与附件概览'
+    );
+  } else {
+    const defTeams = scopedTeams.filter((t) => t.kind === 'defense');
+    const ctfTotals = CTF_DIRECTION_KEYS.map((k) => ({
+      key: k,
+      count: defTeams.reduce((acc, t) => acc + t.ctfDirectionCounts[k], 0),
+    }));
+    const ctfSum = ctfTotals.reduce((acc, c) => acc + c.count, 0);
+    const ctfRows = [
+      ['CTF技术方向', '覆盖人次数', '占比'],
+      ...ctfTotals.map((c) => [
+        c.key,
+        c.count,
+        `${ctfSum > 0 ? ((c.count / ctfSum) * 100).toFixed(1) : '0.0'}%`,
+      ]),
+    ];
+    XLSX.utils.book_append_sheet(
+      wb,
+      applySheetCols(XLSX.utils.aoa_to_sheet(ctfRows), [18, 14, 12]),
+      '防护赛CTF方向分布'
+    );
   }
 
-  // Sheet 8-9: 赛事热度排行榜 & 访问量趋势
+  // Sheet: 赛事热度排行榜 & 访问量趋势
   const heatRows = [
-    ['排名', '赛事名称', '赛制类别', '详情页访问量', '已提交队伍', '报名转化率(%)', '综合热度指数'],
+    ['排名', '赛事名称', '赛制类别', '赛事访问量', '已报名队伍', '报名转化率'],
     ...heatData.leaderboard.map((r, i) => [
       i + 1,
       r.title,
@@ -396,20 +530,31 @@ export function exportAnalyticsDashboardExcel(params: {
       r.detailVisits,
       r.submittedTeams,
       `${r.conversionRate}%`,
-      r.heatIndex,
     ]),
   ];
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(heatRows), '赛事热度排行榜');
+  XLSX.utils.book_append_sheet(
+    wb,
+    applySheetCols(XLSX.utils.aoa_to_sheet(heatRows), [8, 36, 12, 14, 14, 14]),
+    '赛事热度排行榜'
+  );
 
+  let cumVisits = 0;
   const visitTrendRows = [
-    ['时段', '访问量'],
-    ...heatData.trendPoints.map((p) => [p.label, p.visits]),
+    ['日期', '日访问量', '区间累计访问量'],
+    ...heatData.trendPoints.map((p) => {
+      cumVisits += p.visits;
+      return [p.date, p.visits, cumVisits];
+    }),
   ];
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(visitTrendRows), '访问量趋势统计');
+  XLSX.utils.book_append_sheet(
+    wb,
+    applySheetCols(XLSX.utils.aoa_to_sheet(visitTrendRows), [14, 14, 18]),
+    '访问量趋势统计'
+  );
 
-  // Sheet 10: 队伍明细（含状态区分）
+  // Sheet: 队伍明细（含状态区分）
   const ledgerRows = [
-    ['队伍ID', '赛制', '赛事名称', '队伍名称', '所属高校', '赛区', '省份', '赛道/方向', '当前状态（明确区分）', '队员数', '指导教师数', '报名时间'],
+    ['队伍ID', '赛制', '赛事名称', '队伍名称', '所属高校', '赛区', '省份', '城市', '赛道/方向', '当前状态（明确区分）', '队员数', '指导教师数', '总人数', '报名时间'],
     ...scopedTeams.map((t) => [
       t.id,
       t.kind === 'defense' ? '防护赛' : '作品赛',
@@ -418,14 +563,20 @@ export function exportAnalyticsDashboardExcel(params: {
       t.university,
       t.divisionName,
       t.province,
+      t.city,
       t.trackLabel,
       t.statusLabel,
       t.contestantsCount,
       t.advisorsCount,
+      t.totalPeople,
       t.submittedAt,
     ]),
   ];
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(ledgerRows), '队伍明细（含状态区分）');
+  XLSX.utils.book_append_sheet(
+    wb,
+    applySheetCols(XLSX.utils.aoa_to_sheet(ledgerRows), [16, 10, 32, 22, 24, 12, 12, 12, 24, 18, 10, 12, 10, 20]),
+    '队伍明细（含状态区分）'
+  );
 
   XLSX.writeFile(wb, `长城杯数据分析_全量汇总_${snapshotTime.slice(0, 10)}.xlsx`);
 }
@@ -584,12 +735,13 @@ function drawPdfPageHeader(
 
 export function exportAnalyticsPdfReport(params: {
   snapshotTime: string;
+  filter?: AnalyticsGlobalFilter;
   filterSummary: string;
   scopedTeams: NormalizedAnalyticsTeam[];
   funnelTeamsBase: NormalizedAnalyticsTeam[];
   heatData: HeatAnalyticsResult;
 }) {
-  const { snapshotTime, filterSummary, scopedTeams, funnelTeamsBase, heatData } = params;
+  const { snapshotTime, filter, filterSummary, scopedTeams, funnelTeamsBase, heatData } = params;
   const W = 1680;
   const H = 1188;
 
@@ -681,25 +833,32 @@ export function exportAnalyticsPdfReport(params: {
     );
   }, '综合总览', 1);
 
-  // Page 2: 报名趋势分析
+  // Page 2: 报名趋势分析（默认近一年 365 天按日走势）
   const p2 = renderPage((ctx) => {
-    const dateMap = new Map<string, { teams: number; people: number }>();
-    scopedTeams.forEach((t) => {
-      const e = dateMap.get(t.submittedDate) || { teams: 0, people: 0 };
-      e.teams += 1;
-      e.people += t.totalPeople;
-      dateMap.set(t.submittedDate, e);
-    });
-    const dates = Array.from(dateMap.keys()).sort((a, b) => a.localeCompare(b));
+    const dailyTrend = buildDailyRegistrationTrendSeries(
+      scopedTeams,
+      filter?.regStartDate,
+      filter?.regEndDate
+    );
+    const hasCustomRegDate = Boolean(filter?.regStartDate || filter?.regEndDate);
+    const rangeStart = dailyTrend[0]?.date || '';
+    const rangeEnd = dailyTrend[dailyTrend.length - 1]?.date || '';
+
     drawRoundedRect(ctx, 40, 200, W - 80, 560, 14, '#FFFFFF', '#E2E8F0');
     ctx.fillStyle = '#0F172A';
     ctx.font = 'bold 20px "Noto Sans SC", sans-serif';
-    ctx.fillText('按日报名队伍数与参赛人数变化趋势', 70, 246);
+    ctx.fillText(
+      `按日报名队伍数与参赛人数变化趋势（${hasCustomRegDate ? '筛选区间' : '默认近一年 365 天'}：${rangeStart} ~ ${rangeEnd}）`,
+      70,
+      246
+    );
 
     const chartX = 110;
     const chartY = 290;
     const chartW = W - 200;
     const chartH = 380;
+    const maxPeople = Math.max(1, ...dailyTrend.map((d) => Math.max(d.people, d.teams)));
+
     ctx.strokeStyle = '#E2E8F0';
     ctx.lineWidth = 1;
     for (let g = 0; g <= 4; g++) {
@@ -708,19 +867,25 @@ export function exportAnalyticsPdfReport(params: {
       ctx.moveTo(chartX, gy);
       ctx.lineTo(chartX + chartW, gy);
       ctx.stroke();
-    }
 
-    if (dates.length > 0) {
-      const maxPeople = Math.max(1, ...dates.map((d) => dateMap.get(d)!.people));
-      const stepX = dates.length > 1 ? chartW / (dates.length - 1) : chartW / 2;
+      const yVal = Math.round(maxPeople * (1 - g / 4));
+      ctx.fillStyle = '#94A3B8';
+      ctx.font = '12px "JetBrains Mono", monospace';
+      ctx.textAlign = 'right';
+      ctx.fillText(yVal.toLocaleString(), chartX - 10, gy + 4);
+    }
+    ctx.textAlign = 'left';
+
+    if (dailyTrend.length > 0) {
+      const stepX = dailyTrend.length > 1 ? chartW / (dailyTrend.length - 1) : chartW / 2;
 
       // People line
       ctx.beginPath();
       ctx.strokeStyle = '#0284C7';
-      ctx.lineWidth = 3.5;
-      dates.forEach((d, idx) => {
-        const px = dates.length > 1 ? chartX + idx * stepX : chartX + chartW / 2;
-        const py = chartY + chartH - (dateMap.get(d)!.people / maxPeople) * chartH;
+      ctx.lineWidth = 2.6;
+      dailyTrend.forEach((d, idx) => {
+        const px = dailyTrend.length > 1 ? chartX + idx * stepX : chartX + chartW / 2;
+        const py = chartY + chartH - (d.people / maxPeople) * chartH;
         if (idx === 0) ctx.moveTo(px, py);
         else ctx.lineTo(px, py);
       });
@@ -729,24 +894,28 @@ export function exportAnalyticsPdfReport(params: {
       // Teams line
       ctx.beginPath();
       ctx.strokeStyle = '#16A34A';
-      ctx.lineWidth = 3;
-      dates.forEach((d, idx) => {
-        const px = dates.length > 1 ? chartX + idx * stepX : chartX + chartW / 2;
-        const py = chartY + chartH - (dateMap.get(d)!.teams / maxPeople) * chartH;
+      ctx.lineWidth = 2.2;
+      dailyTrend.forEach((d, idx) => {
+        const px = dailyTrend.length > 1 ? chartX + idx * stepX : chartX + chartW / 2;
+        const py = chartY + chartH - (d.teams / maxPeople) * chartH;
         if (idx === 0) ctx.moveTo(px, py);
         else ctx.lineTo(px, py);
       });
       ctx.stroke();
 
-      dates.forEach((d, idx) => {
-        if (dates.length > 12 && idx % Math.ceil(dates.length / 10) !== 0 && idx !== dates.length - 1) {
-          return;
-        }
-        const px = dates.length > 1 ? chartX + idx * stepX : chartX + chartW / 2;
+      const tickStep = Math.max(1, Math.ceil(dailyTrend.length / 8));
+      dailyTrend.forEach((d, idx) => {
+        const isLast = idx === dailyTrend.length - 1;
+        const shouldDraw =
+          dailyTrend.length <= 12 ||
+          isLast ||
+          (idx % tickStep === 0 && dailyTrend.length - 1 - idx >= Math.ceil(tickStep * 0.55));
+        if (!shouldDraw) return;
+        const px = dailyTrend.length > 1 ? chartX + idx * stepX : chartX + chartW / 2;
         ctx.fillStyle = '#64748B';
         ctx.font = '12px "JetBrains Mono", monospace';
         ctx.textAlign = 'center';
-        ctx.fillText(d.slice(5), px, chartY + chartH + 26);
+        ctx.fillText(d.shortLabel, px, chartY + chartH + 26);
       });
       ctx.textAlign = 'left';
     }
@@ -762,19 +931,33 @@ export function exportAnalyticsPdfReport(params: {
     ctx.fillStyle = '#0F172A';
     ctx.fillText('新增报名队伍数', 258, 718);
 
+    const activeDays = dailyTrend.filter((d) => d.teams > 0);
     drawRoundedRect(ctx, 40, 780, W - 80, 360, 14, '#FFFFFF', '#E2E8F0');
     ctx.fillStyle = '#0F172A';
     ctx.font = 'bold 18px "Noto Sans SC", sans-serif';
-    ctx.fillText('近期日度报名汇总明细（节选前 8 日）', 70, 822);
-    dates.slice(-8).forEach((d, idx) => {
-      const s = dateMap.get(d)!;
-      const ry = 860 + idx * 32;
-      ctx.fillStyle = idx % 2 === 0 ? '#F8FAFC' : '#FFFFFF';
-      ctx.fillRect(70, ry - 20, W - 140, 28);
-      ctx.fillStyle = '#334155';
-      ctx.font = '14px "JetBrains Mono", "Noto Sans SC", sans-serif';
-      ctx.fillText(`${d}      新增队伍：${s.teams} 支      新增人数：${s.people} 人`, 86, ry);
-    });
+    ctx.fillText(
+      `近期活跃报名日汇总明细（近一年内共 ${activeDays.length} 个活跃报名日，节选最近 8 日）`,
+      70,
+      822
+    );
+    if (activeDays.length === 0) {
+      ctx.fillStyle = '#64748B';
+      ctx.font = '14px "Noto Sans SC", sans-serif';
+      ctx.fillText('当前统计时间区间内暂无新增报名记录。', 86, 872);
+    } else {
+      activeDays.slice(-8).forEach((s, idx) => {
+        const ry = 860 + idx * 32;
+        ctx.fillStyle = idx % 2 === 0 ? '#F8FAFC' : '#FFFFFF';
+        ctx.fillRect(70, ry - 20, W - 140, 28);
+        ctx.fillStyle = '#334155';
+        ctx.font = '14px "JetBrains Mono", "Noto Sans SC", sans-serif';
+        ctx.fillText(
+          `${s.date}      新增队伍：${s.teams} 支      新增人数：${s.people} 人      区间累计队伍：${s.cumTeams} 支`,
+          86,
+          ry
+        );
+      });
+    }
   }, '报名趋势分析', 2);
 
   // Page 3: 参赛画像分析
@@ -872,7 +1055,7 @@ export function exportAnalyticsPdfReport(params: {
     drawRoundedRect(ctx, 40, 200, W - 80, 940, 14, '#FFFFFF', '#E2E8F0');
     ctx.fillStyle = '#0F172A';
     ctx.font = 'bold 20px "Noto Sans SC", sans-serif';
-    ctx.fillText('作品赛赛道、命题方向、晋级率与附件存储概览', 70, 246);
+    ctx.fillText('作品赛赛道、各命题方向TOP10与附件存储概览', 70, 246);
 
     if (worksTeams.length === 0) {
       ctx.fillStyle = '#64748B';
@@ -920,72 +1103,140 @@ export function exportAnalyticsPdfReport(params: {
       328
     );
 
-    const dirStats = new Map<string, { total: number; finalist: number }>();
+    const dirStats = new Map<string, number>();
     worksTeams.forEach((t) => {
-      const cur = dirStats.get(t.trackLabel) || { total: 0, finalist: 0 };
-      cur.total += 1;
-      if (t.isFinalist) cur.finalist += 1;
-      dirStats.set(t.trackLabel, cur);
+      const key = t.trackType === '自由作品赛' ? '自由作品赛' : t.trackLabel;
+      dirStats.set(key, (dirStats.get(key) || 0) + 1);
     });
-    const sortedDirs = Array.from(dirStats.entries()).sort((a, b) => b[1].total - a[1].total);
-    const maxDir = Math.max(1, ...sortedDirs.map((d) => d[1].total));
+    const sortedDirs = Array.from(dirStats.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 10);
+    const maxDir = Math.max(1, ...sortedDirs.map((d) => d[1]));
 
-    sortedDirs.slice(0, 10).forEach(([dir, st], idx) => {
+    sortedDirs.forEach(([dir, cnt], idx) => {
       const y = 385 + idx * 68;
-      const rate = st.total > 0 ? ((st.finalist / st.total) * 100).toFixed(1) : '0.0';
+      const share = worksTeams.length > 0 ? ((cnt / worksTeams.length) * 100).toFixed(1) : '0.0';
       ctx.fillStyle = '#0F172A';
       ctx.font = 'bold 16px "Noto Sans SC", sans-serif';
-      ctx.fillText(dir, 70, y + 22);
-      drawRoundedRect(ctx, 430, y + 6, 720, 26, 6, '#F1F5F9');
+      ctx.fillText(`${idx + 1}. ${dir}`, 70, y + 22);
+      drawRoundedRect(ctx, 430, y + 6, 760, 26, 6, '#F1F5F9');
       drawRoundedRect(
         ctx,
         430,
         y + 6,
-        Math.max(18, (st.total / maxDir) * 720),
+        Math.max(18, (cnt / maxDir) * 760),
         26,
         6,
         '#4F46E5'
       );
       ctx.fillStyle = '#1E293B';
       ctx.font = 'bold 15px "JetBrains Mono", sans-serif';
-      ctx.fillText(`${st.total} 队（决赛入围 ${st.finalist} 队 · 晋级率 ${rate}%）`, 1170, y + 24);
+      ctx.fillText(`${cnt} 件（占比 ${share}%）`, 1210, y + 24);
     });
   }, '作品分布分析', 4);
 
-  // Page 5: 赛事热度分析
+  // Page 5: 赛事热度分析（汇总指标 + 近一年 365 天按日平台访问量趋势 + 全量赛事热度排行榜）
   const p5 = renderPage((ctx) => {
-    // Top visit summary card
-    drawRoundedRect(ctx, 40, 200, W - 80, 110, 14, '#FFFFFF', '#E2E8F0');
+    const hasCustomRegDate = Boolean(filter?.regStartDate || filter?.regEndDate);
+    const vStart = heatData.trendPoints[0]?.date || '';
+    const vEnd = heatData.trendPoints[heatData.trendPoints.length - 1]?.date || '';
+
+    // 1. Top visit summary card
+    drawRoundedRect(ctx, 40, 196, W - 80, 86, 14, '#FFFFFF', '#E2E8F0');
     ctx.fillStyle = '#0F172A';
-    ctx.font = 'bold 18px "Noto Sans SC", sans-serif';
-    ctx.fillText('平台访问量汇总指标', 70, 240);
+    ctx.font = 'bold 17px "Noto Sans SC", sans-serif';
+    ctx.fillText('平台访问量汇总指标（全量口径）', 70, 228);
     ctx.fillStyle = '#0284C7';
-    ctx.font = 'bold 24px "JetBrains Mono", "Noto Sans SC", sans-serif';
+    ctx.font = 'bold 22px "JetBrains Mono", "Noto Sans SC", sans-serif';
     ctx.fillText(
       `平台总访问量：${heatData.totalVisits.toLocaleString()}   |   往届优秀作品预览：${heatData.workPreviewCount.toLocaleString()} 次`,
       70,
-      284
+      264
     );
 
-    // Leaderboard
-    drawRoundedRect(ctx, 40, 330, W - 80, 810, 14, '#FFFFFF', '#E2E8F0');
+    // 2. Middle 365-day daily visit trend chart
+    drawRoundedRect(ctx, 40, 298, W - 80, 304, 14, '#FFFFFF', '#E2E8F0');
     ctx.fillStyle = '#0F172A';
-    ctx.font = 'bold 20px "Noto Sans SC", sans-serif';
-    ctx.fillText('赛事热度排行榜（详情页访问量 / 已提交队伍 / 报名转化率 / 综合热度）', 70, 378);
+    ctx.font = 'bold 19px "Noto Sans SC", sans-serif';
+    ctx.fillText(
+      `平台访问量趋势分析（按日 · ${hasCustomRegDate ? '筛选区间' : '默认近一年 365 天'}：${vStart} ~ ${vEnd}）`,
+      70,
+      336
+    );
 
-    heatData.leaderboard.slice(0, 14).forEach((row, idx) => {
-      const y = 432 + idx * 48;
+    const chartX = 110;
+    const chartY = 358;
+    const chartW = W - 180;
+    const chartH = 196;
+    const visitPoints = heatData.trendPoints;
+    const maxVisit = Math.max(1, ...visitPoints.map((p) => p.visits));
+
+    ctx.strokeStyle = '#E2E8F0';
+    ctx.lineWidth = 1;
+    for (let g = 0; g <= 4; g++) {
+      const gy = chartY + (chartH / 4) * g;
+      ctx.beginPath();
+      ctx.moveTo(chartX, gy);
+      ctx.lineTo(chartX + chartW, gy);
+      ctx.stroke();
+
+      const yVal = Math.round(maxVisit * (1 - g / 4));
+      ctx.fillStyle = '#94A3B8';
+      ctx.font = '12px "JetBrains Mono", monospace';
+      ctx.textAlign = 'right';
+      ctx.fillText(yVal.toLocaleString(), chartX - 10, gy + 4);
+    }
+    ctx.textAlign = 'left';
+
+    if (visitPoints.length > 0) {
+      const stepX = visitPoints.length > 1 ? chartW / (visitPoints.length - 1) : chartW / 2;
+      ctx.beginPath();
+      ctx.strokeStyle = '#0284C7';
+      ctx.lineWidth = 2.4;
+      visitPoints.forEach((p, idx) => {
+        const px = visitPoints.length > 1 ? chartX + idx * stepX : chartX + chartW / 2;
+        const py = chartY + chartH - (p.visits / maxVisit) * chartH;
+        if (idx === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      });
+      ctx.stroke();
+
+      const tickStep = Math.max(1, Math.ceil(visitPoints.length / 8));
+      visitPoints.forEach((p, idx) => {
+        const isLast = idx === visitPoints.length - 1;
+        const shouldDraw =
+          visitPoints.length <= 12 ||
+          isLast ||
+          (idx % tickStep === 0 && visitPoints.length - 1 - idx >= Math.ceil(tickStep * 0.55));
+        if (!shouldDraw) return;
+        const px = visitPoints.length > 1 ? chartX + idx * stepX : chartX + chartW / 2;
+        ctx.fillStyle = '#64748B';
+        ctx.font = '12px "JetBrains Mono", monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(p.label, px, chartY + chartH + 24);
+      });
+      ctx.textAlign = 'left';
+    }
+
+    // 3. Leaderboard (full-volume)
+    drawRoundedRect(ctx, 40, 618, W - 80, 524, 14, '#FFFFFF', '#E2E8F0');
+    ctx.fillStyle = '#0F172A';
+    ctx.font = 'bold 19px "Noto Sans SC", sans-serif';
+    ctx.fillText('赛事热度排行榜（全量口径 · 按赛事访问量排行：赛事访问量 / 已报名队伍 / 报名转化率）', 70, 658);
+
+    heatData.leaderboard.slice(0, 10).forEach((row, idx) => {
+      const y = 706 + idx * 42;
       ctx.fillStyle = idx % 2 === 0 ? '#F8FAFC' : '#FFFFFF';
-      ctx.fillRect(68, y - 24, W - 136, 40);
+      ctx.fillRect(68, y - 22, W - 136, 34);
       ctx.fillStyle = '#0F172A';
       ctx.font = 'bold 14px "Noto Sans SC", sans-serif';
-      const titleStr = row.title.length > 36 ? `${row.title.slice(0, 35)}…` : row.title;
+      const titleStr = row.title.length > 38 ? `${row.title.slice(0, 37)}…` : row.title;
       ctx.fillText(`${idx + 1}. [${row.category}] ${titleStr}`, 84, y);
       ctx.font = '14px "JetBrains Mono", "Noto Sans SC", sans-serif';
       ctx.fillStyle = '#0284C7';
       ctx.fillText(
-        `访问量:${row.detailVisits.toLocaleString()}   提交:${row.submittedTeams}队   转化:${row.conversionRate}%   热度:${row.heatIndex.toLocaleString()}`,
-        880,
+        `赛事访问量:${row.detailVisits.toLocaleString()}   已报名队伍:${row.submittedTeams}支   报名转化率:${row.conversionRate}%`,
+        940,
         y
       );
     });

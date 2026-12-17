@@ -283,7 +283,7 @@ export const FrontendExpertCertificationTab: React.FC<FrontendExpertCertificatio
       return;
     }
     const sampleNames = [
-      '职称聘任证书扫描件.pdf',
+      '职位聘任证书扫描件.pdf',
       '高校专家在职证明（盖章）.jpg',
       '省级以上竞赛评委聘书.pdf',
       '行业高级安全架构师认证.docx',
@@ -1452,7 +1452,7 @@ export const FrontendExpertCertificationTab: React.FC<FrontendExpertCertificatio
                 <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                   证明材料
                   <span className="text-slate-400 font-normal ml-1">
-                    （选填：职称证书、专家聘书或在职证明等辅助审核材料）
+                    （选填：职位聘任证书、专家聘书或在职证明等辅助审核材料）
                   </span>
                 </label>
                 <div className="p-4 rounded-xl border border-dashed border-slate-300 bg-slate-50/70 space-y-3">
