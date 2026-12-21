@@ -173,6 +173,8 @@ export function formatSnapshotDateTime(date: Date = new Date()): string {
   )}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
 }
 
+export const WORKS_ATTACHMENT_STORAGE_QUOTA_BYTES = 5 * 1024 * 1024 * 1024; // 5.00 GB 平台作品附件存储配额
+
 export function formatBytesReadable(bytes: number): string {
   if (!bytes || bytes <= 0) return '0 B';
   if (bytes < 1024) return `${bytes} B`;

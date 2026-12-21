@@ -221,6 +221,29 @@ export interface WorksScoringDimension {
   description: string;
 }
 
+export type WorksAttachmentSlot =
+  | 'techDoc'
+  | 'demoVideo'
+  | 'codePackage'
+  | 'supplement'
+  | 'finalSupplement';
+
+export type ConfigurableWorksAttachmentSlot = Exclude<WorksAttachmentSlot, 'finalSupplement'>;
+
+export interface WorksAttachmentSlotRule {
+  slot: ConfigurableWorksAttachmentSlot;
+  /** 允许的扩展名列表（不含点号、小写），空数组表示不限制格式 */
+  allowedExts: string[];
+  /** 单栏目允许上传的最大附件数量 */
+  maxCount: number;
+}
+
+export interface WorksAttachmentConfig {
+  /** 作品附件总大小上限（GB），默认 6，最大不超过 10 */
+  maxTotalSizeGb: number;
+  slots: Record<ConfigurableWorksAttachmentSlot, WorksAttachmentSlotRule>;
+}
+
 export interface WorksRegistrationConfig {
   id: string;
   eventId: string;
@@ -249,17 +272,11 @@ export interface WorksRegistrationConfig {
   enableBlindReview?: boolean; // 是否开启盲评（隐藏队伍名称显示队伍编号）
   propositionDirections?: string[]; // 命题挑战赛可选命题方向列表
   directionExpertKeywords?: Record<string, WorksDirectionKeywordTuple>; // 各命题方向配置的2组专家匹配关键词
+  attachmentConfig?: WorksAttachmentConfig; // 作品附件上传规则（总大小上限、各栏目允许格式与数量上限）
   finalistModifyDeadline?: string; // 晋级决赛后作品补充修改截止时间（超管/秘书处配置）
   isDisabled?: boolean; // 是否已停用（例如关联赛事下架/删除时）
   updatedAt: string;
 }
-
-export type WorksAttachmentSlot =
-  | 'techDoc'
-  | 'demoVideo'
-  | 'codePackage'
-  | 'supplement'
-  | 'finalSupplement';
 
 export interface WorksAttachmentItem {
   id: string;
@@ -403,10 +420,11 @@ export interface WorksSchoolPromotionBatch {
 // ============================================================================
 
 export const WORKS_ATTACHMENT_SLOTS_META: {
-  slot: Exclude<WorksAttachmentSlot, 'finalSupplement'>;
+  slot: ConfigurableWorksAttachmentSlot;
   label: string;
   required: boolean;
   acceptExts: string[];
+  defaultMaxCount: number;
   hint: string;
 }[] = [
   {
@@ -414,30 +432,209 @@ export const WORKS_ATTACHMENT_SLOTS_META: {
     label: '技术方案文档',
     required: true,
     acceptExts: ['pdf', 'doc', 'docx', 'ppt', 'pptx', 'md'],
-    hint: '必传 · 支持 PDF / DOC / DOCX / PPT / PPTX / MD，阐述架构设计与关键实现',
+    defaultMaxCount: 5,
+    hint: '阐述架构设计与关键实现',
   },
   {
     slot: 'demoVideo',
     label: '演示视频',
     required: true,
-    acceptExts: ['mp4', 'mov', 'mkv', 'avi', 'webm'],
-    hint: '必传 · 支持 MP4 / MOV / MKV / AVI，清晰演示系统运行效果与核心功能',
+    acceptExts: ['mp4', 'mov', 'mkv', 'avi'],
+    defaultMaxCount: 5,
+    hint: '清晰演示系统运行效果与核心功能',
   },
   {
     slot: 'codePackage',
     label: '代码包',
     required: true,
-    acceptExts: ['zip', 'rar', '7z', 'gz', 'tar'],
-    hint: '必传 · 支持 ZIP / RAR / 7Z / TAR.GZ，包含核心源码与部署说明 README',
+    acceptExts: ['zip', 'rar', '7z', 'tar.gz'],
+    defaultMaxCount: 5,
+    hint: '包含核心源码与部署说明 README',
   },
   {
     slot: 'supplement',
     label: '其他补充材料',
     required: false,
-    acceptExts: ['pdf', 'doc', 'docx', 'ppt', 'pptx', 'xls', 'xlsx', 'jpg', 'jpeg', 'png', 'zip', 'rar', '7z', 'mp4', 'txt'],
-    hint: '选传 · 如第三方评测报告、软著/专利受理通知、开源仓库说明等',
+    acceptExts: [],
+    defaultMaxCount: 5,
+    hint: '如第三方评测报告、软著/专利受理通知、开源仓库说明等',
   },
 ];
+
+export const WORKS_ATTACHMENT_SUGGESTED_EXTS: Record<
+  ConfigurableWorksAttachmentSlot,
+  string[]
+> = {
+  techDoc: ['pdf', 'doc', 'docx', 'ppt', 'pptx', 'md', 'txt'],
+  demoVideo: ['mp4', 'mov', 'mkv', 'avi', 'webm'],
+  codePackage: ['zip', 'rar', '7z', 'tar.gz', 'tar', 'gz'],
+  supplement: ['pdf', 'doc', 'docx', 'ppt', 'pptx', 'xls', 'xlsx', 'jpg', 'jpeg', 'png', 'zip', 'rar', '7z', 'mp4', 'txt'],
+};
+
+export const WORKS_ATTACHMENT_MAX_TOTAL_GB_LIMIT = 10;
+
+export function createDefaultWorksAttachmentConfig(): WorksAttachmentConfig {
+  return {
+    maxTotalSizeGb: 6,
+    slots: {
+      techDoc: {
+        slot: 'techDoc',
+        allowedExts: ['pdf', 'doc', 'docx', 'ppt', 'pptx', 'md'],
+        maxCount: 5,
+      },
+      demoVideo: {
+        slot: 'demoVideo',
+        allowedExts: ['mp4', 'mov', 'mkv', 'avi'],
+        maxCount: 5,
+      },
+      codePackage: {
+        slot: 'codePackage',
+        allowedExts: ['zip', 'rar', '7z', 'tar.gz'],
+        maxCount: 5,
+      },
+      supplement: {
+        slot: 'supplement',
+        allowedExts: [],
+        maxCount: 5,
+      },
+    },
+  };
+}
+
+export function cloneWorksAttachmentConfig(
+  cfg: WorksAttachmentConfig
+): WorksAttachmentConfig {
+  return {
+    maxTotalSizeGb: cfg.maxTotalSizeGb,
+    slots: {
+      techDoc: {
+        slot: 'techDoc',
+        allowedExts: [...cfg.slots.techDoc.allowedExts],
+        maxCount: cfg.slots.techDoc.maxCount,
+      },
+      demoVideo: {
+        slot: 'demoVideo',
+        allowedExts: [...cfg.slots.demoVideo.allowedExts],
+        maxCount: cfg.slots.demoVideo.maxCount,
+      },
+      codePackage: {
+        slot: 'codePackage',
+        allowedExts: [...cfg.slots.codePackage.allowedExts],
+        maxCount: cfg.slots.codePackage.maxCount,
+      },
+      supplement: {
+        slot: 'supplement',
+        allowedExts: [...cfg.slots.supplement.allowedExts],
+        maxCount: cfg.slots.supplement.maxCount,
+      },
+    },
+  };
+}
+
+export function normalizeAttachmentExtToken(raw: string): string {
+  const cleaned = raw.trim().toLowerCase().replace(/^\.+/, '');
+  if (!cleaned || !/^[a-z0-9]+(\.[a-z0-9]+)*$/.test(cleaned)) return '';
+  return cleaned;
+}
+
+export function resolveWorksAttachmentConfig(
+  config?: WorksRegistrationConfig | null
+): WorksAttachmentConfig {
+  const defaults = createDefaultWorksAttachmentConfig();
+  const raw = config?.attachmentConfig;
+  if (!raw) return defaults;
+
+  const rawGb = Number(raw.maxTotalSizeGb);
+  const maxTotalSizeGb =
+    Number.isFinite(rawGb) && rawGb > 0
+      ? Math.min(WORKS_ATTACHMENT_MAX_TOTAL_GB_LIMIT, rawGb)
+      : defaults.maxTotalSizeGb;
+
+  const resolveSlot = (slot: ConfigurableWorksAttachmentSlot): WorksAttachmentSlotRule => {
+    const fallback = defaults.slots[slot];
+    const src = raw.slots?.[slot];
+    if (!src) return { ...fallback, allowedExts: [...fallback.allowedExts] };
+    const normalizedExts = Array.isArray(src.allowedExts)
+      ? Array.from(
+          new Set(src.allowedExts.map(normalizeAttachmentExtToken).filter(Boolean))
+        )
+      : [...fallback.allowedExts];
+    const rawCount = Math.floor(Number(src.maxCount));
+    const maxCount = Number.isFinite(rawCount) && rawCount >= 1 ? Math.min(50, rawCount) : fallback.maxCount;
+    return {
+      slot,
+      allowedExts: normalizedExts,
+      maxCount,
+    };
+  };
+
+  return {
+    maxTotalSizeGb,
+    slots: {
+      techDoc: resolveSlot('techDoc'),
+      demoVideo: resolveSlot('demoVideo'),
+      codePackage: resolveSlot('codePackage'),
+      supplement: resolveSlot('supplement'),
+    },
+  };
+}
+
+export function extractAttachmentExt(fileName: string): string {
+  const lower = fileName.trim().toLowerCase();
+  const multiExts = ['.tar.gz', '.tar.bz2', '.tar.xz'];
+  for (const m of multiExts) {
+    if (lower.endsWith(m)) {
+      return m.slice(1);
+    }
+  }
+  const match = lower.match(/\.([a-z0-9]+)$/);
+  return match ? match[1] : '';
+}
+
+export function matchesAllowedAttachmentExts(
+  fileName: string,
+  allowedExts: string[]
+): { matched: boolean; ext: string } {
+  const ext = extractAttachmentExt(fileName);
+  if (!allowedExts || allowedExts.length === 0) {
+    return { matched: true, ext: ext || 'file' };
+  }
+  const normalized = allowedExts.map(normalizeAttachmentExtToken).filter(Boolean);
+  if (normalized.length === 0) {
+    return { matched: true, ext: ext || 'file' };
+  }
+  if (!ext) {
+    return { matched: false, ext: '' };
+  }
+  if (normalized.includes(ext)) {
+    return { matched: true, ext };
+  }
+  if (ext === 'tar.gz' && (normalized.includes('gz') || normalized.includes('tar'))) {
+    return { matched: true, ext };
+  }
+  return { matched: false, ext };
+}
+
+export function buildAcceptAttrFromExts(allowedExts: string[]): string | undefined {
+  if (!allowedExts || allowedExts.length === 0) return undefined;
+  const tokens: string[] = [];
+  allowedExts.forEach((ext) => {
+    const clean = normalizeAttachmentExtToken(ext);
+    if (!clean) return;
+    tokens.push(`.${clean}`);
+    if (clean === 'tar.gz') {
+      tokens.push('.gz');
+    }
+  });
+  return tokens.length > 0 ? Array.from(new Set(tokens)).join(',') : undefined;
+}
+
+export function formatAllowedExtsSummary(allowedExts: string[]): string {
+  if (!allowedExts || allowedExts.length === 0) {
+    return '不限制格式';
+  }
+  return allowedExts.map((x) => x.toUpperCase()).join(' / ');
+}
 
 export function computeWorksRegStatus(
   config: WorksRegistrationConfig,
@@ -766,6 +963,19 @@ export function getLatestWorksVersion(
 ): WorksVersionRecord | null {
   if (!team?.versions || team.versions.length === 0) return null;
   return team.versions[team.versions.length - 1];
+}
+
+export function getWorksWorkCode(
+  team?: Pick<WorksTeamRecord, 'id' | 'versions' | 'submittedAt' | 'createdAt'> | null
+): string {
+  if (!team) return '—';
+  const latestVer = getLatestWorksVersion(team);
+  if (latestVer?.submissionCode) return latestVer.submissionCode;
+  return generateWorksSubmissionCode(
+    team.id,
+    Math.max(1, team.versions?.length || 1),
+    team.submittedAt || team.createdAt || '2026-10-28 09:00:00'
+  );
 }
 
 export type WorksAuditBadgeTone =
@@ -1601,6 +1811,7 @@ export const INITIAL_WORKS_REGISTRATION_CONFIGS: WorksRegistrationConfig[] =
         : {}),
     propositionDirections: [...WORKS_PROPOSITION_DIRECTIONS],
     directionExpertKeywords: buildDefaultDirectionExpertKeywords(WORKS_PROPOSITION_DIRECTIONS),
+    attachmentConfig: resolveWorksAttachmentConfig(cfg),
     finalistModifyDeadline:
       cfg.finalistModifyDeadline ||
       (cfg.eventId === 'comp-2025-works-archive'

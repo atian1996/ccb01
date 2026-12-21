@@ -95,7 +95,7 @@ export function validatePassportNumber(passport: string): { valid: boolean; mess
 }
 
 const BASE_ROLE_OPTIONS: UserBaseRole[] = ['普通用户', '学生', '教师'];
-const EXTENDED_ROLE_OPTIONS: UserExtendedRole[] = ['专家', '高校管理员', '秘书处'];
+const EXTENDED_ROLE_OPTIONS: UserExtendedRole[] = ['高校专家', '大赛专家', '高校管理员', '秘书处'];
 
 interface ImportErrorItem {
   rowNumber: number;
@@ -250,7 +250,8 @@ export const AdminUserManagement: React.FC<AdminUserManagementProps> = ({
     if (user.tags?.includes('秘书处') || user.tags?.includes('秘书处管理员')) {
       extSet.add('秘书处');
     }
-    if (user.tags?.includes('专家')) extSet.add('专家');
+    if (user.tags?.includes('高校专家')) extSet.add('高校专家');
+    if (user.tags?.includes('大赛专家')) extSet.add('大赛专家');
     return {
       baseRole,
       extendedRoles: Array.from(extSet),
@@ -282,7 +283,7 @@ export const AdminUserManagement: React.FC<AdminUserManagementProps> = ({
         }
       }
 
-      // 2. 角色筛选（全部 / 普通用户 / 学生 / 教师 / 专家 / 高校管理员 / 秘书处）
+      // 2. 角色筛选（全部 / 普通用户 / 学生 / 教师 / 高校专家 / 大赛专家 / 高校管理员 / 秘书处）
       if (appliedFilter.role !== '全部') {
         if (
           appliedFilter.role === '普通用户' ||
@@ -977,7 +978,7 @@ export const AdminUserManagement: React.FC<AdminUserManagementProps> = ({
       [
         '扩展身份',
         '选填（可多选叠加）',
-        '枚举值仅限：【专家】、【高校管理员】、【秘书处】；多个扩展身份请用英文逗号“,”或顿号“、”分隔',
+        '枚举值仅限：【高校专家】、【大赛专家】、【高校管理员】、【秘书处】；多个扩展身份请用英文逗号“,”或顿号“、”分隔',
       ],
       [
         '所属院校',
@@ -1133,7 +1134,7 @@ export const AdminUserManagement: React.FC<AdminUserManagementProps> = ({
         for (const p of parts) {
           if (!EXTENDED_ROLE_OPTIONS.includes(p as UserExtendedRole)) {
             rowErrorReasons.push(
-              `扩展身份枚举错误（“${p}”不在 [专家, 高校管理员, 秘书处] 范围内）`
+              `扩展身份枚举错误（“${p}”不在 [高校专家, 大赛专家, 高校管理员, 秘书处] 范围内）`
             );
           } else if (!parsedExtRoles.includes(p as UserExtendedRole)) {
             parsedExtRoles.push(p as UserExtendedRole);
@@ -1562,7 +1563,8 @@ export const AdminUserManagement: React.FC<AdminUserManagementProps> = ({
               <option value="普通用户">普通用户（基础身份）</option>
               <option value="学生">学生（基础身份）</option>
               <option value="教师">教师（基础身份）</option>
-              <option value="专家">专家（扩展身份）</option>
+              <option value="高校专家">高校专家（扩展身份）</option>
+              <option value="大赛专家">大赛专家（扩展身份）</option>
               <option value="高校管理员">高校管理员（扩展身份）</option>
               <option value="秘书处">秘书处（扩展身份）</option>
             </select>
@@ -2986,7 +2988,7 @@ export const AdminUserManagement: React.FC<AdminUserManagementProps> = ({
                           '*证件类型': '身份证',
                           '*证件号': `42011119820519${Math.floor(1000 + Math.random() * 8999)}`,
                           '*基础身份': '教师',
-                          扩展身份: '专家,高校管理员',
+                          扩展身份: '高校专家,高校管理员',
                           所属院校: '华中科技大学',
                           过期时间: '2027-12-31 23:59:59',
                         },

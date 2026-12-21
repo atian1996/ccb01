@@ -29,6 +29,8 @@ import {
   ZoomIn,
   ZoomOut,
   Sparkles,
+  CheckSquare,
+  Square,
 } from 'lucide-react';
 import {
   EXPERT_KEYWORD_TAXONOMY,
@@ -141,6 +143,7 @@ export const AdminExpertCertificationManagement: React.FC<
   const [filterOrg, setFilterOrg] = useState('');
   const [dateStart, setDateStart] = useState('');
   const [dateEnd, setDateEnd] = useState('');
+  const [selectedApprovedIds, setSelectedApprovedIds] = useState<string[]>([]);
 
   useEffect(() => {
     setSearchKeyword('');
@@ -148,6 +151,7 @@ export const AdminExpertCertificationManagement: React.FC<
     setFilterOrg('');
     setDateStart('');
     setDateEnd('');
+    setSelectedApprovedIds([]);
     setInspectingRecord(null);
     setPreviewModalState(null);
     setExpertFormModalOpen(false);
@@ -155,6 +159,10 @@ export const AdminExpertCertificationManagement: React.FC<
     setDeletingRecord(null);
     setExpertImportModalOpen(false);
   }, [expertCategory, lockedUniversity]);
+
+  useEffect(() => {
+    setSelectedApprovedIds([]);
+  }, [activeTab]);
 
   // 查看详情 / 审核弹窗状态
   const [inspectingRecord, setInspectingRecord] = useState<ExpertCertApplicationRecord | null>(
@@ -510,6 +518,7 @@ export const AdminExpertCertificationManagement: React.FC<
       updatedRecord = {
         ...target,
         status: 'approved',
+        usageStatus: target.usageStatus || 'active',
         schoolOption: nextData.schoolOption,
         organization: nextData.organization,
         position: nextData.position,
@@ -528,6 +537,7 @@ export const AdminExpertCertificationManagement: React.FC<
       updatedRecord = {
         ...target,
         status: 'approved',
+        usageStatus: target.usageStatus || 'active',
         reviewedAt: nowTime,
         reviewer: reviewerName,
         reviewComment: (opinionText || '').trim() || '资质核验通过，纳入评审专家库',
@@ -1237,7 +1247,7 @@ export const AdminExpertCertificationManagement: React.FC<
         idType: '身份证',
         idNumber: idNumber || '',
         baseRole: '普通用户',
-        extendedRoles: ['专家'],
+        extendedRoles: [isSchoolExpertMode ? '高校专家' : '大赛专家'],
         assignedViaInstitutionModule: false,
         expireTime: null,
         status: '正常',
@@ -1248,7 +1258,7 @@ export const AdminExpertCertificationManagement: React.FC<
         isRealNameVerified: Boolean(realName && idNumber),
         isAcademicOrTeacherVerified: false,
         tagHint: `批量导入 · ${isSchoolExpertMode ? '高校专家' : '大赛专家'}`,
-        tags: ['专家'],
+        tags: [isSchoolExpertMode ? '高校专家' : '大赛专家'],
       });
 
       validNewExpertRecords.push({
@@ -1578,11 +1588,126 @@ export const AdminExpertCertificationManagement: React.FC<
           </div>
         </div>
 
+        {/* 2.5 已通过专家库批量启用 / 停用工具栏 */}
+        {activeTab === 'approved' && (
+          <div className="px-5 py-3 bg-white border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+              <span className="font-semibold">
+                已勾选{' '}
+                <strong className="text-[#0284C7] font-mono">
+                  {selectedApprovedIds.filter((id) => filteredRecords.some((r) => r.id === id)).length}
+                </strong>{' '}
+                位专家
+              </span>
+              <span className="text-slate-300">|</span>
+              <span className="text-[11px] text-slate-500">
+                停用状态的{isSchoolExpertMode ? '高校专家将无法进入【校内评审】' : '大赛专家将无法进入【初赛评审】'}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {selectedApprovedIds.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedApprovedIds([])}
+                  className="px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-600 text-xs font-semibold cursor-pointer"
+                >
+                  清空勾选
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={selectedApprovedIds.length === 0}
+                onClick={() => {
+                  const idSet = new Set(selectedApprovedIds);
+                  const targets = filteredRecords.filter((r) => idSet.has(r.id));
+                  if (targets.length === 0) return;
+                  onChangeRecords((prev) =>
+                    prev.map((item) =>
+                      idSet.has(item.id) ? { ...item, usageStatus: 'active' } : item
+                    )
+                  );
+                  onAddAuditLog?.({
+                    operator: reviewerName,
+                    ip: '10.28.104.22',
+                    location: isSchoolExpertMode ? '高校专家认证' : '大赛专家认证',
+                    device: 'Web 管理端',
+                    action: `批量启用${isSchoolExpertMode ? '高校专家' : '大赛专家'}（${targets.length}人）`,
+                    result: '成功',
+                    detail: `涉及专家：${targets.map((t) => t.realName || t.username).join('、')}`,
+                  });
+                  notify(`已批量启用 ${targets.length} 位${isSchoolExpertMode ? '高校' : '大赛'}专家，已恢复评审权限。`);
+                  setSelectedApprovedIds([]);
+                }}
+                className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>批量启用</span>
+              </button>
+              <button
+                type="button"
+                disabled={selectedApprovedIds.length === 0}
+                onClick={() => {
+                  const idSet = new Set(selectedApprovedIds);
+                  const targets = filteredRecords.filter((r) => idSet.has(r.id));
+                  if (targets.length === 0) return;
+                  onChangeRecords((prev) =>
+                    prev.map((item) =>
+                      idSet.has(item.id) ? { ...item, usageStatus: 'disabled' } : item
+                    )
+                  );
+                  onAddAuditLog?.({
+                    operator: reviewerName,
+                    ip: '10.28.104.22',
+                    location: isSchoolExpertMode ? '高校专家认证' : '大赛专家认证',
+                    device: 'Web 管理端',
+                    action: `批量停用${isSchoolExpertMode ? '高校专家' : '大赛专家'}（${targets.length}人）`,
+                    result: '成功',
+                    detail: `涉及专家：${targets.map((t) => t.realName || t.username).join('、')}`,
+                  });
+                  notify(
+                    `已批量停用 ${targets.length} 位${isSchoolExpertMode ? '高校' : '大赛'}专家，已限制进入${
+                      isSchoolExpertMode ? '【校内评审】' : '【初赛评审】'
+                    }。`
+                  );
+                  setSelectedApprovedIds([]);
+                }}
+                className="px-3.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <XCircle className="w-3.5 h-3.5" />
+                <span>批量停用</span>
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* 3. 数据表格 */}
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse min-w-[1260px]">
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-500 uppercase tracking-wider whitespace-nowrap">
+                {activeTab === 'approved' && (
+                  <th className="py-3 px-3 w-10">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const visibleIds = filteredRecords.map((r) => r.id);
+                        const allSelected =
+                          visibleIds.length > 0 &&
+                          visibleIds.every((id) => selectedApprovedIds.includes(id));
+                        setSelectedApprovedIds(allSelected ? [] : visibleIds);
+                      }}
+                      className="text-slate-500 hover:text-[#0284C7] cursor-pointer flex items-center"
+                      title="全选 / 取消全选"
+                    >
+                      {filteredRecords.length > 0 &&
+                      filteredRecords.every((r) => selectedApprovedIds.includes(r.id)) ? (
+                        <CheckSquare className="w-4 h-4 text-[#0284C7]" />
+                      ) : (
+                        <Square className="w-4 h-4" />
+                      )}
+                    </button>
+                  </th>
+                )}
                 <th className="py-3 px-3 whitespace-nowrap">姓名</th>
                 <th className="py-3 px-3 whitespace-nowrap">手机号</th>
                 <th className="py-3 px-3 whitespace-nowrap">所属院校</th>
@@ -1592,20 +1717,54 @@ export const AdminExpertCertificationManagement: React.FC<
                 <th className="py-3 px-3 whitespace-nowrap">审核时间</th>
                 <th className="py-3 px-3 whitespace-nowrap">审核人</th>
                 <th className="py-3 px-3 whitespace-nowrap">状态</th>
+                {activeTab === 'approved' && (
+                  <th className="py-3 px-3 whitespace-nowrap">在用状态</th>
+                )}
                 <th className="py-3 px-3 text-right whitespace-nowrap">操作</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-xs">
               {filteredRecords.length === 0 ? (
                 <tr>
-                  <td colSpan={10} className="py-14 text-center text-slate-400">
+                  <td
+                    colSpan={activeTab === 'approved' ? 12 : 10}
+                    className="py-14 text-center text-slate-400"
+                  >
                     当前状态与筛选条件下暂无{isSchoolExpertMode ? '高校' : '大赛'}专家认证记录
                   </td>
                 </tr>
               ) : (
                 filteredRecords.map((rec) => {
+                  const isChecked = selectedApprovedIds.includes(rec.id);
+                  const isUsageActive = (rec.usageStatus || 'active') === 'active';
                   return (
-                    <tr key={rec.id} className="hover:bg-sky-50/35 transition-colors">
+                    <tr
+                      key={rec.id}
+                      className={`hover:bg-sky-50/35 transition-colors ${
+                        activeTab === 'approved' && isChecked ? 'bg-sky-50/50' : ''
+                      }`}
+                    >
+                      {activeTab === 'approved' && (
+                        <td className="py-3 px-3">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSelectedApprovedIds((prev) =>
+                                prev.includes(rec.id)
+                                  ? prev.filter((id) => id !== rec.id)
+                                  : [...prev, rec.id]
+                              )
+                            }
+                            className="text-slate-400 hover:text-[#0284C7] cursor-pointer flex items-center"
+                          >
+                            {isChecked ? (
+                              <CheckSquare className="w-4 h-4 text-[#0284C7]" />
+                            ) : (
+                              <Square className="w-4 h-4" />
+                            )}
+                          </button>
+                        </td>
+                      )}
                       <td className="py-3 px-3 whitespace-nowrap">
                         <div className="font-bold text-slate-900 inline-flex items-center gap-1.5 whitespace-nowrap">
                           <span>{rec.realName || '-'}</span>
@@ -1653,6 +1812,21 @@ export const AdminExpertCertificationManagement: React.FC<
                       <td className="py-3 px-3 whitespace-nowrap">
                         {renderStatusBadge(rec.status)}
                       </td>
+                      {activeTab === 'approved' && (
+                        <td className="py-3 px-3 whitespace-nowrap">
+                          {isUsageActive ? (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold text-[11px]">
+                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                              在用
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-slate-100 text-slate-600 border border-slate-300 font-bold text-[11px]">
+                              <span className="w-1.5 h-1.5 rounded-full bg-slate-400" />
+                              停用
+                            </span>
+                          )}
+                        </td>
+                      )}
                       <td className="py-3 px-3 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-1.5 flex-nowrap">
                           {rec.status !== 'approved' && (
@@ -1724,6 +1898,17 @@ export const AdminExpertCertificationManagement: React.FC<
                       {inspectingRecord.realName}
                     </h3>
                     {renderStatusBadge(inspectingRecord.status)}
+                    {inspectingRecord.status === 'approved' && (
+                      (inspectingRecord.usageStatus || 'active') === 'active' ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-bold">
+                          在用
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 border border-slate-300 text-[11px] font-bold">
+                          停用
+                        </span>
+                      )
+                    )}
                   </div>
                   <p className="text-xs text-slate-500 mt-0.5">
                     账号：{inspectingRecord.username} · 提交时间：{inspectingRecord.submittedAt}

@@ -94,7 +94,19 @@ export function buildUnifiedExpertPool(
 
   const map = new Map<string, UnifiedPoolExpert>();
 
+  const disabledCertKeys = new Set(
+    expertCertRecords
+      .filter(
+        (rec) =>
+          (rec.expertType || 'competition') === (stage === 'school' ? 'school' : 'competition') &&
+          rec.status === 'approved' &&
+          rec.usageStatus === 'disabled'
+      )
+      .map((rec) => `${rec.realName.trim()}::${rec.schoolOption || ''}`)
+  );
+
   INITIAL_WORKS_EXPERTS.forEach((exp) => {
+    if (disabledCertKeys.has(`${exp.name.trim()}::${exp.university}`)) return;
     const rows = (exp.keywordRows || []).filter((r) => r.primary || r.secondary);
     const kwList: string[] = [];
     rows.forEach((r) => {
@@ -118,6 +130,7 @@ export function buildUnifiedExpertPool(
     .filter(
       (rec) =>
         (rec.status === 'approved' || Boolean(rec.pendingChangeData)) &&
+        rec.usageStatus !== 'disabled' &&
         (rec.expertType || 'competition') === (stage === 'school' ? 'school' : 'competition')
     )
     .forEach((rec) => {

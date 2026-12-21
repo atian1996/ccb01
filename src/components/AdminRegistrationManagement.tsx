@@ -626,12 +626,13 @@ export const AdminRegistrationManagement: React.FC<AdminRegistrationManagementPr
     'all' | 'pending' | 'approved' | 'rejected'
   >('all');
   const [secFilterKeyword, setSecFilterKeyword] = useState<string>('');
+  const [selectedSecSubmissionIds, setSelectedSecSubmissionIds] = useState<string[]>([]);
   const [activeUniversitySubmissionDetail, setActiveUniversitySubmissionDetail] =
     useState<UniversityAdvancementSubmission | null>(null);
   // Tab 2 查看详情弹窗内点击【查看队伍详情】弹出的队伍详情弹窗 ID
   const [modalTeamDetailId, setModalTeamDetailId] = useState<string | null>(null);
   const [secBatchAuditModal, setSecBatchAuditModal] = useState<{
-    submission: UniversityAdvancementSubmission;
+    submissions: UniversityAdvancementSubmission[];
     decision: 'approve' | 'reject';
   } | null>(null);
   const [secBatchRejectReason, setSecBatchRejectReason] = useState<string>('');
@@ -1515,12 +1516,13 @@ export const AdminRegistrationManagement: React.FC<AdminRegistrationManagementPr
     );
   };
 
-  // 第三段（Tab 2 秘书处终审）：按“高校维度”审核整批晋级名单与证明材料（通过 / 驳回）
+  // 第三段（Tab 2 秘书处终审）：按“高校维度”审核整批/多批晋级名单与证明材料（通过 / 驳回）
   const handleConfirmSecretariatUniversityBatchAudit = () => {
     if (!secBatchAuditModal) return;
     setSecBatchAuditError(null);
 
-    const { submission, decision } = secBatchAuditModal;
+    const { submissions, decision } = secBatchAuditModal;
+    if (submissions.length === 0) return;
     const isApprove = decision === 'approve';
     const trimmedReason = secBatchRejectReason.trim();
 
@@ -1531,8 +1533,10 @@ export const AdminRegistrationManagement: React.FC<AdminRegistrationManagementPr
 
     const nowStr = '2026-10-28 12:45:00';
     const rankMap = new Map<string, number>();
-    submission.teamIds.forEach((id, idx) => {
-      rankMap.set(id, idx + 1);
+    submissions.forEach((sub) => {
+      sub.teamIds.forEach((id, idx) => {
+        rankMap.set(id, idx + 1);
+      });
     });
 
     const affectedTeamNames: string[] = [];
@@ -1576,37 +1580,58 @@ export const AdminRegistrationManagement: React.FC<AdminRegistrationManagementPr
 
     onUpdateCaptainTeams(updatedTeams);
 
-    const updatedSub: UniversityAdvancementSubmission = {
-      ...submission,
-      status: isApprove ? 'approved' : 'rejected',
-      auditedAt: nowStr,
-      auditedBy: `赛事秘书处（${adminName}）`,
-      rejectReason: isApprove ? undefined : trimmedReason,
-    };
+    const targetSubIdSet = new Set(submissions.map((s) => s.id));
+    const updatedSubMap = new Map<string, UniversityAdvancementSubmission>();
+    submissions.forEach((sub) => {
+      updatedSubMap.set(sub.id, {
+        ...sub,
+        status: isApprove ? 'approved' : 'rejected',
+        auditedAt: nowStr,
+        auditedBy: `赛事秘书处（${adminName}）`,
+        rejectReason: isApprove ? undefined : trimmedReason,
+      });
+    });
 
     setUniversitySubmissions((prev) =>
-      prev.map((sub) => (sub.id === submission.id ? updatedSub : sub))
+      prev.map((sub) => (targetSubIdSet.has(sub.id) ? updatedSubMap.get(sub.id)! : sub))
     );
 
-    if (activeUniversitySubmissionDetail?.id === submission.id) {
-      setActiveUniversitySubmissionDetail(updatedSub);
+    if (
+      activeUniversitySubmissionDetail &&
+      updatedSubMap.has(activeUniversitySubmissionDetail.id)
+    ) {
+      setActiveUniversitySubmissionDetail(
+        updatedSubMap.get(activeUniversitySubmissionDetail.id)!
+      );
     }
+
+    const univNamesStr = submissions.map((s) => s.university).join('、');
 
     if (isApprove) {
       onSendSystemNotification(
-        `【🎉 秘书处终审通过 · 晋级决赛】${submission.university}（${affectedTeamNames.length}支队伍）`,
-        `恭喜！${submission.university}提报的晋级队伍（${affectedTeamNames.join('、')}）已通过秘书处终审，正式进入【最终参赛队伍清单】，个人中心【我的竞赛】与【下载回执】已同步解锁！`
+        `【🎉 秘书处终审通过 · 晋级决赛】${
+          submissions.length === 1
+            ? submissions[0].university
+            : `${submissions.length}所高校`
+        }（${affectedTeamNames.length}支队伍）`,
+        `恭喜！${univNamesStr}提报的晋级队伍（${affectedTeamNames.join('、')}）已通过秘书处终审，正式进入【最终参赛队伍清单】，个人中心【我的竞赛】与【下载回执】已同步解锁！`
       );
       onToast(
-        `已通过【${submission.university}】提报的 ${affectedTeamNames.length} 支晋级队伍！队伍已正式沉淀至 Tab 3【最终参赛队伍清单】！`
+        submissions.length === 1
+          ? `已通过【${submissions[0].university}】提报的 ${affectedTeamNames.length} 支晋级队伍！队伍已正式沉淀至 Tab 3【最终参赛队伍清单】！`
+          : `已批量通过 ${submissions.length} 所高校提报的 ${affectedTeamNames.length} 支晋级队伍！队伍已正式沉淀至 Tab 3【最终参赛队伍清单】！`
       );
     } else {
       onSendSystemNotification(
-        `【晋级名单被秘书处驳回】${submission.university}`,
-        `${submission.university}提报的晋级名单未通过秘书处终审，驳回原因：${trimmedReason}。请高校管理员在后台【高校资格审核 -> 申报晋级队伍】中调整排名或补充证明材料后重新提报。`
+        `【晋级名单被秘书处驳回】${
+          submissions.length === 1 ? submissions[0].university : `${submissions.length}所高校`
+        }`,
+        `${univNamesStr}提报的晋级名单未通过秘书处终审，驳回原因：${trimmedReason}。请高校管理员在后台【高校资格审核 -> 申报晋级队伍】中调整排名或补充证明材料后重新提报。`
       );
       onToast(
-        `已驳回【${submission.university}】的晋级名单（原因：${trimmedReason}），已打回该校管理员重新提报！`
+        submissions.length === 1
+          ? `已驳回【${submissions[0].university}】的晋级名单（原因：${trimmedReason}），已打回该校管理员重新提报！`
+          : `已批量驳回 ${submissions.length} 所高校的晋级名单（原因：${trimmedReason}），已打回相关高校管理员重新提报！`
       );
     }
 
@@ -1615,15 +1640,16 @@ export const AdminRegistrationManagement: React.FC<AdminRegistrationManagementPr
       ip: '202.112.128.45',
       location: '北京市海淀区',
       device: 'Admin Console',
-      action: `秘书处终审高校晋级名单（${submission.university}）：${
+      action: `秘书处${submissions.length > 1 ? '批量' : ''}终审高校晋级名单（${univNamesStr}）：${
         isApprove ? '审核通过' : '审核驳回'
       }`,
       result: '成功',
-      detail: `涉及队伍：${affectedTeamNames.join('、')}${
+      detail: `涉及高校：${univNamesStr} | 涉及队伍：${affectedTeamNames.join('、')}${
         !isApprove ? ` | 驳回原因：${trimmedReason}` : ''
       }`,
     });
 
+    setSelectedSecSubmissionIds((prev) => prev.filter((id) => !targetSubIdSet.has(id)));
     setSecBatchAuditModal(null);
     setSecBatchRejectReason('');
   };
@@ -4562,12 +4588,59 @@ export const AdminRegistrationManagement: React.FC<AdminRegistrationManagementPr
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 self-end">
+                <div className="flex flex-wrap items-center gap-2 self-end">
+                  {selectedSecSubmissionIds.length > 0 && (
+                    <span className="text-xs text-slate-600 font-semibold mr-1">
+                      已选{' '}
+                      <strong className="text-[#0284C7] font-mono">
+                        {
+                          filteredUniversitySubmissions.filter((s) =>
+                            selectedSecSubmissionIds.includes(s.id)
+                          ).length
+                        }
+                      </strong>{' '}
+                      所提报高校
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    disabled={
+                      !isSecretariatStageOpen ||
+                      filteredUniversitySubmissions.filter((s) =>
+                        selectedSecSubmissionIds.includes(s.id)
+                      ).length === 0
+                    }
+                    onClick={() => {
+                      const selectedSubs = filteredUniversitySubmissions.filter((s) =>
+                        selectedSecSubmissionIds.includes(s.id)
+                      );
+                      if (selectedSubs.length === 0) return;
+                      setSecBatchRejectReason('');
+                      setSecBatchAuditError(null);
+                      setSecBatchAuditModal({
+                        submissions: selectedSubs,
+                        decision: 'approve',
+                      });
+                    }}
+                    className="px-4 py-2 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span>
+                      批量审核 (
+                      {
+                        filteredUniversitySubmissions.filter((s) =>
+                          selectedSecSubmissionIds.includes(s.id)
+                        ).length
+                      }
+                      ){!isSecretariatStageOpen ? ' [阶段已关闭]' : ''}
+                    </span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => {
                       setSecFilterStatus('all');
                       setSecFilterKeyword('');
+                      setSelectedSecSubmissionIds([]);
                     }}
                     className="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
                   >
@@ -4584,7 +4657,30 @@ export const AdminRegistrationManagement: React.FC<AdminRegistrationManagementPr
                 <table className="w-full text-left border-collapse">
                   <thead>
                     <tr className="bg-slate-50 border-b border-slate-200 text-xs font-bold text-slate-600">
-                      <th className="py-3.5 px-5 whitespace-nowrap">提报高校</th>
+                      <th className="py-3.5 px-4 w-10">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const visibleIds = filteredUniversitySubmissions.map((s) => s.id);
+                            const allSelected =
+                              visibleIds.length > 0 &&
+                              visibleIds.every((id) => selectedSecSubmissionIds.includes(id));
+                            setSelectedSecSubmissionIds(allSelected ? [] : visibleIds);
+                          }}
+                          className="text-slate-500 hover:text-[#0284C7] cursor-pointer flex items-center"
+                          title="全选 / 取消全选"
+                        >
+                          {filteredUniversitySubmissions.length > 0 &&
+                          filteredUniversitySubmissions.every((s) =>
+                            selectedSecSubmissionIds.includes(s.id)
+                          ) ? (
+                            <CheckSquare className="w-4 h-4 text-[#0284C7]" />
+                          ) : (
+                            <Square className="w-4 h-4" />
+                          )}
+                        </button>
+                      </th>
+                      <th className="py-3.5 px-4 whitespace-nowrap">提报高校</th>
                       <th className="py-3.5 px-4 whitespace-nowrap">提报队伍数量</th>
                       <th className="py-3.5 px-4 whitespace-nowrap">提报时间</th>
                       <th className="py-3.5 px-4 whitespace-nowrap">提报人</th>
@@ -4595,7 +4691,7 @@ export const AdminRegistrationManagement: React.FC<AdminRegistrationManagementPr
                   <tbody className="divide-y divide-slate-100 text-xs bg-white">
                     {filteredUniversitySubmissions.length === 0 ? (
                       <tr>
-                        <td colSpan={6} className="py-12 text-center text-slate-400">
+                        <td colSpan={7} className="py-12 text-center text-slate-400">
                           当前暂无高校提报的晋级名单数据
                         </td>
                       </tr>
@@ -4604,11 +4700,36 @@ export const AdminRegistrationManagement: React.FC<AdminRegistrationManagementPr
                         const subTeams = sub.teamIds
                           .map((id) => captainTeams.find((t) => t.id === id))
                           .filter((t): t is CaptainTeamRecord => Boolean(t));
+                        const isChecked = selectedSecSubmissionIds.includes(sub.id);
 
                         return (
-                          <tr key={sub.id} className="hover:bg-sky-50/40 transition-colors">
+                          <tr
+                            key={sub.id}
+                            className={`hover:bg-sky-50/40 transition-colors ${
+                              isChecked ? 'bg-sky-50/50' : ''
+                            }`}
+                          >
+                            <td className="py-4 px-4 align-middle">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setSelectedSecSubmissionIds((prev) =>
+                                    prev.includes(sub.id)
+                                      ? prev.filter((id) => id !== sub.id)
+                                      : [...prev, sub.id]
+                                  )
+                                }
+                                className="text-slate-400 hover:text-[#0284C7] cursor-pointer flex items-center"
+                              >
+                                {isChecked ? (
+                                  <CheckSquare className="w-4 h-4 text-[#0284C7]" />
+                                ) : (
+                                  <Square className="w-4 h-4" />
+                                )}
+                              </button>
+                            </td>
                             {/* 提报高校（仅展示学校名称） */}
-                            <td className="py-4 px-5 align-middle whitespace-nowrap font-extrabold text-slate-900">
+                            <td className="py-4 px-4 align-middle whitespace-nowrap font-extrabold text-slate-900">
                               {sub.university}
                             </td>
 
@@ -4660,7 +4781,7 @@ export const AdminRegistrationManagement: React.FC<AdminRegistrationManagementPr
                                     setSecBatchRejectReason('');
                                     setSecBatchAuditError(null);
                                     setSecBatchAuditModal({
-                                      submission: sub,
+                                      submissions: [sub],
                                       decision: 'approve',
                                     });
                                   }}
@@ -4675,7 +4796,7 @@ export const AdminRegistrationManagement: React.FC<AdminRegistrationManagementPr
                                     setSecBatchRejectReason(sub.rejectReason || '');
                                     setSecBatchAuditError(null);
                                     setSecBatchAuditModal({
-                                      submission: sub,
+                                      submissions: [sub],
                                       decision: 'reject',
                                     });
                                   }}
@@ -5543,7 +5664,7 @@ export const AdminRegistrationManagement: React.FC<AdminRegistrationManagementPr
                       );
                       setSecBatchAuditError(null);
                       setSecBatchAuditModal({
-                        submission: activeUniversitySubmissionDetail,
+                        submissions: [activeUniversitySubmissionDetail],
                         decision: 'reject',
                       });
                     }}
@@ -5557,7 +5678,7 @@ export const AdminRegistrationManagement: React.FC<AdminRegistrationManagementPr
                       setSecBatchRejectReason('');
                       setSecBatchAuditError(null);
                       setSecBatchAuditModal({
-                        submission: activeUniversitySubmissionDetail,
+                        submissions: [activeUniversitySubmissionDetail],
                         decision: 'approve',
                       });
                     }}
@@ -5788,20 +5909,27 @@ export const AdminRegistrationManagement: React.FC<AdminRegistrationManagementPr
           })()}
 
         {/* ===================================================================
-            弹窗 G：秘书处按“高校维度”审核通过 / 驳回确认弹窗
+            弹窗 G：秘书处按“高校维度”审核通过 / 驳回确认弹窗（支持单批与多高校批量审核）
            =================================================================== */}
-        {secBatchAuditModal && (
+        {secBatchAuditModal && (() => {
+          const subs = secBatchAuditModal.submissions;
+          const isMulti = subs.length > 1;
+          const totalTeamCount = subs.reduce((sum, s) => sum + s.teamIds.length, 0);
+          const univTitle = isMulti
+            ? `${subs.length} 所高校（${subs.map((s) => s.university).join('、')}）`
+            : `【${subs[0]?.university}】`;
+          return (
           <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
             <div className="bg-white rounded-2xl border border-slate-200 max-w-lg w-full overflow-hidden shadow-2xl">
-              <div className="px-6 py-4 bg-slate-50 border-b border-slate-200 text-slate-900 font-extrabold text-sm flex items-center justify-between">
-                <span>
-                  秘书处审核 —— 【{secBatchAuditModal.submission.university}】晋级名单（共{' '}
-                  {secBatchAuditModal.submission.teamIds.length} 支队伍）
+              <div className="px-6 py-4 bg-slate-50 border-b border-slate-200 text-slate-900 font-extrabold text-sm flex items-center justify-between gap-2">
+                <span className="truncate">
+                  秘书处{isMulti ? '批量' : ''}审核 —— {univTitle}晋级名单（共{' '}
+                  {totalTeamCount} 支队伍）
                 </span>
                 <button
                   type="button"
                   onClick={() => setSecBatchAuditModal(null)}
-                  className="text-slate-400 hover:text-slate-700 cursor-pointer"
+                  className="text-slate-400 hover:text-slate-700 cursor-pointer shrink-0"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -5827,7 +5955,7 @@ export const AdminRegistrationManagement: React.FC<AdminRegistrationManagementPr
                     }`}
                   >
                     <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                    <span>审核通过整批名单</span>
+                    <span>{isMulti ? '批量通过所选名单' : '审核通过整批名单'}</span>
                   </button>
                   <button
                     type="button"
@@ -5841,24 +5969,22 @@ export const AdminRegistrationManagement: React.FC<AdminRegistrationManagementPr
                     }`}
                   >
                     <XCircle className="w-4 h-4 text-red-600" />
-                    <span>驳回高校重报</span>
+                    <span>{isMulti ? '批量驳回重报' : '驳回高校重报'}</span>
                   </button>
                 </div>
 
                 {secBatchAuditModal.decision === 'approve' ? (
                   <div className="p-4 rounded-xl bg-emerald-50/80 border border-emerald-200 text-xs text-emerald-900 leading-relaxed">
-                    <strong>秘书处审核通过后：</strong>【
-                    {secBatchAuditModal.submission.university}】提报的{' '}
-                    {secBatchAuditModal.submission.teamIds.length} 支队伍将正式变为
+                    <strong>秘书处审核通过后：</strong>
+                    {univTitle}提报的 {totalTeamCount} 支队伍将正式变为
                     <strong>“报名成功（已晋级）”</strong>，自动进入{' '}
                     <strong>【最终参赛队伍清单】</strong>，同时前台个人中心【我的竞赛】同步展示！
                   </div>
                 ) : (
                   <div className="space-y-3">
                     <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 leading-relaxed">
-                      <strong>打回高校管理员重报机制：</strong>驳回后将直接退回给【
-                      {secBatchAuditModal.submission.university}
-                      】高校管理员重新调整排名或补充校赛证明材料（前台队长无需也不可自行修改队伍信息）。
+                      <strong>打回高校管理员重报机制：</strong>驳回后将直接退回给
+                      {univTitle}高校管理员重新调整排名或补充校赛证明材料（前台队长无需也不可自行修改队伍信息）。
                     </div>
                     <label className="block text-xs font-bold text-slate-700">
                       填写驳回原因 <span className="text-red-500">*（必填）</span>
@@ -5913,7 +6039,8 @@ export const AdminRegistrationManagement: React.FC<AdminRegistrationManagementPr
               </div>
             </div>
           </div>
-        )}
+          );
+        })()}
 
         {/* ===================================================================
             弹窗 H：校赛成绩单/证明材料在线预览与下载弹窗

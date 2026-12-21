@@ -90,6 +90,8 @@ export type MessageRolePerspective =
   | '指导教师视角'
   | '队员/指导教师视角'
   | '高校管理员视角'
+  | '高校专家视角'
+  | '大赛专家视角'
   | '秘书处视角'
   | '全角色通用';
 
@@ -935,18 +937,852 @@ export const INITIAL_PLATFORM_MESSAGES: PlatformMessageItem[] = [
     iconStyle: 'warning',
     actionType: 'none',
   },
+
+  // =========================================================================
+  // 六、作品赛全场景消息示例（格式与防护赛同类型通知保持严格一致）
+  //     覆盖：队长视角 / 队员视角 / 指导教师视角 / 高校管理员视角 /
+  //           高校专家视角 / 大赛专家视角 / 证书发放与系统公告
+  // =========================================================================
+  // ---------- 6.1 队长视角（作品赛） ----------
+  {
+    id: 'msg-wrk-cap-member-accept',
+    title: '周思语 已同意加入队伍',
+    shortTitle: '周思语已同意加入队伍',
+    desc: '受邀队员【周思语】已确认加入您的作品赛队伍【北航灵盾智护创新队】（作品：《LLM-GuardMesh：面向多智能体协同系统的轻量化内生安全围栏与越狱阻断平台》），当前队内成员确认进度已更新。',
+    time: '12分钟前',
+    unread: true,
+    category: 'invite',
+    rolePerspective: '队长视角',
+    scenarioType: 'member_feedback',
+    messageTypeLabel: '成员反馈',
+    iconStyle: 'avatar',
+    senderName: '周思语',
+    senderAvatarUrl:
+      'https://images.unsplash.com/photo-1494790108377-be9c29b29330?auto=format&fit=crop&w=160&q=80',
+    actionType: 'view_detail',
+  },
+  {
+    id: 'msg-wrk-cap-member-reject',
+    title: '许铭泽 已拒绝加入队伍',
+    shortTitle: '许铭泽已拒绝加入队伍',
+    desc: '受邀队员【许铭泽】拒绝了加入您的作品赛队伍【北航极光鉴伪实验室】（拒绝原因：近期需集中推进实验室横向项目结题，无法保证作品研发投入时间），您可前往队伍管理页移除该记录并继续邀请其他同学替换。',
+    time: '26分钟前',
+    unread: false,
+    category: 'invite',
+    rolePerspective: '队长视角',
+    scenarioType: 'member_feedback',
+    messageTypeLabel: '成员反馈',
+    iconStyle: 'avatar',
+    senderName: '许铭泽',
+    senderAvatarUrl:
+      'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=160&q=80',
+    actionType: 'view_detail',
+  },
+  {
+    id: 'msg-wrk-cap-advisor-accept',
+    title: '王立新 教授 已同意担任指导教师',
+    shortTitle: '王立新教授已同意加入',
+    desc: '受邀指导教师【王立新 教授】已确认加入您的作品赛队伍【北航灵盾智护创新队】担任指导教师。',
+    time: '40分钟前',
+    unread: false,
+    category: 'invite',
+    rolePerspective: '队长视角',
+    scenarioType: 'member_feedback',
+    messageTypeLabel: '成员反馈',
+    iconStyle: 'avatar',
+    senderName: '王立新',
+    senderAvatarUrl:
+      'https://images.unsplash.com/photo-1560250097-0b93528c311a?auto=format&fit=crop&w=160&q=80',
+    actionType: 'view_detail',
+  },
+  {
+    id: 'msg-wrk-cap-advisor-reject',
+    title: '刘文静 副教授 已拒绝指导邀请',
+    shortTitle: '刘文静副教授已拒绝指导邀请',
+    desc: '受邀指导教师【刘文静 副教授】拒绝了加入您的作品赛队伍【北航知微RAG防线队】担任指导教师（拒绝原因：本年度作品赛指导名额已满），您可前往队伍管理页重新邀请本校其他已认证教师。',
+    time: '55分钟前',
+    unread: false,
+    category: 'invite',
+    rolePerspective: '队长视角',
+    scenarioType: 'member_feedback',
+    messageTypeLabel: '成员反馈',
+    iconStyle: 'avatar',
+    senderName: '刘文静',
+    senderAvatarUrl:
+      'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?auto=format&fit=crop&w=160&q=80',
+    actionType: 'view_detail',
+  },
+  {
+    id: 'msg-wrk-cap-submitted',
+    title: '作品与报名已正式提交高校资格审核',
+    shortTitle: '作品已提交高校资格审核',
+    desc: '您的作品赛队伍【北航星核Rust安全组】及作品《RustTEE-Micro：基于 Rust 的轻量级可信执行环境隔离微内核框架》（提交编号：WRK-SUB-20261028-0018）已正式提交报名，当前报名状态更新为【已提交】，请等待本校高校管理员进行【高校资格审核】，审核期间作品信息与附件已锁定。',
+    time: '1小时15分钟前',
+    unread: false,
+    category: 'review',
+    rolePerspective: '队长视角',
+    scenarioType: 'review_progress',
+    messageTypeLabel: '提审通知',
+    iconStyle: 'info',
+    actionType: 'view_detail',
+  },
+  {
+    id: 'msg-wrk-cap-school-reject',
+    title: '高校资格审核已驳回，请修改',
+    shortTitle: '您的作品被高校审核驳回',
+    desc: '您的作品赛队伍【北航深眸语音鉴伪小组】在【高校资格审核】中未通过（当前报名状态：已驳回），驳回原因：技术方案文档缺少系统架构图与核心创新点对比说明，且演示视频中未完整展示端侧推理延迟实测数据。系统已为您解锁作品与附件编辑权限，请修改后重新提交审核。',
+    time: '1小时35分钟前',
+    unread: true,
+    category: 'review',
+    rolePerspective: '队长视角',
+    scenarioType: 'review_rejected',
+    messageTypeLabel: '高校审核驳回',
+    iconStyle: 'error',
+    actionType: 'go_modify',
+  },
+  {
+    id: 'msg-wrk-cap-school-pass',
+    title: '高校资格审核已通过',
+    shortTitle: '作品已通过高校资格审核',
+    desc: '您的队伍【北航灵盾智护创新队】已通过【高校资格审核】，当前报名状态更新为【校内评审中】。待本校校内评审结束后，将由高校管理员将推荐晋级初赛名单上报至秘书处。',
+    time: '2小时05分钟前',
+    unread: false,
+    category: 'review',
+    rolePerspective: '队长视角',
+    scenarioType: 'review_progress',
+    messageTypeLabel: '高校审核通过',
+    iconStyle: 'info',
+    actionType: 'view_detail',
+  },
+  {
+    id: 'msg-wrk-cap-promoted-prelim',
+    title: '高校已申报推荐晋级初赛名单（待秘书处初审）',
+    shortTitle: '作品已获高校推荐晋级初赛',
+    desc: '恭喜！本校高校管理员已将您的作品赛队伍【北航灵盾智护创新队】（作品：《LLM-GuardMesh》）列入校内推荐晋级初赛名单并上报至大赛秘书处，当前报名状态更新为【待秘书处初审】。',
+    time: '2小时40分钟前',
+    unread: false,
+    category: 'review',
+    rolePerspective: '队长视角',
+    scenarioType: 'review_progress',
+    messageTypeLabel: '晋级提报通知',
+    iconStyle: 'info',
+    actionType: 'view_detail',
+  },
+  {
+    id: 'msg-wrk-cap-school-not-advanced',
+    title: '校内选拔结果通知（未晋级初赛）',
+    shortTitle: '作品止步校内选拔评审',
+    desc: '贵校管理员已完成【2026“XX杯”开源操作系统内核与机密计算作品赛】本校推荐晋级初赛名单申报，您的队伍【北航知微RAG防线队】未在本次推荐晋级名单内，当前报名状态更新为【未晋级初赛】。感谢您的参与！',
+    time: '3小时10分钟前',
+    unread: false,
+    category: 'review',
+    rolePerspective: '队长视角',
+    scenarioType: 'review_progress',
+    messageTypeLabel: '校赛结果通知',
+    iconStyle: 'warning',
+    actionType: 'view_detail',
+  },
+  {
+    id: 'msg-wrk-cap-sec-reject',
+    title: '所在高校晋级初赛名单待补充材料重报',
+    shortTitle: '本校初赛推荐名单待重报',
+    desc: '您的作品赛队伍【北航极光鉴伪实验室】所属高校的推荐晋级初赛申报单被大赛秘书处退回补充证明材料，正等待本校高校管理员重新核验并再次提报，队长无需修改队伍与作品信息。',
+    time: '3小时45分钟前',
+    unread: false,
+    category: 'review',
+    rolePerspective: '队长视角',
+    scenarioType: 'review_progress',
+    messageTypeLabel: '复核进度提醒',
+    iconStyle: 'warning',
+    actionType: 'view_detail',
+  },
+  {
+    id: 'msg-wrk-cap-sec-pass',
+    title: '秘书处初审已通过，进入初赛评审',
+    shortTitle: '作品已进入全国初赛评审',
+    desc: '恭喜！您的作品赛队伍【北航灵盾智护创新队】已通过大赛秘书处晋级名单初审，当前报名状态更新为【初赛评审中】，作品已进入全国初赛专家评审池，请静候总决赛晋级名单公布。',
+    time: '4小时15分钟前',
+    unread: false,
+    category: 'review',
+    rolePerspective: '队长视角',
+    scenarioType: 'review_progress',
+    messageTypeLabel: '初审通过通知',
+    iconStyle: 'info',
+    actionType: 'view_detail',
+  },
+  {
+    id: 'msg-wrk-cap-final-advanced',
+    title: '恭喜！作品通过全国初赛，已晋级决赛',
+    shortTitle: '恭喜！作品已晋级全国决赛',
+    desc: '您的作品赛队伍【北航灵盾智护创新队】（作品：《LLM-GuardMesh》）已通过全国初赛专家评审，当前报名状态正式更新为【已晋级决赛】，已同步载入【我的竞赛】与最终决赛名单。您可在决赛作品修改截止时间（2026-11-30 23:59:59）前按需微调补充材料。',
+    time: '4小时50分钟前',
+    unread: true,
+    category: 'review',
+    rolePerspective: '队长视角',
+    scenarioType: 'registration_success',
+    messageTypeLabel: '晋级决赛',
+    iconStyle: 'success',
+    actionType: 'view_detail',
+  },
+  {
+    id: 'msg-wrk-cap-final-not-advanced',
+    title: '全国初赛结果通知（止步初赛）',
+    shortTitle: '作品止步全国初赛',
+    desc: '大赛秘书处已完成【2026“XX杯”车联网与工业互联网内生安全创新作品赛】全国初赛评审与决赛晋级名单公布，您的作品【北航车控总线认证小组】未入选全国总决赛，当前报名状态更新为【止步初赛】。感谢您的精彩参与！',
+    time: '5小时20分钟前',
+    unread: false,
+    category: 'review',
+    rolePerspective: '队长视角',
+    scenarioType: 'review_progress',
+    messageTypeLabel: '初赛结果通知',
+    iconStyle: 'warning',
+    actionType: 'view_detail',
+  },
+  {
+    id: 'msg-wrk-cap-cert-issued',
+    title: '【获奖证书发放通知】北航灵盾智护创新队《作品赛一等奖》证书已发放',
+    shortTitle: '作品赛一等奖证书已发放',
+    desc: '您的证书（编号：CCB-2026-WRK-000101，奖项：作品赛一等奖）已通过「站内通知」发送，请前往首页【获奖证书查询】专区输入证书编号与获奖对象名称查验。',
+    time: '6小时前',
+    unread: false,
+    category: 'system',
+    rolePerspective: '队长视角',
+    scenarioType: 'cert_result',
+    messageTypeLabel: '证书发放通知',
+    iconStyle: 'success',
+    actionType: 'none',
+  },
+
+  // ---------- 6.2 参赛队员视角（作品赛） ----------
+  {
+    id: 'msg-wrk-mem-invite',
+    title: '陈嘉伟 邀请您加入作品赛队伍',
+    shortTitle: '陈嘉伟邀请您加入作品赛队伍',
+    desc: '邀请您加入【2026“XX杯”云原生零信任与软件供应链治理作品赛】的【北航供应链可信卫士队】担任【参赛队员】。',
+    time: '18分钟前',
+    unread: true,
+    category: 'invite',
+    rolePerspective: '队员视角',
+    scenarioType: 'team_invite',
+    messageTypeLabel: '入队邀请',
+    iconStyle: 'avatar',
+    senderName: '陈嘉伟',
+    senderAvatarUrl:
+      'https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?auto=format&fit=crop&w=160&q=80',
+    actionType: 'invite_actions',
+    inviteStatus: 'pending',
+  },
+  {
+    id: 'msg-wrk-mem-urge',
+    title: '队长 陈嘉伟 提醒您尽快确认作品赛入队邀请',
+    shortTitle: '陈嘉伟催促确认作品赛邀请',
+    desc: '【北航供应链可信卫士队】队长【陈嘉伟】发来催办提醒：作品附件已整理完毕，即将提交【2026“XX杯”云原生零信任与软件供应链治理作品赛】高校资格审核，请您尽快前往【我的报名 -> 作品赛 -> 我参与的】处理入队邀请。',
+    time: '45分钟前',
+    unread: true,
+    category: 'invite',
+    rolePerspective: '队员视角',
+    scenarioType: 'team_invite',
+    messageTypeLabel: '入队邀请',
+    iconStyle: 'avatar',
+    senderName: '陈嘉伟',
+    senderAvatarUrl:
+      'https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?auto=format&fit=crop&w=160&q=80',
+    actionType: 'invite_actions',
+    inviteStatus: 'pending',
+  },
+  {
+    id: 'msg-wrk-mem-removed',
+    title: '移出队伍通知',
+    shortTitle: '您已被移出作品赛队伍',
+    desc: '您已被队长【郑宇豪】移出作品赛队伍【北航内核可信验证组】，如有疑问可联系队长沟通或加入其他参赛队伍。',
+    time: '昨天 18:10',
+    unread: false,
+    category: 'invite',
+    rolePerspective: '队员视角',
+    scenarioType: 'removed_from_team',
+    messageTypeLabel: '被移出队伍',
+    iconStyle: 'warning',
+    actionType: 'view_detail',
+  },
+  {
+    id: 'msg-wrk-mem-disbanded',
+    title: '所在队伍已解散通知',
+    shortTitle: '所在作品赛队伍已解散',
+    desc: '您受邀参与的作品赛【2026“XX杯”开源操作系统内核与机密计算作品赛】队伍【北航轻量TEE实验组】已被队长【宋晨】解散，相关组队邀请与作品报名已终止，对应的报名数据已从【我的报名】中删除。',
+    time: '昨天 17:20',
+    unread: false,
+    category: 'invite',
+    rolePerspective: '队员视角',
+    scenarioType: 'team_status_change',
+    messageTypeLabel: '队伍解散通知',
+    iconStyle: 'warning',
+    actionType: 'view_detail',
+  },
+  {
+    id: 'msg-wrk-mem-submitted',
+    title: '所在队伍已提交高校资格审核',
+    shortTitle: '所在作品已提交高校审核',
+    desc: '您作为参赛队员加入的作品赛队伍【北航星核Rust安全组】及作品《RustTEE-Micro》已由队长正式提交报名，当前状态已更新为【已提交（待高校审核）】，作品信息与附件已锁定。',
+    time: '昨天 16:30',
+    unread: false,
+    category: 'review',
+    rolePerspective: '队员视角',
+    scenarioType: 'team_status_change',
+    messageTypeLabel: '队伍状态提醒',
+    iconStyle: 'info',
+    actionType: 'view_detail',
+  },
+  {
+    id: 'msg-wrk-mem-school-reject',
+    title: '所在队伍高校资格审核已驳回',
+    shortTitle: '所在作品被高校审核驳回',
+    desc: '您作为参赛队员加入的作品赛队伍【北航深眸语音鉴伪小组】在【高校资格审核】中未通过，当前状态更新为【已驳回】（原因：技术方案文档缺少系统架构图，演示视频缺少端侧实测数据）。请等待队长修改补充后重新提交审核。',
+    time: '昨天 14:55',
+    unread: false,
+    category: 'review',
+    rolePerspective: '队员视角',
+    scenarioType: 'team_status_change',
+    messageTypeLabel: '高校审核驳回',
+    iconStyle: 'error',
+    actionType: 'view_detail',
+  },
+  {
+    id: 'msg-wrk-mem-school-pass',
+    title: '所在队伍已通过高校资格审核',
+    shortTitle: '所在作品已通过高校审核',
+    desc: '您的队伍【北航灵盾智护创新队】已通过【高校资格审核】，当前报名状态更新为【校内评审中】。待本校校内评审结束后，将由高校管理员将推荐晋级初赛名单上报至秘书处。',
+    time: '昨天 12:15',
+    unread: false,
+    category: 'review',
+    rolePerspective: '队员视角',
+    scenarioType: 'team_status_change',
+    messageTypeLabel: '高校审核通过',
+    iconStyle: 'info',
+    actionType: 'view_detail',
+  },
+  {
+    id: 'msg-wrk-mem-promoted-prelim',
+    title: '所在队伍已获高校推荐晋级初赛（待秘书处初审）',
+    shortTitle: '所在作品已获推荐晋级初赛',
+    desc: '恭喜！您作为参赛队员加入的作品赛队伍【北航灵盾智护创新队】已入围本校推荐晋级初赛名单并上报至大赛秘书处，当前状态更新为【待秘书处初审】。',
+    time: '昨天 10:05',
+    unread: false,
+    category: 'review',
+    rolePerspective: '队员视角',
+    scenarioType: 'team_status_change',
+    messageTypeLabel: '晋级提报通知',
+    iconStyle: 'info',
+    actionType: 'view_detail',
+  },
+  {
+    id: 'msg-wrk-mem-school-not-advanced',
+    title: '所在队伍校内选拔结果通知（未晋级初赛）',
+    shortTitle: '所在作品止步校内选拔',
+    desc: '贵校管理员已完成本校作品赛推荐晋级初赛名单申报，您作为参赛队员参与的队伍【北航知微RAG防线队】未在本次推荐晋级名单内，当前状态更新为【未晋级初赛】。感谢您的参与！',
+    time: '2天前',
+    unread: false,
+    category: 'review',
+    rolePerspective: '队员视角',
+    scenarioType: 'team_status_change',
+    messageTypeLabel: '校赛结果通知',
+    iconStyle: 'warning',
+    actionType: 'view_detail',
+  },
+  {
+    id: 'msg-wrk-mem-sec-reject',
+    title: '所在队伍晋级初赛名单待高校补充重报',
+    shortTitle: '所在作品初赛名单待重报',
+    desc: '您作为参赛队员加入的作品赛队伍【北航极光鉴伪实验室】所属高校的推荐晋级初赛申报单被大赛秘书处退回补充盖章材料，正等待本校高校管理员重新上传提报。',
+    time: '2天前',
+    unread: false,
+    category: 'review',
+    rolePerspective: '队员视角',
+    scenarioType: 'team_status_change',
+    messageTypeLabel: '复核进度提醒',
+    iconStyle: 'warning',
+    actionType: 'view_detail',
+  },
+  {
+    id: 'msg-wrk-mem-sec-pass',
+    title: '所在队伍通过秘书处初审，进入初赛评审',
+    shortTitle: '所在作品进入全国初赛评审',
+    desc: '恭喜！您作为参赛队员加入的作品赛队伍【北航灵盾智护创新队】已通过大赛秘书处初审，当前状态更新为【初赛评审中】，正由全国初赛评审专家进行盲评打分。',
+    time: '2天前',
+    unread: false,
+    category: 'review',
+    rolePerspective: '队员视角',
+    scenarioType: 'team_status_change',
+    messageTypeLabel: '初审通过通知',
+    iconStyle: 'info',
+    actionType: 'view_detail',
+  },
+  {
+    id: 'msg-wrk-mem-final-advanced',
+    title: '恭喜！所在队伍通过初赛，已晋级决赛',
+    shortTitle: '所在作品已晋级全国决赛',
+    desc: '恭喜！您作为参赛队员参与的作品赛队伍【北航灵盾智护创新队】（作品：《LLM-GuardMesh》）已通过全国初赛评审，当前状态正式更新为【已晋级决赛】，已同步载入您的【我的竞赛】参赛档案！',
+    time: '2天前',
+    unread: false,
+    category: 'review',
+    rolePerspective: '队员视角',
+    scenarioType: 'team_status_change',
+    messageTypeLabel: '晋级决赛',
+    iconStyle: 'success',
+    actionType: 'view_detail',
+  },
+  {
+    id: 'msg-wrk-mem-final-not-advanced',
+    title: '所在队伍全国初赛结果通知（止步初赛）',
+    shortTitle: '所在作品止步全国初赛',
+    desc: '大赛秘书处已完成全国初赛评审与决赛晋级名单公布，您作为参赛队员参与的作品赛队伍【北航车控总线认证小组】未入选全国总决赛，当前状态更新为【止步初赛】。感谢您的参与！',
+    time: '3天前',
+    unread: false,
+    category: 'review',
+    rolePerspective: '队员视角',
+    scenarioType: 'team_status_change',
+    messageTypeLabel: '初赛结果通知',
+    iconStyle: 'warning',
+    actionType: 'view_detail',
+  },
+
+  // ---------- 6.3 指导教师视角（作品赛） ----------
+  {
+    id: 'msg-wrk-tea-invite',
+    title: '吴晨曦 邀请您担任作品赛指导教师',
+    shortTitle: '吴晨曦邀请您指导作品赛',
+    desc: '邀请您加入【2026“XX杯”开源操作系统内核与机密计算作品赛】的【北航内核可信防线队】担任【指导教师】。',
+    time: '32分钟前',
+    unread: true,
+    category: 'invite',
+    rolePerspective: '指导教师视角',
+    scenarioType: 'team_invite',
+    messageTypeLabel: '入队邀请',
+    iconStyle: 'avatar',
+    senderName: '吴晨曦',
+    senderAvatarUrl:
+      'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=160&q=80',
+    actionType: 'invite_actions',
+    inviteStatus: 'pending',
+  },
+  {
+    id: 'msg-wrk-tea-urge',
+    title: '队长 吴晨曦 提醒您尽快确认作品赛指导邀请',
+    shortTitle: '队长催促确认作品赛指导',
+    desc: '【北航内核可信防线队】队长【吴晨曦】发来催办提醒：战队成员与作品附件均已确认完毕，请您尽快前往【我的报名 -> 作品赛 -> 我参与的】处理指导教师入队邀请。',
+    time: '1小时05分钟前',
+    unread: false,
+    category: 'invite',
+    rolePerspective: '指导教师视角',
+    scenarioType: 'team_invite',
+    messageTypeLabel: '入队邀请',
+    iconStyle: 'avatar',
+    senderName: '吴晨曦',
+    senderAvatarUrl:
+      'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=160&q=80',
+    actionType: 'invite_actions',
+    inviteStatus: 'pending',
+  },
+  {
+    id: 'msg-wrk-tea-removed',
+    title: '指导队伍变动通知',
+    shortTitle: '指导队伍变动通知',
+    desc: '由于作品赛队伍【北航工控异常检测小组】调整命题方向与技术路线，队长【曹宇轩】已将您移出该队指导教师名单。',
+    time: '昨天 17:10',
+    unread: false,
+    category: 'invite',
+    rolePerspective: '指导教师视角',
+    scenarioType: 'removed_from_team',
+    messageTypeLabel: '指导变动通知',
+    iconStyle: 'warning',
+    actionType: 'view_detail',
+  },
+  {
+    id: 'msg-wrk-tea-disbanded',
+    title: '所指导队伍已解散通知',
+    shortTitle: '所指导作品赛队伍已解散',
+    desc: '您受邀担任指导教师的作品赛【2026“XX杯”开源操作系统内核与机密计算作品赛】队伍【北航轻量TEE实验组】已被队长【宋晨】解散，对应的报名数据已从【我的报名】中删除。',
+    time: '昨天 17:20',
+    unread: false,
+    category: 'invite',
+    rolePerspective: '指导教师视角',
+    scenarioType: 'team_status_change',
+    messageTypeLabel: '队伍解散通知',
+    iconStyle: 'warning',
+    actionType: 'view_detail',
+  },
+  {
+    id: 'msg-wrk-tea-submitted',
+    title: '所指导队伍已提交高校资格审核',
+    shortTitle: '所指导作品已提交高校审核',
+    desc: '您担任指导教师的作品赛队伍【北航星核Rust安全组】及作品《RustTEE-Micro》已正式提交报名申请，当前状态已更新为【已提交（待高校审核）】。',
+    time: '昨天 16:35',
+    unread: false,
+    category: 'review',
+    rolePerspective: '指导教师视角',
+    scenarioType: 'team_status_change',
+    messageTypeLabel: '队伍状态提醒',
+    iconStyle: 'info',
+    actionType: 'view_detail',
+  },
+  {
+    id: 'msg-wrk-tea-school-reject',
+    title: '所指导队伍高校资格审核已驳回',
+    shortTitle: '所指导作品被高校审核驳回',
+    desc: '您担任指导教师的作品赛队伍【北航深眸语音鉴伪小组】在【高校资格审核】中未通过，当前状态更新为【已驳回】（原因：技术方案文档缺少系统架构图与实测指标说明），正等待队长修改后重新提交。',
+    time: '昨天 15:00',
+    unread: false,
+    category: 'review',
+    rolePerspective: '指导教师视角',
+    scenarioType: 'team_status_change',
+    messageTypeLabel: '高校审核驳回',
+    iconStyle: 'error',
+    actionType: 'view_detail',
+  },
+  {
+    id: 'msg-wrk-tea-school-pass',
+    title: '所指导队伍已通过高校资格审核',
+    shortTitle: '所指导作品已通过高校审核',
+    desc: '您的队伍【北航灵盾智护创新队】已通过【高校资格审核】，当前报名状态更新为【校内评审中】。待本校校内评审结束后，将由高校管理员将推荐晋级初赛名单上报至秘书处。',
+    time: '昨天 12:20',
+    unread: false,
+    category: 'review',
+    rolePerspective: '指导教师视角',
+    scenarioType: 'team_status_change',
+    messageTypeLabel: '高校审核通过',
+    iconStyle: 'info',
+    actionType: 'view_detail',
+  },
+  {
+    id: 'msg-wrk-tea-promoted-prelim',
+    title: '所指导队伍已获高校推荐晋级初赛（待秘书处初审）',
+    shortTitle: '所指导作品获推荐晋级初赛',
+    desc: '恭喜！您担任指导教师的作品赛队伍【北航灵盾智护创新队】已入围本校推荐晋级初赛名单并上报至大赛秘书处，当前状态更新为【待秘书处初审】。',
+    time: '昨天 10:15',
+    unread: false,
+    category: 'review',
+    rolePerspective: '指导教师视角',
+    scenarioType: 'team_status_change',
+    messageTypeLabel: '晋级提报通知',
+    iconStyle: 'info',
+    actionType: 'view_detail',
+  },
+  {
+    id: 'msg-wrk-tea-school-not-advanced',
+    title: '所指导队伍校内选拔结果通知（未晋级初赛）',
+    shortTitle: '所指导作品止步校内选拔',
+    desc: '贵校管理员已完成本校作品赛推荐晋级初赛名单申报，您担任指导教师的队伍【北航知微RAG防线队】未在本次推荐晋级名单内，当前状态更新为【未晋级初赛】。感谢您的指导与支持！',
+    time: '2天前',
+    unread: false,
+    category: 'review',
+    rolePerspective: '指导教师视角',
+    scenarioType: 'team_status_change',
+    messageTypeLabel: '校赛结果通知',
+    iconStyle: 'warning',
+    actionType: 'view_detail',
+  },
+  {
+    id: 'msg-wrk-tea-sec-pass',
+    title: '所指导队伍通过秘书处初审，进入初赛评审',
+    shortTitle: '所指导作品进入全国初赛',
+    desc: '恭喜！您担任指导教师的作品赛队伍【北航灵盾智护创新队】已通过大赛秘书处初审，当前状态更新为【初赛评审中】，正进入全国初赛专家评审池。',
+    time: '2天前',
+    unread: false,
+    category: 'review',
+    rolePerspective: '指导教师视角',
+    scenarioType: 'team_status_change',
+    messageTypeLabel: '初审通过通知',
+    iconStyle: 'info',
+    actionType: 'view_detail',
+  },
+  {
+    id: 'msg-wrk-tea-final-advanced',
+    title: '恭喜！所指导队伍通过初赛，已晋级决赛',
+    shortTitle: '所指导作品已晋级全国决赛',
+    desc: '恭喜！您担任指导教师的作品赛队伍【北航灵盾智护创新队】（作品：《LLM-GuardMesh》）已通过全国初赛评审，当前状态正式更新为【已晋级决赛】，已同步载入您的【我的竞赛】指导档案！',
+    time: '2天前',
+    unread: false,
+    category: 'review',
+    rolePerspective: '指导教师视角',
+    scenarioType: 'team_status_change',
+    messageTypeLabel: '晋级决赛',
+    iconStyle: 'success',
+    actionType: 'view_detail',
+  },
+  {
+    id: 'msg-wrk-tea-cert-issued',
+    title: '【获奖证书发放通知】王立新《优秀指导教师奖》证书已发放',
+    shortTitle: '优秀指导教师奖证书已发放',
+    desc: '您的证书（编号：CCB-2026-WRK-000601，奖项：优秀指导教师奖）已通过「站内通知」发送，请前往首页【获奖证书查询】专区输入证书编号与获奖对象名称查验。',
+    time: '3天前',
+    unread: false,
+    category: 'system',
+    rolePerspective: '指导教师视角',
+    scenarioType: 'cert_result',
+    messageTypeLabel: '证书发放通知',
+    iconStyle: 'success',
+    actionType: 'none',
+  },
+
+  // ---------- 6.4 高校管理员视角（作品赛） ----------
+  {
+    id: 'msg-wrk-univ-qual-todo',
+    title: '本校新作品赛队伍待资格审核',
+    shortTitle: '本校有新作品待资格审核',
+    desc: '【北京航空航天大学】有 2 支作品赛队伍（北航星核Rust安全组、北航极光鉴伪实验室）已提交作品与报名申请，请前往后台【报名管理 -> 作品赛报名管理 -> 查看报名 -> 报名资格审核】核验作品合规性与成员资质。',
+    time: '昨天 10:40',
+    unread: true,
+    category: 'review',
+    rolePerspective: '高校管理员视角',
+    scenarioType: 'univ_todo',
+    messageTypeLabel: '资格审核待办',
+    iconStyle: 'info',
+    actionType: 'go_admin',
+  },
+  {
+    id: 'msg-wrk-univ-assign-todo',
+    title: '本校作品赛待分配校内评审专家',
+    shortTitle: '待分配校内评审专家提醒',
+    desc: '【北京航空航天大学】有 4 件作品赛作品已通过【高校资格审核】进入【校内评审中】，当前校内专家进度为【未分配】，请前往后台【校内选拔与申报】完成评审截止时间设置与专家分配。',
+    time: '昨天 09:50',
+    unread: false,
+    category: 'review',
+    rolePerspective: '高校管理员视角',
+    scenarioType: 'univ_todo',
+    messageTypeLabel: '校内评审待办',
+    iconStyle: 'info',
+    actionType: 'go_admin',
+  },
+  {
+    id: 'msg-wrk-univ-sec-reject',
+    title: '本校作品赛晋级初赛名单被秘书处退回，请修改重报',
+    shortTitle: '作品赛初赛名单被退回重报',
+    desc: '大赛秘书处在【晋级名单复核】中退回了贵校申报的作品赛推荐晋级初赛批次，退回原因：推荐汇总表中缺少 1 件命题挑战赛作品方向归属备注，且校赛评审结果说明需补充核对。请前往后台重新修改并提报。',
+    time: '2天前',
+    unread: false,
+    category: 'review',
+    rolePerspective: '高校管理员视角',
+    scenarioType: 'univ_todo',
+    messageTypeLabel: '复核退回重报',
+    iconStyle: 'error',
+    actionType: 'go_admin',
+  },
+  {
+    id: 'msg-wrk-univ-sec-pass',
+    title: '本校作品赛晋级初赛名单已通过秘书处初审',
+    shortTitle: '作品赛初赛名单已复核通过',
+    desc: '贵校申报的【2026“XX杯”开源操作系统内核与机密计算作品赛】推荐晋级初赛名单（共 3 件作品）已通过大赛秘书处复核，相关作品状态已更新为【初赛评审中】并正式进入全国初赛评审池。',
+    time: '2天前',
+    unread: false,
+    category: 'review',
+    rolePerspective: '高校管理员视角',
+    scenarioType: 'univ_todo',
+    messageTypeLabel: '初审通过通知',
+    iconStyle: 'success',
+    actionType: 'go_admin',
+  },
+  {
+    id: 'msg-wrk-univ-channel-open',
+    title: '作品赛高校资格审核与校内评审通道已开启',
+    shortTitle: '作品赛高校审核通道已开启',
+    desc: '【2026“XX杯”开源操作系统内核与机密计算作品赛】的高校资格审核与校内评审申报通道已开启，请及时前往后台【作品赛报名管理】处理本校报名作品。',
+    time: '3天前',
+    unread: false,
+    category: 'system',
+    rolePerspective: '高校管理员视角',
+    scenarioType: 'univ_channel_open',
+    messageTypeLabel: '通道开启',
+    iconStyle: 'info',
+    actionType: 'go_admin',
+  },
+  {
+    id: 'msg-wrk-univ-org-cert',
+    title: '【获奖证书发放通知】北京航空航天大学《优秀组织奖》证书已发放',
+    shortTitle: '优秀组织奖证书已发放',
+    desc: '您的证书（编号：CCB-2026-WRK-000501，奖项：优秀组织奖）已通过「站内通知」发送，请前往首页【获奖证书查询】专区输入证书编号与获奖对象名称查验。',
+    time: '3天前',
+    unread: false,
+    category: 'system',
+    rolePerspective: '高校管理员视角',
+    scenarioType: 'cert_result',
+    messageTypeLabel: '证书发放通知',
+    iconStyle: 'success',
+    actionType: 'none',
+  },
+
+  // ---------- 6.5 高校专家 / 大赛专家视角（作品赛评审任务） ----------
+  {
+    id: 'msg-wrk-school-exp-assign',
+    title: '您有新的作品校内评审任务，请及时处理',
+    shortTitle: '收到新的校内评审任务',
+    desc: '您被分配参与【2026“XX杯”开源操作系统内核与机密计算作品赛】（北京航空航天大学）校内评审，共 4 件待评作品，评审截止时间：2026-11-10 23:59:59，请前往后台【作品评审 -> 校内评审】完成审阅与打分。',
+    time: '35分钟前',
+    unread: true,
+    category: 'review',
+    rolePerspective: '高校专家视角',
+    scenarioType: 'univ_todo',
+    messageTypeLabel: '评审任务待办',
+    iconStyle: 'info',
+    actionType: 'go_admin',
+  },
+  {
+    id: 'msg-wrk-school-exp-deadline',
+    title: '校内评审截止时间临近提醒',
+    shortTitle: '校内评审即将截止',
+    desc: '您在【2026“XX杯”开源操作系统内核与机密计算作品赛】校内评审中尚有 1 件作品待提交正式评分（截止时间：2026-11-10 23:59:59），逾期系统将自动锁定评分入口，请尽快前往后台处理。',
+    time: '1天前',
+    unread: false,
+    category: 'review',
+    rolePerspective: '高校专家视角',
+    scenarioType: 'univ_todo',
+    messageTypeLabel: '评审截止提醒',
+    iconStyle: 'warning',
+    actionType: 'go_admin',
+  },
+  {
+    id: 'msg-wrk-comp-exp-assign',
+    title: '您有新的作品初赛评审任务，请及时处理',
+    shortTitle: '收到新的初赛评审任务',
+    desc: '您被分配参与【2026“XX杯”云原生零信任与软件供应链治理作品赛】全国初赛盲评，共 6 件待评作品（已自动执行同校回避），评审截止时间：2026-11-22 23:59:59，请前往后台【作品评审 -> 初赛评审】完成审阅与打分。',
+    time: '2小时前',
+    unread: true,
+    category: 'review',
+    rolePerspective: '大赛专家视角',
+    scenarioType: 'univ_todo',
+    messageTypeLabel: '评审任务待办',
+    iconStyle: 'info',
+    actionType: 'go_admin',
+  },
+  {
+    id: 'msg-wrk-comp-exp-deadline',
+    title: '全国初赛评审截止时间临近提醒',
+    shortTitle: '初赛评审即将截止',
+    desc: '您在【2026“XX杯”云原生零信任与软件供应链治理作品赛】全国初赛评审中尚有 2 件作品未完成提交（含 1 件已暂存草稿，截止时间：2026-11-22 23:59:59），请尽快登录后台核对并提交正式评分。',
+    time: '2天前',
+    unread: false,
+    category: 'review',
+    rolePerspective: '大赛专家视角',
+    scenarioType: 'univ_todo',
+    messageTypeLabel: '评审截止提醒',
+    iconStyle: 'warning',
+    actionType: 'go_admin',
+  },
+
+  // ---------- 6.6 全角色通用（作品赛系统公告） ----------
+  {
+    id: 'msg-wrk-sys-deadline',
+    title: '作品赛报名与作品提交截止时间临近提醒',
+    shortTitle: '作品赛提交即将截止',
+    desc: '【2026“XX杯”开源操作系统内核与机密计算作品赛】将于 2026-11-18 23:59:59 截止报名与作品提交，请尚处于“草稿/组建中”或“已驳回”状态的作品赛队伍尽快核对 4 类作品附件格式、数量与总大小配额并完成提审。',
+    time: '5天前',
+    unread: false,
+    category: 'system',
+    rolePerspective: '全角色通用',
+    scenarioType: 'review_progress',
+    messageTypeLabel: '系统公告',
+    iconStyle: 'warning',
+    actionType: 'none',
+  },
+  {
+    id: 'msg-wrk-sys-final-modify',
+    title: '晋级决赛作品补充修改窗口提醒',
+    shortTitle: '决赛作品修改截止提醒',
+    desc: '【2026“XX杯”开源操作系统内核与机密计算作品赛】晋级决赛队伍作品修改截止时间为 2026-11-30 23:59:59，逾期系统将自动锁定最终决赛作品附件包与技术文档，不再接受替换。',
+    time: '6天前',
+    unread: false,
+    category: 'system',
+    rolePerspective: '全角色通用',
+    scenarioType: 'review_progress',
+    messageTypeLabel: '系统公告',
+    iconStyle: 'warning',
+    actionType: 'none',
+  },
+  {
+    id: 'msg-wrk-sys-attach-rule',
+    title: '作品赛作品附件上传规范更新提醒',
+    shortTitle: '作品附件上传规范提醒',
+    desc: '本届作品赛作品附件总体容量上限为 6 GB（单赛事最高可配至 10 GB），其中技术方案文档（PDF/DOC/DOCX/PPT/PPTX/MD）、演示视频（MP4/MOV/MKV/AVI）、代码包（ZIP/RAR/7Z/TAR.GZ）及其他补充材料（默认不限格式）均默认上限 5 个附件，请参赛队伍按规范提前打包准备。',
+    time: '6天前',
+    unread: false,
+    category: 'system',
+    rolePerspective: '全角色通用',
+    scenarioType: 'review_progress',
+    messageTypeLabel: '系统公告',
+    iconStyle: 'info',
+    actionType: 'none',
+  },
 ];
+
+export type AuditOperatorRole =
+  | '普通用户'
+  | '学生'
+  | '教师'
+  | '高校专家'
+  | '大赛专家'
+  | '高校管理员'
+  | '秘书处'
+  | '超级管理员'
+  | '系统';
+
+export type AuditBehaviorType =
+  | '用户登录'
+  | '密码变更'
+  | '用户报名'
+  | '团队审核'
+  | '作品提交'
+  | '作品审核'
+  | '评分'
+  | '权限与配置变更'
+  | '数据导入导出'
+  | '系统异常';
+
+export interface AuditDiffItem {
+  field: string;
+  before: string;
+  after: string;
+}
 
 export interface AuditLogEntry {
   id: string;
+  logNo?: string;
   operator: string;
+  operatorName?: string;
+  operatorAccount?: string;
+  operatorPhone?: string;
+  operatorRole?: AuditOperatorRole;
   ip: string;
   location: string;
   time: string;
   device: string;
+  behaviorType?: AuditBehaviorType;
   action: string;
-  result: '成功' | '失败' | '锁定' | '风控拦截';
+  businessObject?: string;
+  businessId?: string;
+  relatedCompetition?: string;
+  relatedTeam?: string;
+  relatedWork?: string;
+  relatedUser?: string;
+  configModule?: string;
+  versionInfo?: string;
+  result: '成功' | '失败' | '异常' | '锁定' | '风控拦截';
+  failureReason?: string;
   detail: string;
+  diffSnapshots?: AuditDiffItem[];
+  dataTransferMeta?: {
+    direction: '导入' | '导出';
+    dataType: string;
+    fileName: string;
+    totalCount: number;
+    successCount: number;
+    failCount: number;
+    filterSummary: string;
+    isMasked: boolean;
+  };
+  exceptionMeta?: {
+    exceptionType: string;
+    errorCode: string;
+    stackSummary: string;
+    affectedObject: string;
+  };
 }
 
 export interface UserProfileData {
@@ -6453,6 +7289,8 @@ export const StandaloneUserCenterPage: React.FC<{
                       { id: '队员视角', label: '队员视角' },
                       { id: '指导教师视角', label: '指导教师视角' },
                       { id: '高校管理员视角', label: '高校管理员' },
+                      { id: '高校专家视角', label: '高校专家' },
+                      { id: '大赛专家视角', label: '大赛专家' },
                       { id: '全角色通用', label: '通用与认证' },
                     ] as const
                   ).map((rp) => {
@@ -6618,8 +7456,11 @@ export const StandaloneUserCenterPage: React.FC<{
                           onClick={(e) => e.stopPropagation()}
                         >
                           {(() => {
-                            // 1. 系统公告：操作按钮删除
-                            if (msg.messageTypeLabel === '系统公告') {
+                            // 1. 系统公告与纯提示类证书发放通知：无右侧操作按钮
+                            if (
+                              msg.messageTypeLabel === '系统公告' ||
+                              msg.actionType === 'none'
+                            ) {
                               return null;
                             }
 

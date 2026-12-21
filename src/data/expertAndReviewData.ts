@@ -142,6 +142,8 @@ export interface ExpertCertApplicationRecord {
   email: string;
   /** 后台所属状态 Tab */
   status: AdminExpertCertTabStatus;
+  /** 专家库在用状态：active=在用（默认），disabled=停用（停用后不可进入校内评审/初赛评审） */
+  usageStatus?: 'active' | 'disabled';
   /** 当前生效（或首次申请）的资料 */
   schoolOption: string;
   organization: string;
@@ -1448,6 +1450,14 @@ export function validateExpertPortalAccess(params: {
     return {
       ok: false,
       reason: `无法进入【${label}】评审视角：${statusHint}。请先在前台【个人中心 → 专家认证 → ${label}认证】通过审核并填写至少一组完整的专家关键词。`,
+    };
+  }
+
+  if (matchedRecord?.status === 'approved' && matchedRecord?.usageStatus === 'disabled') {
+    const portalName = expertType === 'school' ? '校内评审' : '初赛评审';
+    return {
+      ok: false,
+      reason: `您的【${label}】专家资格当前处于“停用”状态，暂时无法进入【${portalName}】页面。请联系管理员在专家库中重新启用后再试。`,
     };
   }
 

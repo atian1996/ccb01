@@ -38,6 +38,7 @@ import {
   DEFAULT_WORKS_SCORING_DIMENSIONS,
   formatWorksTrackLabel,
   getLatestWorksVersion,
+  getWorksWorkCode,
   type WorksRegistrationConfig,
   type WorksTeamRecord,
   type WorksAttachmentItem,
@@ -49,6 +50,7 @@ import {
   openDocumentPreviewInNewWindow,
 } from '../utils/attachmentPreview';
 import type { BackendAdminRoleType } from './AdminRegistrationManagement';
+import type { AuditLogEntry } from './AuthAndUserCenter';
 import { SearchableSchoolSelect } from './SearchableSchoolSelect';
 
 interface AdminWorksReviewManagementProps {
@@ -61,6 +63,7 @@ interface AdminWorksReviewManagementProps {
   adminRole?: BackendAdminRoleType;
   adminName: string;
   adminInstitutionName: string;
+  onAddAuditLog?: (entry: Omit<AuditLogEntry, 'id' | 'time'>) => void;
   onToast?: (msg: string) => void;
 }
 
@@ -189,6 +192,7 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
   adminRole = 'school_admin',
   adminName,
   adminInstitutionName,
+  onAddAuditLog,
   onToast,
 }) => {
   const isSchoolStage = reviewStage === 'school';
@@ -414,7 +418,10 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
       .filter(({ team, review }) => {
         if (teamSearchKw.trim()) {
           const kw = teamSearchKw.trim().toLowerCase();
-          if (!team.workTitle.toLowerCase().includes(kw)) return false;
+          const code = getWorksWorkCode(team).toLowerCase();
+          if (!team.workTitle.toLowerCase().includes(kw) && !code.includes(kw)) {
+            return false;
+          }
         }
         if (directionFilter !== 'all') {
           const teamDir =
@@ -671,6 +678,34 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
       })
     );
 
+    const workCode = getWorksWorkCode(scoringModalTarget.team);
+    onAddAuditLog?.({
+      operator: adminName,
+      operatorName: adminName,
+      operatorRole:
+        adminRole === 'school_expert'
+          ? '高校专家'
+          : adminRole === 'competition_expert'
+          ? '大赛专家'
+          : adminRole === 'super_admin'
+          ? '超级管理员'
+          : adminRole === 'secretariat_admin'
+          ? '秘书处'
+          : '高校管理员',
+      ip: '114.247.50.18',
+      location: '北京市海淀区',
+      device: 'Windows 11 / Chrome 130.0',
+      action: `${stageLabel}评分草稿暂存`,
+      behaviorType: '评分',
+      result: '成功',
+      businessObject: `${activeEventRow?.competition.title || '作品赛'} · ${scoringModalTarget.team.workTitle}`,
+      businessId: workCode,
+      relatedCompetition: activeEventRow?.competition.title,
+      relatedTeam: scoringModalTarget.team.teamName,
+      relatedWork: `${workCode} ${scoringModalTarget.team.workTitle}`,
+      detail: `专家 ${adminName} 在【${stageLabel}】暂存作品《${scoringModalTarget.team.workTitle}》（编号 ${workCode}）评分草稿。`,
+    });
+
     setScoringModalTarget(null);
     notify(
       `已暂存《${scoringModalTarget.team.workTitle}》的评分草稿，当前评审状态仍为「未评」。`
@@ -697,11 +732,22 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
         .toFixed(1)
     );
     const nowTime = '2026-10-28 16:20:00';
+    const fieldKey = isSchoolStage ? 'schoolAssignedExperts' : 'prelimAssignedExperts';
+    const prevList = scoringModalTarget.team[fieldKey];
+    const prevIdx = scoringModalTarget.targetExpertId
+      ? prevList.findIndex(
+          (e) => !e.isVoided && e.expertId === scoringModalTarget.targetExpertId
+        )
+      : prevList.findIndex((e) => !e.isVoided && e.status === 'pending');
+    const prevRecord = prevIdx !== -1 ? prevList[prevIdx] : undefined;
+    const prevTotalText =
+      prevRecord?.status === 'scored' && typeof prevRecord.totalScore === 'number'
+        ? `${prevRecord.totalScore} 分`
+        : '未评分';
 
     onUpdateWorksTeams((prev) =>
       prev.map((team) => {
         if (team.id !== scoringModalTarget.team.id) return team;
-        const fieldKey = isSchoolStage ? 'schoolAssignedExperts' : 'prelimAssignedExperts';
         const list = [...team[fieldKey]];
         const targetIdx = scoringModalTarget.targetExpertId
           ? list.findIndex(
@@ -738,6 +784,54 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
     );
 
     const wasEdit = scoringModalTarget.isAlreadyScored;
+    const workCode = getWorksWorkCode(scoringModalTarget.team);
+    onAddAuditLog?.({
+      operator: adminName,
+      operatorName: adminName,
+      operatorRole:
+        adminRole === 'school_expert'
+          ? '高校专家'
+          : adminRole === 'competition_expert'
+          ? '大赛专家'
+          : adminRole === 'super_admin'
+          ? '超级管理员'
+          : adminRole === 'secretariat_admin'
+          ? '秘书处'
+          : '高校管理员',
+      ip: '114.247.50.18',
+      location: '北京市海淀区',
+      device: 'Windows 11 / Chrome 130.0',
+      action: wasEdit ? `${stageLabel}修改评分` : `${stageLabel}提交评分`,
+      behaviorType: '评分',
+      result: '成功',
+      businessObject: `${activeEventRow?.competition.title || '作品赛'} · ${scoringModalTarget.team.workTitle}`,
+      businessId: workCode,
+      relatedCompetition: activeEventRow?.competition.title,
+      relatedTeam: scoringModalTarget.team.teamName,
+      relatedWork: `${workCode} ${scoringModalTarget.team.workTitle}`,
+      versionInfo: wasEdit ? '评审复核修正' : '首次正式打分',
+      detail: `${stageLabel}完成作品《${scoringModalTarget.team.workTitle}》（编号 ${workCode}）${wasEdit ? '评分修正' : '正式打分'}，总分 ${finalTotal} 分。`,
+      diffSnapshots: [
+        {
+          field: `${stageLabel}总分`,
+          before: prevTotalText,
+          after: `${finalTotal} 分`,
+        },
+        {
+          field: '各维度得分',
+          before:
+            prevRecord?.status === 'scored'
+              ? activeDimensions
+                  .map((d) => `${d.name}:${prevRecord.scoresByDimension?.[d.id] ?? '-'} `)
+                  .join('；')
+              : '未提交',
+          after: activeDimensions
+            .map((d) => `${d.name}:${parsed[d.id] ?? 0}`)
+            .join('；'),
+        },
+      ],
+    });
+
     setScoringModalTarget(null);
     setConfirmSubmitStep(false);
     notify(
@@ -1150,14 +1244,16 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
       {/* 筛选区：作品名称、作品方向、评审状态（未评/已评） */}
       <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-2xs grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
         <div className="md:col-span-4">
-          <label className="block text-[11px] font-bold text-slate-600 mb-1">作品名称</label>
+          <label className="block text-[11px] font-bold text-slate-600 mb-1">
+            作品名称 / 作品编号
+          </label>
           <div className="relative">
             <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={teamSearchKw}
               onChange={(e) => setTeamSearchKw(e.target.value)}
-              placeholder="输入作品名称关键词搜索"
+              placeholder="输入作品名称或作品编号关键词搜索"
               className="w-full pl-8 pr-3 py-2 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-800 focus:border-[#0284C7] focus:bg-white focus:outline-none"
             />
           </div>
@@ -1233,6 +1329,7 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
                     )}
                   </button>
                 </th>
+                <th className="py-3.5 px-4 whitespace-nowrap">作品编号</th>
                 <th className="py-3.5 px-4">所选赛道</th>
                 <th className="py-3.5 px-4">作品方向</th>
                 <th className="py-3.5 px-4">作品名称</th>
@@ -1244,13 +1341,14 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
             <tbody className="divide-y divide-slate-100 text-xs">
               {filteredStageWorks.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-14 text-center text-slate-400">
+                  <td colSpan={8} className="py-14 text-center text-slate-400">
                     当前筛选条件下暂无待评作品数据
                   </td>
                 </tr>
               ) : (
                 filteredStageWorks.map(({ team, review }) => {
                   const isChecked = selectedTeamIds.includes(team.id);
+                  const workCode = getWorksWorkCode(team);
                   return (
                     <tr
                       key={team.id}
@@ -1270,6 +1368,11 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
                             <Square className="w-4 h-4" />
                           )}
                         </button>
+                      </td>
+                      <td className="py-3.5 px-4 whitespace-nowrap">
+                        <span className="font-mono-num font-bold text-[#0369A1]">
+                          {workCode}
+                        </span>
                       </td>
                       <td className="py-3.5 px-4 whitespace-nowrap">
                         <span
@@ -1446,9 +1549,9 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
                         </span>
                       </div>
                       <div>
-                        <span className="text-slate-500 block">作品提交编号</span>
+                        <span className="text-slate-500 block">作品编号</span>
                         <span className="font-mono-num font-bold text-slate-900 break-all">
-                          {latestVer?.submissionCode || '—'}
+                          {getWorksWorkCode(detailTeam)}
                         </span>
                       </div>
                       <div>
@@ -1891,7 +1994,8 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
                     ) : null}
                   </div>
                   <p className="text-xs text-slate-500 truncate mt-0.5">
-                    作品：{scoringModalTarget.team.workTitle} · 赛道：
+                    作品编号：<span className="font-mono-num font-bold text-slate-700">{getWorksWorkCode(scoringModalTarget.team)}</span> · 作品：
+                    {scoringModalTarget.team.workTitle} · 赛道：
                     {formatWorksTrackLabel(scoringModalTarget.team)}
                   </p>
                 </div>

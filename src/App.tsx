@@ -45,7 +45,6 @@ import {
   NEWS_ITEMS,
   MOMENT_ITEMS,
   FAQ_ITEMS,
-  CERTIFICATE_RECORDS,
   UNIVERSITY_PARTNERS,
   LEADERSHIP_ORGS,
   INITIAL_COMPETITION_CATALOG,
@@ -59,12 +58,32 @@ import {
   getCompetitionStatusLabel,
   type CompetitionTrack,
   type NoticeItem,
-  type CertificateRecord,
   type RegistrationSubmission,
   type LeadershipOrg,
   type HomeBannerConfig,
   type DivisionRecord,
 } from './data/competitionData';
+import {
+  INITIAL_CERTIFICATE_TEMPLATES,
+  INITIAL_MANAGED_CERTIFICATES,
+  INITIAL_CERT_QUERY_LOGS,
+  getNowDateTimeStr,
+  type CertificateTemplate,
+  type ManagedCertificateRecord,
+  type CertQueryAuditLog,
+} from './data/certificateData';
+import { INITIAL_AUDIT_LOGS, maskSensitiveAuditText } from './data/auditLogData';
+import {
+  INITIAL_MAIL_TEMPLATES,
+  INITIAL_MAIL_QUEUE,
+  matchMailTemplateCodeFromNotification,
+  createAutoEnqueuedMailRecord,
+  type MailTemplateItem,
+  type MailQueueRecord,
+} from './data/mailNotificationData';
+import {
+  FrontendCertificateVerifyPage,
+} from './components/CertificateVerificationPortal';
 import {
   TrackCoverIllustration,
   FeaturedNewsIllustration,
@@ -171,6 +190,7 @@ export default function App() {
     | 'excellent-works'
     | 'excellent-work-detail'
     | 'help'
+    | 'certificate-verify'
     | 'auth'
     | 'user-center'
     | 'admin'
@@ -179,6 +199,40 @@ export default function App() {
   const [userCenterInitialTab, setUserCenterInitialTab] = useState<
     'profile' | 'certification' | 'expert-cert' | 'registrations' | 'competitions' | 'messages'
   >('profile');
+
+  // --- 后台【证书管理】全量证书台账、模板库、公开查询审计日志 & 扫码参数 ---
+  const [managedCertificates, setManagedCertificates] = useState<ManagedCertificateRecord[]>(
+    INITIAL_MANAGED_CERTIFICATES
+  );
+  const [certificateTemplates, setCertificateTemplates] = useState<CertificateTemplate[]>(
+    INITIAL_CERTIFICATE_TEMPLATES
+  );
+  const [certQueryLogs, setCertQueryLogs] = useState<CertQueryAuditLog[]>(
+    INITIAL_CERT_QUERY_LOGS
+  );
+  // --- 后台【通知管理】邮件模板与发送队列 ---
+  const [mailTemplates, setMailTemplates] = useState<MailTemplateItem[]>(
+    INITIAL_MAIL_TEMPLATES
+  );
+  const [mailQueue, setMailQueue] = useState<MailQueueRecord[]>(INITIAL_MAIL_QUEUE);
+  const [qrVerifyParams, setQrVerifyParams] = useState<{ certNo: string; code: string } | null>(
+    null
+  );
+  const certQueryTimestampsRef = useRef<number[]>([]);
+
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const certVerify = params.get('certVerify');
+      const code = params.get('code') || '';
+      if (certVerify) {
+        setQrVerifyParams({ certNo: certVerify, code });
+        setCurrentView('certificate-verify');
+      }
+    } catch {
+      // ignore invalid URL search
+    }
+  }, []);
 
   // --- 后台【院校管理】、【内容管理 -> 通知公告 / 赛事新闻 / 赛事动态 / 往届回顾 / 优秀作品】、【认证管理】与前台实时共享状态 ---
   const [institutions, setInstitutions] = useState<InstitutionRecord[]>(INITIAL_INSTITUTIONS);
@@ -213,6 +267,7 @@ export default function App() {
   const [selectedExcellentWorkId, setSelectedExcellentWorkId] = useState<string | null>(null);
   const [pastReviewAutoScroll, setPastReviewAutoScroll] = useState<boolean>(true);
   const pastReviewScrollRef = useRef<HTMLDivElement | null>(null);
+  const [activePastReviewModal, setActivePastReviewModal] = useState<PastReviewItem | null>(null);
   const [initialSelectedNoticeId, setInitialSelectedNoticeId] = useState<string | null>(null);
   const [initialSelectedNewsId, setInitialSelectedNewsId] = useState<string | null>(null);
   const [initialSelectedMomentId, setInitialSelectedMomentId] = useState<string | null>(null);
@@ -224,14 +279,7 @@ export default function App() {
   );
 
   const handleOpenPastReview = (review: PastReviewItem) => {
-    // 跳转至对应届次的优秀作品典藏回顾页
-    const hasYearWorks = excellentWorks.some(
-      (w) => w.publishStatus === 'published' && w.year === review.year
-    );
-    setExcellentWorkYearFilter(hasYearWorks ? review.year : 'all');
-    setSelectedExcellentWorkId(null);
-    setCurrentView('excellent-works');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    setActivePastReviewModal(review);
   };
 
   const handleSlidePastReviews = (direction: 'left' | 'right') => {
@@ -483,38 +531,28 @@ export default function App() {
     'Buaa2024Sec',
   ]);
 
-  // 指标20：静默操作日志记录库
-  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([
-    {
-      id: 'log-init-1',
-      operator: 'linyuanhang',
-      ip: '202.112.128.45',
-      location: '北京市海淀区',
-      time: '2026-10-28 09:15:02',
-      device: 'Windows 11 / Chrome 130.0',
-      action: '教育部学信网在线验证码核验',
-      result: '成功',
-      detail: '学籍验证码 A982-7310-5529-1840 自动核验通过',
-    },
-    {
-      id: 'log-init-2',
-      operator: 'tsinghua_admin',
-      ip: '166.111.4.100',
-      location: '北京市海淀区',
-      time: '2026-10-28 08:40:19',
-      device: 'macOS / Safari 18.0',
-      action: '高校管理员双因子(2FA)登录',
-      result: '成功',
-      detail: '通过密码+动态6位验证码完成管理端登录',
-    },
-  ]);
+  // 指标20：全站只读审计日志库（含10类行为与多角色历史记录，不可篡改/删除）
+  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(INITIAL_AUDIT_LOGS);
 
   const handleAddAuditLog = (entry: Omit<AuditLogEntry, 'id' | 'time'>) => {
     const now = new Date();
     const timeStr = `2026-10-28 ${String(now.getHours()).padStart(2, '0')}:${String(
       now.getMinutes()
     ).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
-    setAuditLogs((prev) => [{ ...entry, id: `log-${Date.now()}-${Math.random()}`, time: timeStr }, ...prev]);
+    setAuditLogs((prev) => {
+      const nextSeq = String(prev.length + 1).padStart(4, '0');
+      const sanitizedEntry: AuditLogEntry = {
+        ...entry,
+        id: `log-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        logNo: entry.logNo || `AUD-20261028-${nextSeq}`,
+        time: timeStr,
+        detail: entry.detail ? maskSensitiveAuditText(entry.detail) : entry.detail,
+        failureReason: entry.failureReason
+          ? maskSensitiveAuditText(entry.failureReason)
+          : entry.failureReason,
+      };
+      return [sanitizedEntry, ...prev];
+    });
   };
 
   // 指标2：异地登录站内弹窗提醒状态
@@ -614,8 +652,10 @@ export default function App() {
       matchedPlatformUser?.tags?.includes('秘书处管理员');
     const isExpertOnlyUser =
       !hasMgmtRole &&
-      (matchedPlatformUser?.extendedRoles?.includes('专家') ||
-        matchedPlatformUser?.tags?.includes('专家'));
+      (matchedPlatformUser?.extendedRoles?.includes('高校专家') ||
+        matchedPlatformUser?.extendedRoles?.includes('大赛专家') ||
+        matchedPlatformUser?.tags?.includes('高校专家') ||
+        matchedPlatformUser?.tags?.includes('大赛专家'));
 
     if (isExpertOnlyUser) {
       const schoolCheck = validateExpertPortalAccess({
@@ -635,8 +675,12 @@ export default function App() {
         expertCertRecords,
       });
       if (!schoolCheck.ok && !compCheck.ok) {
+        const disabledReason =
+          (schoolCheck.reason?.includes('停用') ? schoolCheck.reason : '') ||
+          (compCheck.reason?.includes('停用') ? compCheck.reason : '');
         setExpertBackendInterceptModal({
           reason:
+            disabledReason ||
             '当前账号持有【专家】身份，须先在前台【个人中心 → 专家认证】通过高校专家或大赛专家审核，并至少填写一组完整的专家关键词后方可进入评审后台。',
         });
         return;
@@ -835,13 +879,15 @@ export default function App() {
 
   // --- Module 5: FAQ Accordion & Certificate Query State ---
   const [openFaqId, setOpenFaqId] = useState<string>('');
-  const [certIdentity, setCertIdentity] = useState<string>('');
   const [certNumber, setCertNumber] = useState<string>('');
+  const [certRecipientName, setCertRecipientName] = useState<string>('');
   const [certQueryError, setCertQueryError] = useState<string | null>(null);
   const [certSearchResult, setCertSearchResult] = useState<{
     searched: boolean;
     query: string;
-    records: CertificateRecord[];
+    result: 'valid' | 'voided' | 'not_found' | 'rate_limited';
+    message?: string;
+    records: ManagedCertificateRecord[];
   } | null>(null);
 
   // --- Active Modals State ---
@@ -1083,43 +1129,208 @@ export default function App() {
     a.click();
   };
 
-  const handleCertificateSearch = (
-    e?: React.FormEvent,
-    preset?: { identity?: string; certNo?: string }
-  ) => {
-    if (e) e.preventDefault();
-    const idVal = (preset?.identity !== undefined ? preset.identity : certIdentity).trim();
-    const noVal = (preset?.certNo !== undefined ? preset.certNo : certNumber).trim();
+  const handleTrackCertDownload = (cert: ManagedCertificateRecord) => {
+    const now = getNowDateTimeStr();
+    setManagedCertificates((prev) =>
+      prev.map((c) =>
+        c.id === cert.id
+          ? {
+              ...c,
+              firstViewedAt: c.firstViewedAt || now,
+              lastViewedAt: now,
+              downloadCount: (c.downloadCount || 0) + 1,
+            }
+          : c
+      )
+    );
+    setCertQueryLogs((prev) => [
+      {
+        id: `cql-dl-${Date.now()}`,
+        queryTime: now,
+        certNoInput: cert.certNo,
+        identityInput: cert.recipientName,
+        method: 'dual_match',
+        result: 'valid',
+        ip: currentUser.currentLoginIp || '114.242.18.66',
+        matchedCertId: cert.id,
+      },
+      ...prev,
+    ]);
+  };
 
-    if (preset) {
-      if (preset.identity !== undefined) setCertIdentity(preset.identity);
-      if (preset.certNo !== undefined) setCertNumber(preset.certNo);
+  const executePublicCertVerify = (params: {
+    certNo: string;
+    identity: string;
+    verifyCode?: string;
+    mode: 'dual_match' | 'qr_scan' | 'verify_code';
+  }): {
+    ok: boolean;
+    error?: string;
+    result?: 'valid' | 'voided' | 'not_found' | 'rate_limited';
+    cert?: ManagedCertificateRecord;
+  } => {
+    const nowMs = Date.now();
+    const nowStr = getNowDateTimeStr();
+    const recent = certQueryTimestampsRef.current.filter((t) => nowMs - t < 60000);
+    if (recent.length >= 10) {
+      certQueryTimestampsRef.current = recent;
+      setCertQueryLogs((prev) => [
+        {
+          id: `cql-rl-${nowMs}`,
+          queryTime: nowStr,
+          certNoInput: params.certNo,
+          identityInput: params.identity,
+          method: params.mode,
+          result: 'rate_limited',
+          ip: currentUser.currentLoginIp || '114.242.18.66',
+        },
+        ...prev,
+      ]);
+      return {
+        ok: false,
+        result: 'rate_limited',
+        error: '查询过于频繁（60秒内最多查验10次），请稍后再试。',
+      };
     }
+    certQueryTimestampsRef.current = [...recent, nowMs];
 
-    if (!idVal && !noVal) {
-      setCertQueryError('请填写姓名/身份证号或证书编号进行查询');
-      return;
-    }
-    setCertQueryError(null);
+    const noNorm = params.certNo.trim().toUpperCase();
+    const idNorm = params.identity.trim().toLowerCase();
+    const codeNorm = (params.verifyCode || '').trim().toUpperCase();
 
-    const matched = CERTIFICATE_RECORDS.filter((rec) => {
-      const matchId =
-        !idVal ||
-        rec.holderName.toLowerCase().includes(idVal.toLowerCase()) ||
-        rec.idCard.toLowerCase() === idVal.toLowerCase() ||
-        rec.idCard.toLowerCase().includes(idVal.toLowerCase());
-      const matchNo =
-        !noVal ||
-        rec.certId.toLowerCase() === noVal.toLowerCase() ||
-        rec.certId.toLowerCase().includes(noVal.toLowerCase());
-      return matchId && matchNo;
+    const matched = managedCertificates.find((c) => {
+      if (c.certNo.toUpperCase() !== noNorm) return false;
+      if (!idNorm || params.mode === 'verify_code' || params.mode === 'qr_scan') {
+        return !codeNorm || c.verifyCode.toUpperCase() === codeNorm;
+      }
+      // 核验页双因子匹配：证书编号 + 获奖对象名称（或完整证件号）
+      const certIdCard = c.idCard?.trim().toLowerCase();
+      return (
+        c.recipientName.trim().toLowerCase() === idNorm ||
+        (Boolean(certIdCard) && certIdCard === idNorm)
+      );
     });
 
-    const queryLabel = [idVal, noVal].filter(Boolean).join(' / ');
+    if (!matched) {
+      setCertQueryLogs((prev) => [
+        {
+          id: `cql-nf-${nowMs}`,
+          queryTime: nowStr,
+          certNoInput: params.certNo,
+          identityInput: params.identity || params.verifyCode || '-',
+          method: params.mode,
+          result: 'not_found',
+          ip: currentUser.currentLoginIp || '114.242.18.66',
+        },
+        ...prev,
+      ]);
+      return {
+        ok: true,
+        result: 'not_found',
+        error: idNorm
+          ? '未查询到匹配的证书记录，请核对证书编号与获奖对象名称是否一致'
+          : '未查询到该证书编号对应的获奖记录，请核对证书编号是否准确',
+      };
+    }
+
+    if (matched.status === 'voided') {
+      setCertQueryLogs((prev) => [
+        {
+          id: `cql-vd-${nowMs}`,
+          queryTime: nowStr,
+          certNoInput: params.certNo,
+          identityInput: params.identity || params.verifyCode || '-',
+          method: params.mode,
+          result: 'voided',
+          ip: currentUser.currentLoginIp || '114.242.18.66',
+          matchedCertId: matched.id,
+        },
+        ...prev,
+      ]);
+      return {
+        ok: true,
+        result: 'voided',
+        cert: matched,
+      };
+    }
+
+    // 待发放 & 已发送均属于有效证书：记录首次/最近查看时间（不自动变更发放主状态）
+    const updatedCert: ManagedCertificateRecord = {
+      ...matched,
+      firstViewedAt: matched.firstViewedAt || nowStr,
+      lastViewedAt: nowStr,
+    };
+    setManagedCertificates((prev) =>
+      prev.map((c) => (c.id === matched.id ? updatedCert : c))
+    );
+    setCertQueryLogs((prev) => [
+      {
+        id: `cql-ok-${nowMs}`,
+        queryTime: nowStr,
+        certNoInput: params.certNo,
+        identityInput: params.identity || params.verifyCode || '-',
+        method: params.mode,
+        result: 'valid',
+        ip: currentUser.currentLoginIp || '114.242.18.66',
+        matchedCertId: matched.id,
+      },
+      ...prev,
+    ]);
+    return {
+      ok: true,
+      result: 'valid',
+      cert: updatedCert,
+    };
+  };
+
+  const handleCertificateSearch = (
+    e?: React.FormEvent,
+    preset?: { certNo?: string; recipientName?: string }
+  ) => {
+    if (e) e.preventDefault();
+    const noVal = (preset?.certNo !== undefined ? preset.certNo : certNumber).trim();
+    const nameVal = (
+      preset?.recipientName !== undefined ? preset.recipientName : certRecipientName
+    ).trim();
+
+    if (preset?.certNo !== undefined) {
+      setCertNumber(preset.certNo);
+    }
+    if (preset?.recipientName !== undefined) {
+      setCertRecipientName(preset.recipientName);
+    }
+
+    if (!noVal && !nameVal) {
+      setCertQueryError('请输入证书编号和获奖对象名称');
+      return;
+    }
+    if (!noVal) {
+      setCertQueryError('请输入证书编号');
+      return;
+    }
+    if (!nameVal) {
+      setCertQueryError('请输入获奖对象名称（院校名称、队伍名称、学生或教师姓名）');
+      return;
+    }
+
+    setCertQueryError(null);
+    const res = executePublicCertVerify({
+      certNo: noVal,
+      identity: nameVal,
+      mode: 'dual_match',
+    });
+
+    if (!res.ok && res.result === 'rate_limited') {
+      setCertQueryError(res.error || '查询过于频繁，请稍后再试');
+      return;
+    }
+
     setCertSearchResult({
       searched: true,
-      query: queryLabel,
-      records: matched,
+      query: `${noVal} / ${nameVal}`,
+      result: res.result || 'not_found',
+      message: res.error,
+      records: res.cert ? [res.cert] : [],
     });
   };
 
@@ -1243,6 +1454,26 @@ export default function App() {
         onChangeDivisions={setDivisions}
         helpCenterContent={helpCenterContent}
         onChangeHelpCenterContent={setHelpCenterContent}
+        managedCertificates={managedCertificates}
+        onUpdateManagedCertificates={setManagedCertificates}
+        certificateTemplates={certificateTemplates}
+        onUpdateCertificateTemplates={setCertificateTemplates}
+        certQueryLogs={certQueryLogs}
+        mailTemplates={mailTemplates}
+        onUpdateMailTemplates={setMailTemplates}
+        mailQueue={mailQueue}
+        onUpdateMailQueue={setMailQueue}
+        onSimulateQrVerify={(cert) => {
+          executePublicCertVerify({
+            certNo: cert.certNo,
+            identity: cert.recipientName,
+            verifyCode: cert.verifyCode,
+            mode: 'qr_scan',
+          });
+          setQrVerifyParams({ certNo: cert.certNo, code: cert.verifyCode });
+          setCurrentView('certificate-verify');
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
         verificationRecords={verificationRecords}
         onUpdateVerificationRecords={setVerificationRecords}
         secretariatCertRecords={secretariatCertRecords}
@@ -1315,10 +1546,10 @@ export default function App() {
                 (record.phone && u.phone === record.phone)
               ) {
                 const existingRoles = u.extendedRoles || [];
-                const nextRoles: UserExtendedRole[] = existingRoles.includes('专家')
+                const nextRoles: UserExtendedRole[] = existingRoles.includes(expLabel)
                   ? existingRoles
-                  : [...existingRoles, '专家'];
-                const nextTags = Array.from(new Set([...(u.tags || []), '专家']));
+                  : [...existingRoles, expLabel];
+                const nextTags = Array.from(new Set([...(u.tags || []), expLabel]));
                 return {
                   ...u,
                   extendedRoles: nextRoles,
@@ -1497,14 +1728,15 @@ export default function App() {
         onDeleteExpertCertSync={(record) => {
           const expType: ExpertCertCategory = record.expertType || 'competition';
           const expLabel = expType === 'school' ? '高校专家' : '大赛专家';
-          const hasOtherApprovedCert = expertCertRecords.some(
+          const hasOtherSameTypeApprovedCert = expertCertRecords.some(
             (r) =>
               r.id !== record.id &&
+              (r.expertType || 'competition') === expType &&
               r.status === 'approved' &&
               ((r.username || '').toLowerCase() === record.username.toLowerCase() ||
                 (record.phone && r.phone === record.phone))
           );
-          if (!hasOtherApprovedCert) {
+          if (!hasOtherSameTypeApprovedCert) {
             setPlatformUsers((prev) =>
               prev.map((u) => {
                 if (
@@ -1513,8 +1745,8 @@ export default function App() {
                 ) {
                   return {
                     ...u,
-                    extendedRoles: (u.extendedRoles || []).filter((r) => r !== '专家'),
-                    tags: (u.tags || []).filter((t) => t !== '专家'),
+                    extendedRoles: (u.extendedRoles || []).filter((r) => r !== expLabel),
+                    tags: (u.tags || []).filter((t) => t !== expLabel),
                   };
                 }
                 return u;
@@ -1783,6 +2015,45 @@ export default function App() {
             },
             ...prev,
           ]);
+          // 自动联动【通知管理 -> 邮件模板与发送队列】：匹配已启用模板则冻结快照并入队
+          const matchedCode = matchMailTemplateCodeFromNotification(title, desc);
+          if (matchedCode) {
+            const tpl = mailTemplates.find((t) => t.code === matchedCode && t.enabled);
+            if (tpl) {
+              const isWorks = tpl.competitionType === '作品赛';
+              const teamMatch = desc.match(/队伍【([^】]+)】/);
+              const compMatch = desc.match(/【([^】]*杯[^】]*)】/);
+              const statusMatch = desc.match(/状态[更新为：为]*【([^】]+)】/);
+              const rejectMatch = desc.match(/原因[：:]\s*([^。]+)/);
+              const autoRecord = createAutoEnqueuedMailRecord({
+                template: tpl,
+                recipientName: currentUser.name || currentUser.username || '参赛用户',
+                recipientEmail: currentUser.email || 'notify@contest.example.edu.cn',
+                relatedObject: `${compMatch?.[1] || tpl.competitionType} · ${teamMatch?.[1] || title}`,
+                variables: {
+                  姓名: currentUser.name || currentUser.username || '参赛用户',
+                  队伍名称: teamMatch?.[1] || '参赛队伍',
+                  赛事名称: compMatch?.[1] || '2026“XX杯”赛事',
+                  ...(isWorks
+                    ? {
+                        作品名称: '参赛创新作品',
+                        提交编号: `WRK-SUB-${Date.now().toString().slice(-6)}`,
+                      }
+                    : {}),
+                  报名状态: statusMatch?.[1] || '已更新',
+                  驳回原因: rejectMatch?.[1] || '请登录平台查看详情',
+                  提醒事项: '赛程与提交事项',
+                  截止时间: '详见平台赛事通知',
+                  跳转链接: 'https://contest.example.edu.cn/user-center?tab=registrations',
+                },
+                seqNo: mailQueue.length + 1,
+                reasonDetail: `业务通知【${title}】自动触发，模板 ${tpl.code}（${tpl.competitionType}）已启用，已冻结主题与正文快照并写入待发送队列。`,
+              });
+              if (autoRecord) {
+                setMailQueue((prev) => [autoRecord, ...prev]);
+              }
+            }
+          }
         }}
         onBackToFrontend={() => {
           setInitialAdminRoleOverride(null);
@@ -2723,6 +2994,19 @@ export default function App() {
             window.scrollTo({ top: 0, behavior: 'smooth' });
           }}
         />
+      ) : currentView === 'certificate-verify' ? (
+        <FrontendCertificateVerifyPage
+          certificates={managedCertificates}
+          initialQrCertNo={qrVerifyParams?.certNo}
+          initialQrCode={qrVerifyParams?.code}
+          onVerifyQuery={executePublicCertVerify}
+          onDownloadCertificate={handleTrackCertDownload}
+          onBackHome={() => {
+            setQrVerifyParams(null);
+            setCurrentView('home');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+        />
       ) : currentView === 'news' ? (
         <FrontendNewsPage
           newsList={managedNews}
@@ -3603,7 +3887,7 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* 右卡片：电子证书查询与验证 */}
+                {/* 右卡片：获奖证书查询（数据源与后台【证书管理】实时同步） */}
                 <div
                   id="cert-section"
                   className="lg:col-span-6 aic-card p-6 sm:p-7 flex flex-col justify-between"
@@ -3614,10 +3898,9 @@ export default function App() {
                         <CreditCard className="w-4 h-4" />
                       </div>
                       <h2 className="text-lg sm:text-xl font-extrabold text-[#232A65] tracking-tight">
-                        电子证书查询与验证
+                        获奖证书查询
                       </h2>
                     </div>
-                    <span className="text-xs font-semibold text-[#165CCC]/75">获奖查询</span>
                     <span className="absolute bottom-0 left-0 w-40 h-[2.5px] bg-gradient-to-r from-[#165CCC] to-[#84AFFF] rounded-full" />
                   </div>
 
@@ -3627,24 +3910,8 @@ export default function App() {
                       className="flex-1 w-full space-y-3 z-10"
                     >
                       <div>
-                        <label className="block text-xs font-semibold text-[#232A65]/80 mb-1">
-                          身份信息（请输入姓名或身份证号）
-                        </label>
-                        <input
-                          type="text"
-                          value={certIdentity}
-                          onChange={(e) => {
-                            setCertIdentity(e.target.value);
-                            if (certQueryError) setCertQueryError(null);
-                          }}
-                          placeholder="请填写姓名或身份证号"
-                          className="w-full px-3.5 py-2 bg-white/95 border border-white focus:border-[#165CCC] rounded-xl text-xs sm:text-sm text-[#232A65] placeholder:text-slate-400 focus:outline-none transition-colors shadow-2xs"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="block text-xs font-semibold text-[#232A65]/80 mb-1">
-                          证书编号（请输入证书编号）
+                        <label className="block text-xs font-semibold text-[#232A65]/80 mb-1.5">
+                          证书编号 <span className="text-red-500">*</span>
                         </label>
                         <input
                           type="text"
@@ -3653,40 +3920,58 @@ export default function App() {
                             setCertNumber(e.target.value);
                             if (certQueryError) setCertQueryError(null);
                           }}
-                          placeholder="请填写证书编号"
-                          className="w-full px-3.5 py-2 bg-white/95 border border-white focus:border-[#165CCC] rounded-xl text-xs sm:text-sm text-[#232A65] placeholder:text-slate-400 focus:outline-none transition-colors shadow-2xs"
+                          placeholder="请输入证书编号"
+                          className="w-full px-3.5 py-2.5 bg-white/95 border border-white focus:border-[#165CCC] rounded-xl text-xs sm:text-sm font-mono-num text-[#232A65] placeholder:text-slate-400 focus:outline-none transition-colors shadow-2xs"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-[#232A65]/80 mb-1.5">
+                          获奖对象名称 <span className="text-red-500">*</span>
+                        </label>
+                        <input
+                          type="text"
+                          value={certRecipientName}
+                          onChange={(e) => {
+                            setCertRecipientName(e.target.value);
+                            if (certQueryError) setCertQueryError(null);
+                          }}
+                          placeholder="请输入院校名称、队伍名称、学生或教师姓名"
+                          className="w-full px-3.5 py-2.5 bg-white/95 border border-white focus:border-[#165CCC] rounded-xl text-xs sm:text-sm text-[#232A65] placeholder:text-slate-400 focus:outline-none transition-colors shadow-2xs"
                         />
                       </div>
 
                       {certQueryError && (
-                        <div className="text-xs text-red-600 font-medium">{certQueryError}</div>
+                        <div className="text-xs text-red-600 font-semibold">{certQueryError}</div>
                       )}
 
-                      <div className="pt-1">
+                      <div>
                         <button
                           type="submit"
                           className="w-full py-2.5 aic-btn-gradient text-white text-xs sm:text-sm font-bold rounded-full cursor-pointer"
                         >
-                          点击查询
+                          立即查询
                         </button>
                       </div>
 
-                      {/* 快捷测试样例填入 */}
+                      {/* 快捷测试样例填入（实时取自后台证书台账） */}
                       <div className="pt-1 flex flex-wrap items-center gap-1.5 text-[11px]">
                         <span className="text-[#232A65]/60">示例：</span>
-                        {CERTIFICATE_RECORDS.slice(0, 3).map((rec) => (
+                        {managedCertificates.slice(0, 3).map((rec) => (
                           <button
-                            key={rec.certId}
+                            key={rec.id}
                             type="button"
+                            title={`点击填入：${rec.certNo} / ${rec.recipientName}`}
                             onClick={() =>
                               handleCertificateSearch(undefined, {
-                                identity: rec.holderName,
-                                certNo: rec.certId,
+                                certNo: rec.certNo,
+                                recipientName: rec.recipientName,
                               })
                             }
                             className="px-2.5 py-0.5 rounded-full bg-white/85 hover:bg-[#165CCC] text-[#232A65] hover:text-white border border-white transition-colors cursor-pointer font-mono-num"
                           >
-                            {rec.holderName}
+                            {rec.certNo}
+                            {rec.status === 'voided' ? '(已作废)' : ''}
                           </button>
                         ))}
                       </div>
@@ -4150,14 +4435,14 @@ export default function App() {
 
       {/* 赛事详情页、通知公告详情页、赛事新闻详情页、赛事动态详情页、帮助中心均已采用独立二级页面展示 */}
 
-      {/* 电子证书查询与防伪验证结果弹窗 */}
+      {/* 获奖证书查询结果弹窗（实时联动后台证书台账，仅展示获奖信息字段） */}
       {certSearchResult && (
         <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
           <div className="bg-white rounded-2xl border border-slate-200 max-w-2xl w-full overflow-hidden shadow-2xl my-8">
             <div className="px-6 py-4 bg-gradient-to-r from-[#072A47] to-[#0284C7] text-white flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <Award className="w-5 h-5 text-sky-300" />
-                <span className="font-bold text-base">“XX杯”获奖查询与电子证书核验结果</span>
+                <span className="font-bold text-base">“XX杯”获奖证书查询结果</span>
               </div>
               <button
                 type="button"
@@ -4168,94 +4453,146 @@ export default function App() {
               </button>
             </div>
 
-            <div className="p-6">
+            <div className="p-6 max-h-[82vh] overflow-y-auto">
               {certSearchResult.records.length === 0 ? (
                 <div className="text-center py-8 space-y-3">
                   <div className="text-base font-bold text-slate-800">
-                    未查询到与“{certSearchResult.query}”匹配的获奖证书记录
+                    {certSearchResult.message || '未查询到匹配的证书记录，请核对证书编号与获奖对象名称是否一致'}
                   </div>
                   <p className="text-xs text-slate-500 max-w-md mx-auto">
-                    请核对填写的姓名、身份证号或证书编号是否准确，或点击下方测试样例体验查询效果：
+                    请确认输入的证书编号与获奖对象名称（院校、队伍、学生或教师姓名）完整一致；您也可点击下方测试样例体验真实查询（含有效与已作废示例）：
                   </p>
                   <div className="flex flex-wrap justify-center gap-2 pt-2">
-                    {CERTIFICATE_RECORDS.slice(0, 4).map((r) => (
+                    {managedCertificates.slice(0, 4).map((r) => (
                       <button
-                        key={r.certId}
+                        key={r.id}
                         type="button"
                         onClick={() =>
                           handleCertificateSearch(undefined, {
-                            identity: r.holderName,
-                            certNo: r.certId,
+                            certNo: r.certNo,
+                            recipientName: r.recipientName,
                           })
                         }
                         className="px-3 py-1.5 text-xs bg-sky-50 text-[#0284C7] border border-sky-200 rounded-lg font-mono-num cursor-pointer"
                       >
-                        查询：{r.holderName} ({r.certId})
+                        {r.certNo} · {r.recipientName}
+                        {r.status === 'voided' ? ' [已作废]' : ''}
                       </button>
                     ))}
                   </div>
                 </div>
               ) : (
                 <div className="space-y-4">
-                  {certSearchResult.records.map((rec) => (
-                    <div
-                      key={rec.certId}
-                      className="rounded-xl border-2 border-[#0284C7]/30 bg-gradient-to-br from-[#F8FAFC] via-white to-[#F0F9FF] p-6 relative overflow-hidden"
-                    >
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-slate-200">
-                        <div>
-                          <div className="text-xs text-[#0284C7] font-bold">
-                            核验状态：真实有效 · 官方数字签章已验证
+                  {certSearchResult.records.map((rec) => {
+                    const liveCert =
+                      managedCertificates.find((c) => c.id === rec.id) || rec;
+                    const isVoided = liveCert.status === 'voided';
+                    return (
+                      <div key={liveCert.id} className="space-y-4 text-xs sm:text-sm">
+                        {isVoided ? (
+                          <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-red-900 space-y-1.5">
+                            <div className="flex items-center gap-2 font-extrabold text-sm">
+                              <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+                              <span>证书状态：已作废 / 已失效</span>
+                            </div>
+                            <div className="text-xs font-mono-num text-red-800">
+                              作废时间：{liveCert.voidedAt || '-'} · 作废原因：{liveCert.voidReason || '-'}
+                            </div>
+                            {liveCert.reissueNewCertNo && (
+                              <div className="text-xs font-mono-num text-red-800">
+                                关联补办新证书编号：<strong>{liveCert.reissueNewCertNo}</strong>
+                              </div>
+                            )}
                           </div>
-                          <h4 className="text-lg font-extrabold text-slate-900 mt-0.5">
-                            {rec.trackTitle}
-                          </h4>
-                        </div>
-                        <div className="text-right font-mono-num">
-                          <div className="text-xs text-slate-400">证书编号</div>
-                          <div className="text-sm font-bold text-slate-900">{rec.certId}</div>
-                        </div>
-                      </div>
+                        ) : (
+                          <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 flex items-center justify-between gap-3">
+                            <div className="flex items-center gap-2 font-extrabold text-sm">
+                              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                              <span>证书状态：真实有效</span>
+                            </div>
+                            <span className="text-xs font-mono-num text-emerald-700">
+                              证书编号：{liveCert.certNo}
+                            </span>
+                          </div>
+                        )}
 
-                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 py-4 text-xs">
-                        <div>
-                          <div className="text-slate-400">获奖选手姓名</div>
-                          <div className="text-sm font-bold text-slate-900 mt-0.5">{rec.holderName}</div>
-                        </div>
-                        <div>
-                          <div className="text-slate-400">身份证号（脱敏）</div>
-                          <div className="text-sm font-mono-num font-semibold text-slate-800 mt-0.5">
-                            {rec.idCard.replace(/^(\d{6})\d{8}(\w{4})$/, '$1********$2')}
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+                          <div>
+                            <div className="text-slate-500 mb-0.5">证书编号</div>
+                            <div className="font-mono-num font-bold text-slate-900">
+                              {liveCert.certNo}
+                            </div>
                           </div>
-                        </div>
-                        <div>
-                          <div className="text-slate-400">所属高等院校</div>
-                          <div className="text-sm font-bold text-slate-900 mt-0.5">{rec.university}</div>
-                        </div>
-                        <div>
-                          <div className="text-slate-400">参赛战队名称</div>
-                          <div className="text-sm font-bold text-slate-900 mt-0.5">{rec.teamName}</div>
-                        </div>
-                        <div>
-                          <div className="text-slate-400">获奖等级</div>
-                          <div className="text-sm font-extrabold text-[#0284C7] mt-0.5">{rec.awardLevel}</div>
-                        </div>
-                        <div>
-                          <div className="text-slate-400">指导教师 / 签发日期</div>
-                          <div className="text-sm font-semibold text-slate-800 mt-0.5">
-                            {rec.advisor} · <span className="font-mono-num">{rec.issueDate}</span>
+                          <div>
+                            <div className="text-slate-500 mb-0.5">发证日期</div>
+                            <div className="font-mono-num font-semibold text-slate-900">
+                              {liveCert.issueDate}
+                            </div>
                           </div>
+                          <div>
+                            <div className="text-slate-500 mb-0.5">赛事类别</div>
+                            <div className="font-semibold text-slate-900">
+                              {liveCert.competitionCategory}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-slate-500 mb-0.5">关联赛事</div>
+                            <div className="font-semibold text-slate-900">
+                              {liveCert.competitionTitle}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-slate-500 mb-0.5">奖项名称</div>
+                            <div className="font-extrabold text-[#0369A1]">
+                              {liveCert.awardName}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-slate-500 mb-0.5">获奖对象类型</div>
+                            <div className="font-semibold text-slate-900">
+                              {liveCert.recipientType}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-slate-500 mb-0.5">获奖对象名称</div>
+                            <div className="font-extrabold text-slate-900">
+                              {liveCert.recipientName}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-slate-500 mb-0.5">所属院校</div>
+                            <div className="font-semibold text-slate-900">
+                              {liveCert.university}
+                            </div>
+                          </div>
+                          {liveCert.teamName && (
+                            <div>
+                              <div className="text-slate-500 mb-0.5">所属队伍</div>
+                              <div className="font-semibold text-slate-900">
+                                {liveCert.teamName}
+                              </div>
+                            </div>
+                          )}
+                          {liveCert.captainName && (
+                            <div>
+                              <div className="text-slate-500 mb-0.5">队长姓名</div>
+                              <div className="font-semibold text-slate-900">
+                                {liveCert.captainName}
+                              </div>
+                            </div>
+                          )}
+                          {liveCert.membersSummary && (
+                            <div className="sm:col-span-2">
+                              <div className="text-slate-500 mb-0.5">团队成员</div>
+                              <div className="font-medium text-slate-800">
+                                {liveCert.membersSummary}
+                              </div>
+                            </div>
+                          )}
                         </div>
                       </div>
-
-                      <div className="pt-3 border-t border-slate-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px] text-slate-500 font-mono-num">
-                        <span>防伪摘要：{rec.verifyHash}</span>
-                        <span className="text-emerald-700 font-semibold">
-                          ✓ 国家信息安全工程技术研究中心核准
-                        </span>
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -4438,6 +4775,99 @@ export default function App() {
                   前往【专家认证】
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 首页往届回顾详情弹窗（展示详细字段与 Markdown 内容详情） */}
+      {activePastReviewModal && (
+        <div
+          className="fixed inset-0 z-[75] bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
+          onClick={() => setActivePastReviewModal(null)}
+        >
+          <div
+            className="bg-white rounded-2xl border border-slate-200 max-w-3xl w-full my-6 overflow-hidden shadow-2xl flex flex-col max-h-[90vh]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-6 py-4 bg-gradient-to-r from-[#0F172A] via-[#0369A1] to-[#0284C7] text-white flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="px-2.5 py-0.5 rounded bg-white/15 border border-white/25 text-xs font-extrabold font-mono shrink-0">
+                  {activePastReviewModal.year} 届
+                </span>
+                <h3 className="font-extrabold text-sm sm:text-base text-white truncate">
+                  {activePastReviewModal.title}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActivePastReviewModal(null)}
+                className="p-1.5 rounded-lg text-white/80 hover:text-white hover:bg-white/10 cursor-pointer shrink-0"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-5 overflow-y-auto flex-1">
+              {/* 封面海报与基础元数据 */}
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-5 items-stretch">
+                <div className="md:col-span-5 rounded-xl overflow-hidden border border-slate-200 bg-slate-950 aspect-[16/10] md:aspect-auto md:min-h-[180px]">
+                  <img
+                    src={activePastReviewModal.imageUrl}
+                    alt={activePastReviewModal.title}
+                    className="w-full h-full object-cover"
+                  />
+                </div>
+                <div className="md:col-span-7 rounded-xl bg-slate-50 border border-slate-200/80 p-4 flex flex-col justify-between gap-3 text-xs">
+                  <div className="space-y-2.5">
+                    <div>
+                      <span className="text-[11px] font-bold text-slate-400 block">回顾主题标题</span>
+                      <div className="text-sm sm:text-base font-extrabold text-slate-900 mt-0.5 leading-snug">
+                        {activePastReviewModal.title}
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-3 pt-1 border-t border-slate-200/80">
+                      <div>
+                        <span className="text-[11px] font-bold text-slate-400 block">所属届次</span>
+                        <span className="font-mono font-bold text-[#0369A1] text-sm">
+                          {activePastReviewModal.year} 届
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-[11px] font-bold text-slate-400 block">最近更新</span>
+                        <span className="font-mono font-semibold text-slate-700">
+                          {activePastReviewModal.updatedAt || '—'}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* 内容详情（Markdown 富文本渲染） */}
+              <div className="rounded-xl border border-slate-200/90 bg-white p-5">
+                <div className="text-xs font-extrabold text-slate-800 pb-2.5 mb-3 border-b border-slate-100 flex items-center gap-2">
+                  <span className="w-1.5 h-4 rounded-full bg-[#0284C7]" />
+                  <span>往届回顾内容详情</span>
+                </div>
+                <HelpMarkdownDocumentView
+                  content={
+                    activePastReviewModal.contentMarkdown?.trim() ||
+                    `## ${activePastReviewModal.title}\n\n${activePastReviewModal.year} 届“长城杯”网数智安全大赛圆满落幕，欢迎点击下方按钮进入该届优秀作品典藏回顾。`
+                  }
+                  compact
+                />
+              </div>
+            </div>
+
+            <div className="px-6 py-4 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-3 shrink-0">
+              <button
+                type="button"
+                onClick={() => setActivePastReviewModal(null)}
+                className="px-5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer"
+              >
+                关闭
+              </button>
             </div>
           </div>
         </div>

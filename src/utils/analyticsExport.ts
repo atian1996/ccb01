@@ -5,6 +5,7 @@ import {
   type NormalizedAnalyticsTeam,
   CTF_DIRECTION_KEYS,
   EDUCATION_BUCKETS,
+  WORKS_ATTACHMENT_STORAGE_QUOTA_BYTES,
   buildCumulativeTrendPoints,
   buildDailyRegistrationTrendSeries,
   computePortraitMetrics,
@@ -492,6 +493,9 @@ export function exportAnalyticsDashboardExcel(params: {
       '各命题方向作品数量TOP10'
     );
 
+    const storageUsagePct = Number(
+      ((totalBytes / WORKS_ATTACHMENT_STORAGE_QUOTA_BYTES) * 100).toFixed(1)
+    );
     const overviewRows: (string | number)[][] = [
       ['统计板块', '分类项', '数量', '占比 / 存储占用'],
       ['赛道分布', '命题挑战赛', challengeCount, `${((challengeCount / worksTeams.length) * 100).toFixed(1)}%`],
@@ -502,10 +506,16 @@ export function exportAnalyticsDashboardExcel(params: {
       ['附件概览', '源码及工程代码包（个）', totalCode, formatBytesReadable(totalCodeBytes)],
       ['附件概览', '其他补充材料（份）', totalOther, formatBytesReadable(totalOtherBytes)],
       ['附件概览', '附件总计（份）', totalFiles, formatBytesReadable(totalBytes)],
+      [
+        '附件概览',
+        `已占用存储占比（总配额 ${formatBytesReadable(WORKS_ATTACHMENT_STORAGE_QUOTA_BYTES)}）`,
+        `${storageUsagePct}%`,
+        storageUsagePct > 60 ? '超过60%预警' : '正常（未超60%）',
+      ],
     ];
     XLSX.utils.book_append_sheet(
       wb,
-      applySheetCols(XLSX.utils.aoa_to_sheet(overviewRows), [14, 24, 12, 18]),
+      applySheetCols(XLSX.utils.aoa_to_sheet(overviewRows), [14, 34, 12, 22]),
       '作品赛道与附件概览'
     );
   } else {
@@ -1130,12 +1140,17 @@ export function exportAnalyticsPdfReport(params: {
       { docs: 0, video: 0, code: 0, other: 0, bytes: 0 }
     );
 
+    const storageUsagePct = Number(
+      ((attTotals.bytes / WORKS_ATTACHMENT_STORAGE_QUOTA_BYTES) * 100).toFixed(1)
+    );
     ctx.fillStyle = '#0284C7';
     ctx.font = 'bold 17px "Noto Sans SC", sans-serif';
     ctx.fillText(
       `命题挑战赛：${challengeCnt} 队   |   自由作品赛：${freeCnt} 队   |   附件总数：${
         attTotals.docs + attTotals.video + attTotals.code + attTotals.other
-      } 个（总大小：${formatBytesReadable(attTotals.bytes)}）`,
+      } 个（${formatBytesReadable(attTotals.bytes)} / ${formatBytesReadable(
+        WORKS_ATTACHMENT_STORAGE_QUOTA_BYTES
+      )}，已占用 ${storageUsagePct}%${storageUsagePct > 60 ? ' ⚠ 超60%预警' : ''}）`,
       70,
       292
     );

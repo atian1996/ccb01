@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   Award,
   BarChart3,
   Building2,
@@ -48,6 +49,7 @@ import {
   type AnalyticsStatusScope,
   type AnalyticsTabKey,
   CTF_DIRECTION_KEYS,
+  WORKS_ATTACHMENT_STORAGE_QUOTA_BYTES,
   buildDailyRegistrationTrendSeries,
   buildRegionHierarchy,
   computeHeatAnalytics,
@@ -105,14 +107,13 @@ const DEFAULT_GLOBAL_FILTER: AnalyticsGlobalFilter = {
 const ANALYTICS_SECTIONS: {
   key: AnalyticsTabKey;
   label: string;
-  subtitle: string;
   icon: React.FC<{ className?: string }>;
 }[] = [
-  { key: 'overview', label: '综合总览', subtitle: '核心规模指标、全链路转化漏斗与七大赛区分布', icon: BarChart3 },
-  { key: 'trend', label: '报名趋势分析', subtitle: '默认统计近一年 365 天按日新增报名队伍数与参赛总人数动态走势', icon: TrendingUp },
-  { key: 'portrait', label: '参赛画像分析', subtitle: '省域分布、高校 TOP20 排行、学历层次与身份构成', icon: Users },
-  { key: 'works_dist', label: '作品分布分析', subtitle: '作品赛道结构、附件存储规模与各命题方向作品数量 TOP10', icon: Layers },
-  { key: 'heat', label: '赛事热度分析', subtitle: '默认按日统计近一年 365 天赛事访问量走势与各赛事访问量及报名转化排行', icon: Flame },
+  { key: 'overview', label: '综合总览', icon: BarChart3 },
+  { key: 'trend', label: '报名趋势分析', icon: TrendingUp },
+  { key: 'portrait', label: '参赛画像分析', icon: Users },
+  { key: 'works_dist', label: '作品分布分析', icon: Layers },
+  { key: 'heat', label: '赛事热度分析', icon: Flame },
 ];
 
 export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = ({
@@ -457,12 +458,21 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
       .sort((a, b) => b.count - a.count)
       .slice(0, 10);
 
+    const storageQuotaBytes = WORKS_ATTACHMENT_STORAGE_QUOTA_BYTES;
+    const storageUsagePct =
+      storageQuotaBytes > 0
+        ? Number(((attTotals.totalBytes / storageQuotaBytes) * 100).toFixed(1))
+        : 0;
+
     return {
       worksScopedCount: worksScoped.length,
       challengeCount: challengeTeams.length,
       freeCount: freeTeams.length,
       attTotals,
       directionRanking,
+      storageQuotaBytes,
+      storageUsagePct,
+      isStorageWarning: storageUsagePct > 60,
     };
   }, [scopedTeams]);
 
@@ -840,10 +850,7 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
             <div className="w-8 h-8 rounded-xl bg-sky-50 border border-sky-200/80 text-[#0284C7] flex items-center justify-center shrink-0">
               <BarChart3 className="w-4 h-4" />
             </div>
-            <div>
-              <h2 className="text-base font-extrabold text-slate-900">1. 综合总览</h2>
-              <p className="text-xs text-slate-500">{ANALYTICS_SECTIONS[0].subtitle}</p>
-            </div>
+            <h2 className="text-base font-extrabold text-slate-900">1. 综合总览</h2>
           </div>
         </div>
 
@@ -1049,10 +1056,7 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
             <div className="w-8 h-8 rounded-xl bg-sky-50 border border-sky-200/80 text-[#0284C7] flex items-center justify-center">
               <TrendingUp className="w-4 h-4" />
             </div>
-            <div>
-              <h2 className="text-base font-extrabold text-slate-900">2. 报名趋势分析</h2>
-              <p className="text-xs text-slate-500">{ANALYTICS_SECTIONS[1].subtitle}</p>
-            </div>
+            <h2 className="text-base font-extrabold text-slate-900">2. 报名趋势分析</h2>
           </div>
         </div>
 
@@ -1102,10 +1106,7 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
             <div className="w-8 h-8 rounded-xl bg-sky-50 border border-sky-200/80 text-[#0284C7] flex items-center justify-center">
               <Users className="w-4 h-4" />
             </div>
-            <div>
-              <h2 className="text-base font-extrabold text-slate-900">3. 参赛画像分析</h2>
-              <p className="text-xs text-slate-500">{ANALYTICS_SECTIONS[2].subtitle}</p>
-            </div>
+            <h2 className="text-base font-extrabold text-slate-900">3. 参赛画像分析</h2>
           </div>
         </div>
 
@@ -1262,10 +1263,7 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
             <div className="w-8 h-8 rounded-xl bg-sky-50 border border-sky-200/80 text-[#0284C7] flex items-center justify-center shrink-0">
               <Layers className="w-4 h-4" />
             </div>
-            <div>
-              <h2 className="text-base font-extrabold text-slate-900">4. 作品分布分析</h2>
-              <p className="text-xs text-slate-500">{ANALYTICS_SECTIONS[3].subtitle}</p>
-            </div>
+            <h2 className="text-base font-extrabold text-slate-900">4. 作品分布分析</h2>
           </div>
         </div>
 
@@ -1343,6 +1341,56 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
                       合计 {worksAnalysis.attTotals.totalCount} 份 ·{' '}
                       {formatBytesReadable(worksAnalysis.attTotals.totalBytes)}
                     </span>
+                  </div>
+
+                  {/* 存储空间占用占比及超过 60% 预警提示 */}
+                  <div
+                    className={`rounded-xl border px-3.5 py-2.5 space-y-2 ${
+                      worksAnalysis.isStorageWarning
+                        ? 'bg-amber-50/80 border-amber-200'
+                        : 'bg-slate-50 border-slate-200/80'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-bold text-slate-700">
+                        已占用存储占比（配额{' '}
+                        <span className="font-mono-num">
+                          {formatBytesReadable(worksAnalysis.storageQuotaBytes)}
+                        </span>
+                        ）
+                      </span>
+                      <div className="flex items-center gap-1.5 font-mono-num font-extrabold">
+                        <span
+                          className={
+                            worksAnalysis.isStorageWarning
+                              ? 'text-amber-700'
+                              : 'text-[#0284C7]'
+                          }
+                        >
+                          {worksAnalysis.storageUsagePct.toFixed(1)}%
+                        </span>
+                        {worksAnalysis.isStorageWarning && (
+                          <span
+                            title="存储占用已超过 60% 阈值，请注意扩容或清理冗余附件"
+                            className="inline-flex items-center text-amber-600"
+                          >
+                            <AlertTriangle className="w-4 h-4 shrink-0" />
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="w-full h-2 rounded-full bg-white/90 border border-slate-200/70 overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-all ${
+                          worksAnalysis.isStorageWarning
+                            ? 'bg-amber-500'
+                            : 'bg-[#0284C7]'
+                        }`}
+                        style={{
+                          width: `${Math.min(100, Math.max(0, worksAnalysis.storageUsagePct))}%`,
+                        }}
+                      />
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-2 gap-3 text-xs flex-1 content-center">
@@ -1445,10 +1493,7 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
             <div className="w-8 h-8 rounded-xl bg-sky-50 border border-sky-200/80 text-[#0284C7] flex items-center justify-center shrink-0">
               <Flame className="w-4 h-4" />
             </div>
-            <div>
-              <h2 className="text-base font-extrabold text-slate-900">5. 赛事热度分析</h2>
-              <p className="text-xs text-slate-500">{ANALYTICS_SECTIONS[4].subtitle}</p>
-            </div>
+            <h2 className="text-base font-extrabold text-slate-900">5. 赛事热度分析</h2>
           </div>
         </div>
 

@@ -37,6 +37,10 @@ import {
 } from './TeamRegistrationSystem';
 import {
   WORKS_ATTACHMENT_SLOTS_META,
+  resolveWorksAttachmentConfig,
+  matchesAllowedAttachmentExts,
+  buildAcceptAttrFromExts,
+  formatAllowedExtsSummary,
   formatWorksTrackLabel,
   formatBytesReadable,
   resolveWorksAuditStages,
@@ -267,21 +271,47 @@ export const WorksMyRegistrationsPanel: React.FC<WorksMyRegistrationsPanelProps>
     setSuppError(null);
 
     const slotMeta = WORKS_ATTACHMENT_SLOTS_META.find((m) => m.slot === slot)!;
+    const cfg = finalSupplementModalTeam
+      ? getTeamWorksConfig(finalSupplementModalTeam.competitionId)
+      : null;
+    const attCfg = resolveWorksAttachmentConfig(cfg);
+    const slotRule = attCfg.slots[slot];
+    const maxTotalBytes = Math.round(attCfg.maxTotalSizeGb * 1024 * 1024 * 1024);
+
+    let slotCount = suppAttachments.filter((a) => a.slot === slot).length;
+    let pendingBytes = suppAttachments.reduce((acc, a) => acc + a.sizeBytes, 0);
+
     const ts = getWorksCurrentDateTimeString();
     const added: WorksAttachmentItem[] = [];
 
     for (const file of Array.from(files)) {
-      const extMatch = file.name.toLowerCase().match(/\.([a-z0-9]+)$/);
-      const ext = extMatch ? extMatch[1] : '';
-      if (!ext || !slotMeta.acceptExts.includes(ext)) {
+      if (slotCount >= slotRule.maxCount) {
         setSuppError(
-          `格式校验失败：【${slotMeta.label}】仅支持 ${slotMeta.acceptExts
-            .map((x) => `.${x}`)
-            .join(' / ')} 格式，文件「${file.name}」不被允许。`
+          `数量超限：【${slotMeta.label}】最多允许上传 ${slotRule.maxCount} 个附件。`
+        );
+        continue;
+      }
+      const { matched, ext } = matchesAllowedAttachmentExts(
+        file.name,
+        slotRule.allowedExts
+      );
+      if (!matched) {
+        setSuppError(
+          `格式校验失败：【${slotMeta.label}】仅支持 ${formatAllowedExtsSummary(
+            slotRule.allowedExts
+          )} 格式，文件「${file.name}」不被允许。`
         );
         continue;
       }
       const sizeBytes = Math.max(file.size, 1024 * 256);
+      if (pendingBytes + sizeBytes > maxTotalBytes) {
+        setSuppError(
+          `总容量超限：当前作品附件总大小不可超过 ${attCfg.maxTotalSizeGb} GB，添加「${file.name}」后将超出配额。`
+        );
+        continue;
+      }
+      slotCount += 1;
+      pendingBytes += sizeBytes;
       added.push({
         id: `watt-fin-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         slot,
@@ -359,6 +389,24 @@ export const WorksMyRegistrationsPanel: React.FC<WorksMyRegistrationsPanelProps>
         `以下必传作品附件槽位不能为空：${missingRequired.map((m) => m.label).join('、')}。`
       );
       return;
+    }
+    const attCfg = resolveWorksAttachmentConfig(cfg);
+    const totalSuppBytes = suppAttachments.reduce((acc, a) => acc + a.sizeBytes, 0);
+    if (totalSuppBytes > Math.round(attCfg.maxTotalSizeGb * 1024 * 1024 * 1024)) {
+      setSuppError(
+        `作品附件总大小超出配置上限（${attCfg.maxTotalSizeGb} GB），请删除部分附件后再提交。`
+      );
+      return;
+    }
+    for (const slotMeta of WORKS_ATTACHMENT_SLOTS_META) {
+      const rule = attCfg.slots[slotMeta.slot];
+      const count = suppAttachments.filter((a) => a.slot === slotMeta.slot).length;
+      if (count > rule.maxCount) {
+        setSuppError(
+          `【${slotMeta.label}】当前共有 ${count} 个附件，超出配置上限（${rule.maxCount} 个）。`
+        );
+        return;
+      }
     }
     setSuppError(null);
     setSuppConfirmOpen(true);
@@ -623,18 +671,32 @@ export const WorksMyRegistrationsPanel: React.FC<WorksMyRegistrationsPanelProps>
                   </div>
 
                   {/* 3. 作品附件上传（4个槽位，与报名填写页完全一致） */}
+                  {(() => {
+                    const modalAttCfg = resolveWorksAttachmentConfig(
+                      getTeamWorksConfig(activeSuppTeam.competitionId)
+                    );
+                    const totalSuppBytes = suppAttachments.reduce(
+                      (acc, a) => acc + a.sizeBytes,
+                      0
+                    );
+                    return (
                   <div className="space-y-3">
-                    <div className="flex items-center justify-between">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-xs font-extrabold text-slate-900">
-                        作品附件上传（4 类槽位 · 默认保留最新版文件，可删除替换或新增）
+                        作品附件上传（4 类槽位 · 总上限 {modalAttCfg.maxTotalSizeGb} GB，可删除替换或新增）
                       </span>
-                      <span className="text-[11px] text-slate-500 font-mono-num">
-                        当前共 {suppAttachments.length} 份附件
+                      <span className="text-[11px] text-slate-600 font-mono-num font-semibold">
+                        当前共 {suppAttachments.length} 份附件 · 已用{' '}
+                        {formatBytesReadable(totalSuppBytes)} /{' '}
+                        {modalAttCfg.maxTotalSizeGb.toFixed(2)} GB
                       </span>
                     </div>
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
                       {WORKS_ATTACHMENT_SLOTS_META.map((slotMeta) => {
                         const slotFiles = suppAttachments.filter((a) => a.slot === slotMeta.slot);
+                        const slotRule = modalAttCfg.slots[slotMeta.slot];
+                        const acceptAttr = buildAcceptAttrFromExts(slotRule.allowedExts);
+                        const allowedSummary = formatAllowedExtsSummary(slotRule.allowedExts);
                         const SlotIcon =
                           slotMeta.slot === 'techDoc'
                             ? FileText
@@ -662,6 +724,9 @@ export const WorksMyRegistrationsPanel: React.FC<WorksMyRegistrationsPanelProps>
                                       选传
                                     </span>
                                   )}
+                                  <span className="px-1.5 py-0.5 rounded bg-sky-50 text-[#0369A1] border border-sky-200 text-[10px] font-mono-num font-bold">
+                                    {slotFiles.length} / {slotRule.maxCount} 个
+                                  </span>
                                 </div>
                                 <div className="flex items-center gap-1.5 shrink-0">
                                   <button
@@ -687,13 +752,17 @@ export const WorksMyRegistrationsPanel: React.FC<WorksMyRegistrationsPanelProps>
                                   }}
                                   type="file"
                                   multiple
-                                  accept={slotMeta.acceptExts.map((ext) => `.${ext}`).join(',')}
+                                  accept={acceptAttr}
                                   onChange={(e) => handleSuppSlotFileChange(slotMeta.slot, e)}
                                   className="hidden"
                                 />
                               </div>
                               <p className="text-[11px] text-slate-500 mt-1 leading-relaxed">
-                                {slotMeta.hint}
+                                {slotMeta.required ? '必传' : '选传'} · 允许格式：{allowedSummary} · 最多{' '}
+                                <span className="font-mono-num font-bold text-slate-700">
+                                  {slotRule.maxCount}
+                                </span>{' '}
+                                个附件（{slotMeta.hint}）
                               </p>
                             </div>
 
@@ -794,6 +863,8 @@ export const WorksMyRegistrationsPanel: React.FC<WorksMyRegistrationsPanelProps>
                       })}
                     </div>
                   </div>
+                    );
+                  })()}
                 </div>
 
                 <div className="px-6 py-4 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3 shrink-0">

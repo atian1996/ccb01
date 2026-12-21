@@ -42,6 +42,10 @@ import {
 import {
   WORKS_PROPOSITION_DIRECTIONS,
   WORKS_ATTACHMENT_SLOTS_META,
+  resolveWorksAttachmentConfig,
+  matchesAllowedAttachmentExts,
+  buildAcceptAttrFromExts,
+  formatAllowedExtsSummary,
   formatBytesReadable,
   buildWorksDivisionSummaryText,
   getWorksCurrentDateTimeString,
@@ -91,7 +95,6 @@ interface WorksRegistrationFormPageProps {
   onSubmitOfficial: (team: WorksTeamRecord) => void;
 }
 
-const MAX_TOTAL_BYTES = 6 * 1024 * 1024 * 1024; // 6GB 业务单作品总上限
 const MAX_SINGLE_RESUMABLE_BYTES = 10 * 1024 * 1024 * 1024; // 10GB 分片断点续传引擎上限
 
 export const WorksRegistrationFormPage: React.FC<WorksRegistrationFormPageProps> = ({
@@ -117,6 +120,10 @@ export const WorksRegistrationFormPage: React.FC<WorksRegistrationFormPageProps>
   const maxAdvisorCount = worksConfig?.advisorMaxCount ?? 2;
   const includeAdvisor = maxAdvisorCount > 0;
   const allowCrossSchool = false;
+  const attachmentConfig = resolveWorksAttachmentConfig(worksConfig);
+  const maxTotalAttachmentBytes = Math.round(
+    attachmentConfig.maxTotalSizeGb * 1024 * 1024 * 1024
+  );
   const configuredPropositionDirections =
     worksConfig?.propositionDirections && worksConfig.propositionDirections.length > 0
       ? worksConfig.propositionDirections
@@ -411,18 +418,30 @@ export const WorksRegistrationFormPage: React.FC<WorksRegistrationFormPageProps>
     setUploadError(null);
 
     const slotMeta = WORKS_ATTACHMENT_SLOTS_META.find((m) => m.slot === slot)!;
+    const slotRule = attachmentConfig.slots[slot];
     const queued: UploadTaskState[] = [];
+    let slotCount =
+      attachments.filter((a) => a.slot === slot).length +
+      uploadTasks.filter((t) => t.slot === slot).length;
     let pendingBytes =
       totalUploadedBytes + uploadTasks.reduce((acc, t) => acc + t.sizeBytes, 0);
 
     for (const file of Array.from(files)) {
-      const extMatch = file.name.toLowerCase().match(/\.([a-z0-9]+)$/);
-      const ext = extMatch ? extMatch[1] : '';
-      if (!ext || !slotMeta.acceptExts.includes(ext)) {
+      if (slotCount >= slotRule.maxCount) {
         setUploadError(
-          `格式校验失败：【${slotMeta.label}】仅支持 ${slotMeta.acceptExts
-            .map((x) => `.${x}`)
-            .join(' / ')} 格式，文件「${file.name}」不被允许。`
+          `数量超限：【${slotMeta.label}】最多允许上传 ${slotRule.maxCount} 个附件。`
+        );
+        continue;
+      }
+      const { matched, ext } = matchesAllowedAttachmentExts(
+        file.name,
+        slotRule.allowedExts
+      );
+      if (!matched) {
+        setUploadError(
+          `格式校验失败：【${slotMeta.label}】仅支持 ${formatAllowedExtsSummary(
+            slotRule.allowedExts
+          )} 格式，文件「${file.name}」不被允许。`
         );
         continue;
       }
@@ -432,12 +451,13 @@ export const WorksRegistrationFormPage: React.FC<WorksRegistrationFormPageProps>
         );
         continue;
       }
-      if (pendingBytes + file.size > MAX_TOTAL_BYTES) {
+      if (pendingBytes + file.size > maxTotalAttachmentBytes) {
         setUploadError(
-          `总容量超限：当前作品附件总大小不可超过 6GB，添加「${file.name}」后将超出配额。`
+          `总容量超限：当前作品附件总大小不可超过 ${attachmentConfig.maxTotalSizeGb} GB，添加「${file.name}」后将超出配额。`
         );
         continue;
       }
+      slotCount += 1;
       pendingBytes += file.size;
       queued.push({
         id: `watt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -490,6 +510,14 @@ export const WorksRegistrationFormPage: React.FC<WorksRegistrationFormPageProps>
   // 一键模拟上传全套演示附件（带真实分片断点续传进度条体验）
   const handleQuickDemoUploadAll = () => {
     setUploadError(null);
+    const pickDemoExt = (slot: Exclude<WorksAttachmentSlot, 'finalSupplement'>, fallback: string) => {
+      const allowed = attachmentConfig.slots[slot].allowedExts;
+      if (!allowed || allowed.length === 0) return fallback;
+      return allowed.includes(fallback) ? fallback : allowed[0];
+    };
+    const techExt = pickDemoExt('techDoc', 'pdf');
+    const videoExt = pickDemoExt('demoVideo', 'mp4');
+    const codeExt = pickDemoExt('codePackage', 'zip');
     const demoSpecs: {
       slot: Exclude<WorksAttachmentSlot, 'finalSupplement'>;
       name: string;
@@ -498,29 +526,37 @@ export const WorksRegistrationFormPage: React.FC<WorksRegistrationFormPageProps>
     }[] = [
       {
         slot: 'techDoc',
-        name: `${workTitle.trim() || '作品赛技术方案'}_技术方案白皮书.pdf`,
+        name: `${workTitle.trim() || '作品赛技术方案'}_技术方案白皮书.${techExt}`,
         sizeBytes: 15800000,
-        ext: 'pdf',
+        ext: techExt,
       },
       {
         slot: 'demoVideo',
-        name: `${workTitle.trim() || '作品赛系统'}_高清演示视频_1080P.mp4`,
+        name: `${workTitle.trim() || '作品赛系统'}_高清演示视频_1080P.${videoExt}`,
         sizeBytes: 486000000,
-        ext: 'mp4',
+        ext: videoExt,
       },
       {
         slot: 'codePackage',
-        name: `${teamName.trim() || 'works-team'}_source_code.zip`,
+        name: `${teamName.trim() || 'works-team'}_source_code.${codeExt}`,
         sizeBytes: 128000000,
-        ext: 'zip',
+        ext: codeExt,
       },
     ];
     const tasks: UploadTaskState[] = [];
+    let pendingBytes =
+      totalUploadedBytes + uploadTasks.reduce((acc, t) => acc + t.sizeBytes, 0);
     demoSpecs.forEach((spec) => {
-      const alreadyHas =
-        attachments.some((a) => a.slot === spec.slot) ||
-        uploadTasks.some((t) => t.slot === spec.slot);
-      if (!alreadyHas) {
+      const slotRule = attachmentConfig.slots[spec.slot];
+      const currentSlotCount =
+        attachments.filter((a) => a.slot === spec.slot).length +
+        uploadTasks.filter((t) => t.slot === spec.slot).length;
+      if (
+        currentSlotCount === 0 &&
+        slotRule.maxCount >= 1 &&
+        pendingBytes + spec.sizeBytes <= maxTotalAttachmentBytes
+      ) {
+        pendingBytes += spec.sizeBytes;
         tasks.push({
           id: `watt-demo-${Date.now()}-${spec.slot}`,
           slot: spec.slot,
@@ -529,7 +565,7 @@ export const WorksRegistrationFormPage: React.FC<WorksRegistrationFormPageProps>
           ext: spec.ext,
           progress: 12,
           paused: false,
-          speedLabel: '54.2 MB/s · 10GB断点续传通道',
+          speedLabel: '54.2 MB/s · 断点续传通道',
         });
       }
     });
@@ -571,6 +607,20 @@ export const WorksRegistrationFormPage: React.FC<WorksRegistrationFormPageProps>
   if (!hasTechDoc) submitBlockReasons.push('缺少必传附件：技术方案文档');
   if (!hasDemoVideo) submitBlockReasons.push('缺少必传附件：演示视频');
   if (!hasCodePackage) submitBlockReasons.push('缺少必传附件：代码包');
+  if (totalUploadedBytes > maxTotalAttachmentBytes) {
+    submitBlockReasons.push(
+      `作品附件总大小超出 ${attachmentConfig.maxTotalSizeGb} GB 上限`
+    );
+  }
+  WORKS_ATTACHMENT_SLOTS_META.forEach((slotMeta) => {
+    const slotRule = attachmentConfig.slots[slotMeta.slot];
+    const count = attachments.filter((a) => a.slot === slotMeta.slot).length;
+    if (count > slotRule.maxCount) {
+      submitBlockReasons.push(
+        `【${slotMeta.label}】附件数量（${count}个）超出上限（${slotRule.maxCount}个）`
+      );
+    }
+  });
   if (uploadTasks.length > 0) submitBlockReasons.push('仍有附件正在分片上传中');
 
   const canOfficialSubmit = submitBlockReasons.length === 0;
@@ -1655,13 +1705,15 @@ export const WorksRegistrationFormPage: React.FC<WorksRegistrationFormPageProps>
                 </h2>
                 <p className="text-xs text-slate-500 mt-1">
                   请依次上传<strong>技术方案文档、演示视频、代码包</strong>（必传）及
-                  <strong>其他补充材料</strong>（选传）；总大小不超过 <strong>6GB</strong>，支持{' '}
-                  <strong>10GB 大文件分片断点续传</strong> 与强格式校验。
+                  <strong>其他补充材料</strong>（选传）；总大小不超过{' '}
+                  <strong>{attachmentConfig.maxTotalSizeGb} GB</strong>，支持{' '}
+                  <strong>大文件分片断点续传</strong> 与格式/数量校验。
                 </p>
               </div>
               <div className="flex items-center gap-3">
                 <span className="text-xs font-mono-num px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 font-bold">
-                  已用容量：{formatBytesReadable(totalUploadedBytes)} / 6.00 GB
+                  已用容量：{formatBytesReadable(totalUploadedBytes)} /{' '}
+                  {attachmentConfig.maxTotalSizeGb.toFixed(2)} GB
                 </span>
                 <button
                   type="button"
@@ -1760,6 +1812,9 @@ export const WorksRegistrationFormPage: React.FC<WorksRegistrationFormPageProps>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {WORKS_ATTACHMENT_SLOTS_META.map((slotMeta) => {
                 const slotFiles = attachments.filter((a) => a.slot === slotMeta.slot);
+                const slotRule = attachmentConfig.slots[slotMeta.slot];
+                const acceptAttr = buildAcceptAttrFromExts(slotRule.allowedExts);
+                const allowedSummary = formatAllowedExtsSummary(slotRule.allowedExts);
                 const SlotIcon =
                   slotMeta.slot === 'techDoc'
                     ? FileText
@@ -1788,11 +1843,14 @@ export const WorksRegistrationFormPage: React.FC<WorksRegistrationFormPageProps>
                               选传
                             </span>
                           )}
+                          <span className="px-1.5 py-0.5 rounded bg-sky-50 text-[#0369A1] border border-sky-200 text-[10px] font-mono-num font-bold">
+                            {slotFiles.length} / {slotRule.maxCount} 个
+                          </span>
                         </div>
                         <button
                           type="button"
                           onClick={() => fileInputRefs.current[slotMeta.slot]?.click()}
-                          className="px-2.5 py-1 rounded-lg bg-white hover:bg-sky-50 border border-slate-300 hover:border-[#0284C7] text-xs font-bold text-[#0284C7] inline-flex items-center gap-1 cursor-pointer"
+                          className="px-2.5 py-1 rounded-lg bg-white hover:bg-sky-50 border border-slate-300 hover:border-[#0284C7] text-xs font-bold text-[#0284C7] inline-flex items-center gap-1 cursor-pointer shrink-0"
                         >
                           <Upload className="w-3.5 h-3.5" />
                           <span>选择文件</span>
@@ -1803,13 +1861,17 @@ export const WorksRegistrationFormPage: React.FC<WorksRegistrationFormPageProps>
                           }}
                           type="file"
                           multiple
-                          accept={slotMeta.acceptExts.map((ext) => `.${ext}`).join(',')}
+                          accept={acceptAttr}
                           onChange={(e) => handleSlotFileChange(slotMeta.slot, e)}
                           className="hidden"
                         />
                       </div>
                       <p className="text-[11px] text-slate-500 mt-1.5 leading-relaxed">
-                        {slotMeta.hint}
+                        {slotMeta.required ? '必传' : '选传'} · 允许格式：{allowedSummary} · 最多{' '}
+                        <span className="font-mono-num font-bold text-slate-700">
+                          {slotRule.maxCount}
+                        </span>{' '}
+                        个附件（{slotMeta.hint}）
                       </p>
                     </div>
 

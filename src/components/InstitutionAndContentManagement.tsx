@@ -4424,7 +4424,7 @@ export const INITIAL_MANAGED_NOTICES: ManagedNoticeItem[] = [
     date: '10-29',
     fullDate: '2026-10-29',
     isPinned: false,
-    category: '创新赛通知',
+    category: '防护赛通知',
     summary: '拟面向全国八大分赛区增补30名高校赛事联络员，负责分赛区学籍核验协查与赛事组织联动。',
     viewsCount: 0,
     department: '大赛高校联络工作组',
@@ -4440,7 +4440,7 @@ export const INITIAL_MANAGED_NOTICES: ManagedNoticeItem[] = [
 
 const MANAGED_NOTICE_CATEGORIES: NoticeCategoryType[] = [
   '通知',
-  '创新赛通知',
+  '防护赛通知',
   '作品赛通知',
 ];
 
@@ -7736,11 +7736,13 @@ export const FrontendNewsPage: React.FC<FrontendNewsPageProps> = ({
   }, [newsList]);
 
   const filteredNews = useMemo(() => {
+    const kw = keyword.trim().toLowerCase();
     return publishedSortedNews.filter((item) => {
       if (
-        keyword.trim() &&
-        !item.title.toLowerCase().includes(keyword.trim().toLowerCase()) &&
-        !item.summary.toLowerCase().includes(keyword.trim().toLowerCase())
+        kw &&
+        !item.title.toLowerCase().includes(kw) &&
+        !item.summary.toLowerCase().includes(kw) &&
+        !(item.content || '').toLowerCase().includes(kw)
       ) {
         return false;
       }
@@ -7765,7 +7767,7 @@ export const FrontendNewsPage: React.FC<FrontendNewsPageProps> = ({
                 setKeyword(e.target.value);
                 setCurrentPage(1);
               }}
-              placeholder="搜索新闻标题或摘要内容"
+              placeholder="搜索新闻标题、摘要及正文内容"
               className="w-full pl-10 pr-4 py-2.5 text-xs sm:text-sm bg-white/85 backdrop-blur-md border border-white rounded-full shadow-xs focus:bg-white focus:border-[#165CCC] focus:outline-none text-[#232A65]"
             />
           </div>
@@ -8298,7 +8300,8 @@ export const FrontendMomentsPage: React.FC<FrontendMomentsPageProps> = ({
       if (
         kw &&
         !item.title.toLowerCase().includes(kw) &&
-        !item.summary.toLowerCase().includes(kw)
+        !item.summary.toLowerCase().includes(kw) &&
+        !(item.content || '').toLowerCase().includes(kw)
       ) {
         return false;
       }
@@ -8343,7 +8346,7 @@ export const FrontendMomentsPage: React.FC<FrontendMomentsPageProps> = ({
                 setKeyword(e.target.value);
                 setVisibleCount(8);
               }}
-              placeholder="搜索动态标题或摘要内容..."
+              placeholder="搜索动态标题、摘要及正文内容"
               className="w-full pl-10 pr-9 py-2.5 text-xs sm:text-sm bg-white/85 backdrop-blur-md border border-white rounded-full shadow-xs focus:bg-white focus:border-[#165CCC] focus:outline-none text-[#232A65]"
             />
             {keyword && (
@@ -8922,7 +8925,7 @@ export const FrontendMomentDetailPage: React.FC<FrontendMomentDetailPageProps> =
 // 九、前台【通知公告】列表页 + 【通知公告详情】独立二级页面（格式类似赛事新闻，浅色风格，不使用弹窗）
 // ============================================================================
 
-const NOTICE_CATEGORY_OPTIONS = ['通知', '创新赛通知', '作品赛通知'] as const;
+const NOTICE_CATEGORY_OPTIONS = ['通知', '防护赛通知', '作品赛通知'] as const;
 
 interface FrontendNoticesPageProps {
   noticesList: NoticeItem[];
@@ -8953,7 +8956,10 @@ export const FrontendNoticesPage: React.FC<FrontendNoticesPageProps> = ({
       }
       if (keyword.trim()) {
         const q = keyword.trim().toLowerCase();
-        return item.title.toLowerCase().includes(q);
+        const inTitle = item.title.toLowerCase().includes(q);
+        const inSummary = (item.summary || '').toLowerCase().includes(q);
+        const inContent = (item.content || []).join(' ').toLowerCase().includes(q);
+        return inTitle || inSummary || inContent;
       }
       return true;
     });
@@ -9000,7 +9006,7 @@ export const FrontendNoticesPage: React.FC<FrontendNoticesPageProps> = ({
                 setKeyword(e.target.value);
                 setCurrentPage(1);
               }}
-              placeholder="搜索通知标题"
+              placeholder="搜索通知标题、摘要及正文内容"
               className="w-full pl-10 pr-4 py-2.5 text-xs sm:text-sm bg-white/85 backdrop-blur-md border border-white rounded-full shadow-xs focus:bg-white focus:border-[#165CCC] focus:outline-none text-[#232A65]"
             />
           </div>
@@ -9532,6 +9538,24 @@ export const HelpMarkdownDocumentView: React.FC<{ content: string; compact?: boo
         if (line === '---') {
           return <hr key={idx} className="my-5 border-slate-200" />;
         }
+        const imgMatch = line.match(/^!\[(.*?)\]\((.*?)\)$/);
+        if (imgMatch) {
+          return (
+            <figure key={idx} className="my-3 rounded-xl overflow-hidden border border-slate-200 bg-slate-50">
+              <img
+                src={imgMatch[2]}
+                alt={imgMatch[1] || '内容配图'}
+                referrerPolicy="no-referrer"
+                className="w-full max-h-80 object-contain bg-white"
+              />
+              {imgMatch[1] && (
+                <figcaption className="px-3 py-1.5 text-[11px] text-slate-500 text-center border-t border-slate-100">
+                  {imgMatch[1]}
+                </figcaption>
+              )}
+            </figure>
+          );
+        }
         if (line.startsWith('# ')) {
           return (
             <h2
@@ -9889,6 +9913,7 @@ export const AdminHomeConfigManagement: React.FC<AdminHomeConfigManagementProps>
   const [reviewYear, setReviewYear] = useState('2025');
   const [reviewTitle, setReviewTitle] = useState('');
   const [reviewImageUrl, setReviewImageUrl] = useState('');
+  const [reviewContentMarkdown, setReviewContentMarkdown] = useState('');
   const [draggingReviewId, setDraggingReviewId] = useState<string | null>(null);
   const [dragOverReviewId, setDragOverReviewId] = useState<string | null>(null);
 
@@ -9926,6 +9951,7 @@ export const AdminHomeConfigManagement: React.FC<AdminHomeConfigManagementProps>
     setReviewYear('2025');
     setReviewTitle('');
     setReviewImageUrl(pastReviews[0]?.imageUrl || BANNER_POSTER_1);
+    setReviewContentMarkdown(`## 一、赛事概况\n\n请在此编辑本届赛事回顾详情、参赛规模及核心亮点...\n\n- **参赛规模**：全国共有 **300+ 所高校** 参与\n- **核心看点**：聚焦网络与数智安全实战对抗\n\n> 温馨提示：支持 Markdown 语法实时预览，可插入图片。`);
     setIsReviewModalOpen(true);
   };
 
@@ -9934,7 +9960,31 @@ export const AdminHomeConfigManagement: React.FC<AdminHomeConfigManagementProps>
     setReviewYear(item.year);
     setReviewTitle(item.title);
     setReviewImageUrl(item.imageUrl);
+    setReviewContentMarkdown(item.contentMarkdown || '');
     setIsReviewModalOpen(true);
+  };
+
+  const handleInsertReviewMdSnippet = (snippet: string) => {
+    setReviewContentMarkdown((prev) => `${prev ? `${prev.trimEnd()}\n\n` : ''}${snippet}`);
+  };
+
+  const handleReviewMdImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      showToast('请上传 JPG、PNG 或 WebP 格式的图片！');
+      e.target.value = '';
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        handleInsertReviewMdSnippet(`![${file.name.replace(/\.[^.]+$/, '')}](${reader.result})`);
+        showToast(`已插入配图：${file.name}`);
+      }
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
   };
 
   const handleReviewImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -9974,23 +10024,25 @@ export const AdminHomeConfigManagement: React.FC<AdminHomeConfigManagementProps>
               year: reviewYear.trim() || item.year,
               title: reviewTitle.trim(),
               imageUrl: reviewImageUrl.trim(),
+              contentMarkdown: reviewContentMarkdown.trim(),
               updatedAt: nowStr,
             }
           : item
       );
       applyPastReviewsUpdate(next, `编辑往届回顾：${reviewTitle.trim()}`);
-      showToast('已更新往届回顾卡片配置，前台首页已实时同步！');
+      showToast('已更新往届回顾卡片配置与内容详情，前台首页已实时同步！');
     } else {
       const created: PastReviewItem = {
         id: `review-${Date.now()}`,
         year: reviewYear.trim() || '2025',
         title: reviewTitle.trim(),
         imageUrl: reviewImageUrl.trim(),
+        contentMarkdown: reviewContentMarkdown.trim(),
         sortOrder: sortedPastReviews.length + 1,
         updatedAt: nowStr,
       };
       applyPastReviewsUpdate([...sortedPastReviews, created], `新增往届回顾：${created.title}`);
-      showToast('已新增往届回顾卡片，前台首页已实时同步！');
+      showToast('已新增往届回顾卡片与内容详情，前台首页已实时同步！');
     }
     setIsReviewModalOpen(false);
     setEditingReview(null);
@@ -10603,9 +10655,9 @@ export const AdminHomeConfigManagement: React.FC<AdminHomeConfigManagementProps>
       {/* 新增 / 编辑往届回顾弹窗 */}
       {isReviewModalOpen && (
         <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl border border-slate-200 max-w-xl w-full overflow-hidden shadow-2xl my-8">
-            <div className="px-6 py-4 bg-slate-900 text-white font-bold text-sm flex items-center justify-between">
-              <span>{editingReview ? '编辑往届回顾海报卡片' : '新增往届回顾海报卡片'}</span>
+          <div className="bg-white rounded-2xl border border-slate-200 max-w-5xl w-full max-h-[92vh] flex flex-col overflow-hidden shadow-2xl my-auto">
+            <div className="px-6 py-4 bg-slate-900 text-white font-bold text-sm flex items-center justify-between shrink-0">
+              <span>{editingReview ? '编辑往届回顾海报与内容详情' : '新增往届回顾海报与内容详情'}</span>
               <button
                 type="button"
                 onClick={() => {
@@ -10618,73 +10670,161 @@ export const AdminHomeConfigManagement: React.FC<AdminHomeConfigManagementProps>
               </button>
             </div>
 
-            <form onSubmit={handleSaveReview} className="p-6 space-y-4 text-xs">
-              <div className="space-y-2">
-                <label className="block font-bold text-slate-700">
-                  视觉海报图片上传（建议 4:3 主视觉/大合影/奖杯图）{' '}
-                  <span className="text-red-500">*</span>
-                </label>
-                <div className="flex flex-col sm:flex-row items-start sm:items-center gap-2.5">
-                  <label className="px-4 py-2 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0">
-                    <Upload className="w-3.5 h-3.5" />
-                    <span>上传本地图片</span>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      onChange={handleReviewImageUpload}
-                      className="hidden"
-                    />
-                  </label>
-                  <input
-                    type="text"
-                    value={reviewImageUrl}
-                    onChange={(e) => setReviewImageUrl(e.target.value)}
-                    placeholder="或输入海报图片 URL..."
-                    className="w-full px-3 py-2 border border-slate-300 rounded-xl font-mono"
-                  />
-                </div>
-                {reviewImageUrl && (
-                  <div className="mt-2 w-56 aspect-[4/3] rounded-xl overflow-hidden border border-slate-200 bg-slate-100">
-                    <img
-                      src={reviewImageUrl}
-                      alt="往届回顾海报预览"
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover"
-                    />
+            <form onSubmit={handleSaveReview} className="flex flex-col flex-1 min-h-0 text-xs">
+              <div className="p-6 space-y-5 overflow-y-auto flex-1">
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+                  <div className="lg:col-span-5 space-y-2">
+                    <label className="block font-bold text-slate-700">
+                      视觉海报图片上传（建议 4:3 主视觉/大合影/奖杯图）{' '}
+                      <span className="text-red-500">*</span>
+                    </label>
+                    <div className="flex flex-col sm:flex-row items-start sm:items-center gap-2">
+                      <label className="px-3.5 py-2 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0">
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>上传本地图片</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          onChange={handleReviewImageUpload}
+                          className="hidden"
+                        />
+                      </label>
+                      <input
+                        type="text"
+                        value={reviewImageUrl}
+                        onChange={(e) => setReviewImageUrl(e.target.value)}
+                        placeholder="或输入海报图片 URL..."
+                        className="w-full px-3 py-2 border border-slate-300 rounded-xl font-mono"
+                      />
+                    </div>
+                    {reviewImageUrl && (
+                      <div className="mt-2 w-52 aspect-[4/3] rounded-xl overflow-hidden border border-slate-200 bg-slate-100">
+                        <img
+                          src={reviewImageUrl}
+                          alt="往届回顾海报预览"
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover"
+                        />
+                      </div>
+                    )}
                   </div>
-                )}
+
+                  <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-4 gap-3">
+                    <div>
+                      <label className="block font-bold text-slate-700 mb-1">
+                        年份 <span className="text-red-500">*</span>
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={reviewYear}
+                        onChange={(e) => setReviewYear(e.target.value)}
+                        placeholder="如 2025"
+                        className="w-full px-3 py-2 border border-slate-300 rounded-xl font-mono"
+                      />
+                    </div>
+                    <div className="sm:col-span-3">
+                      <label className="block font-bold text-slate-700 mb-1">
+                        单行标题文字 <span className="text-red-500">*</span>
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={reviewTitle}
+                        onChange={(e) => setReviewTitle(e.target.value)}
+                        placeholder="如：2025 · 第二十届 “XX杯” 网数智安全大赛"
+                        className="w-full px-3 py-2 border border-slate-300 rounded-xl"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* 内容详情（带实时预览的 Markdown 编辑器） */}
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="block font-bold text-slate-700">
+                      内容详情（支持 Markdown 语法与实时预览，前台点击往届回顾卡片后在弹窗中展示）
+                    </label>
+                    <span className="text-[11px] text-slate-400">
+                      {reviewContentMarkdown.length} 字符
+                    </span>
+                  </div>
+
+                  <div className="rounded-xl border border-slate-200 overflow-hidden bg-white">
+                    <div className="px-3.5 py-2 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {[
+                          { label: 'H2 章节', snippet: '## 章节标题' },
+                          { label: 'H3 小节', snippet: '### 小节标题' },
+                          { label: '加粗', snippet: '**重点内容**' },
+                          { label: '无序列表', snippet: '- 亮点条目一\n- 亮点条目二' },
+                          { label: '有序列表', snippet: '1. 第一项成果\n2. 第二项成果' },
+                          { label: '引用', snippet: '> 赛事精彩回顾摘要说明。' },
+                          { label: '分割线', snippet: '---' },
+                        ].map((tool) => (
+                          <button
+                            key={tool.label}
+                            type="button"
+                            onClick={() => handleInsertReviewMdSnippet(tool.snippet)}
+                            className="px-2 py-1 rounded-md bg-white hover:bg-sky-50 border border-slate-200 text-slate-700 hover:text-[#0284C7] text-[11px] font-semibold cursor-pointer transition-colors"
+                          >
+                            {tool.label}
+                          </button>
+                        ))}
+                      </div>
+                      <label className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:border-sky-300 hover:text-[#0284C7] text-slate-700 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors">
+                        <ImageIcon className="w-3.5 h-3.5 text-[#0284C7]" />
+                        <span>插入图片</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          onChange={handleReviewMdImageUpload}
+                          className="hidden"
+                        />
+                      </label>
+                    </div>
+
+                    <div className="grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
+                      <div className="flex flex-col">
+                        <div className="px-3.5 py-1.5 bg-slate-50/70 border-b border-slate-100 text-[11px] font-bold text-slate-500 flex items-center gap-1.5">
+                          <FileText className="w-3.5 h-3.5 text-[#0284C7]" />
+                          <span>Markdown 编辑区</span>
+                        </div>
+                        <textarea
+                          rows={12}
+                          value={reviewContentMarkdown}
+                          onChange={(e) => setReviewContentMarkdown(e.target.value)}
+                          placeholder="请输入往届回顾的 Markdown 内容详情..."
+                          className="w-full h-[300px] p-4 font-mono text-xs leading-6 text-slate-800 bg-white focus:outline-none resize-none"
+                        />
+                      </div>
+
+                      <div className="flex flex-col bg-slate-50/30">
+                        <div className="px-3.5 py-1.5 bg-slate-50/70 border-b border-slate-100 text-[11px] font-bold text-[#0369A1] flex items-center justify-between">
+                          <span className="inline-flex items-center gap-1.5">
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>实时预览</span>
+                          </span>
+                          <span className="text-[10px] text-slate-400">
+                            与前台首页弹窗展示效果一致
+                          </span>
+                        </div>
+                        <div className="h-[300px] p-4 overflow-y-auto bg-white">
+                          {reviewContentMarkdown.trim() ? (
+                            <HelpMarkdownDocumentView content={reviewContentMarkdown} compact />
+                          ) : (
+                            <div className="h-full flex items-center justify-center text-slate-400 text-xs">
+                              左侧输入内容详情后可在此处实时预览渲染效果
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">
-                    年份 <span className="text-red-500">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={reviewYear}
-                    onChange={(e) => setReviewYear(e.target.value)}
-                    placeholder="如 2025"
-                    className="w-full px-3 py-2 border border-slate-300 rounded-xl font-mono"
-                  />
-                </div>
-                <div className="sm:col-span-3">
-                  <label className="block font-bold text-slate-700 mb-1">
-                    单行标题文字 <span className="text-red-500">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={reviewTitle}
-                    onChange={(e) => setReviewTitle(e.target.value)}
-                    placeholder="如：2025 · 第二十届 “XX杯” 网数智安全大赛"
-                    className="w-full px-3 py-2 border border-slate-300 rounded-xl"
-                  />
-                </div>
-              </div>
-
-              <div className="flex items-center justify-end gap-3 pt-2">
+              <div className="px-6 py-4 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-3 shrink-0">
                 <button
                   type="button"
                   onClick={() => {

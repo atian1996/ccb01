@@ -115,6 +115,26 @@ import {
 import { AdminExpertCertificationManagement } from './AdminExpertCertificationManagement';
 import { AdminWorksReviewManagement } from './AdminWorksReviewManagement';
 import { AdminAnalyticsDashboard } from './AdminAnalyticsDashboard';
+import { AdminCertificateManagement } from './AdminCertificateManagement';
+import { AdminAuditLogsManagement } from './AdminAuditLogsManagement';
+import {
+  AdminMailTemplatesManagement,
+  AdminMailQueueManagement,
+} from './AdminNotificationManagement';
+import {
+  INITIAL_MAIL_TEMPLATES,
+  INITIAL_MAIL_QUEUE,
+  type MailTemplateItem,
+  type MailQueueRecord,
+} from '../data/mailNotificationData';
+import {
+  INITIAL_CERTIFICATE_TEMPLATES,
+  INITIAL_MANAGED_CERTIFICATES,
+  INITIAL_CERT_QUERY_LOGS,
+  type ManagedCertificateRecord,
+  type CertificateTemplate,
+  type CertQueryAuditLog,
+} from '../data/certificateData';
 import {
   Settings,
   UserCog,
@@ -128,6 +148,9 @@ import {
   Award,
   ClipboardCheck,
   BarChart3,
+  ScrollText,
+  Mail,
+  Send,
 } from 'lucide-react';
 
 // ============================================================================
@@ -1115,6 +1138,16 @@ interface AdminDashboardPageProps {
   onChangeDivisions?: React.Dispatch<React.SetStateAction<DivisionRecord[]>>;
   helpCenterContent?: string;
   onChangeHelpCenterContent?: React.Dispatch<React.SetStateAction<string>>;
+  managedCertificates?: ManagedCertificateRecord[];
+  onUpdateManagedCertificates?: React.Dispatch<React.SetStateAction<ManagedCertificateRecord[]>>;
+  certificateTemplates?: CertificateTemplate[];
+  onUpdateCertificateTemplates?: React.Dispatch<React.SetStateAction<CertificateTemplate[]>>;
+  certQueryLogs?: CertQueryAuditLog[];
+  onSimulateQrVerify?: (cert: ManagedCertificateRecord) => void;
+  mailTemplates?: MailTemplateItem[];
+  onUpdateMailTemplates?: React.Dispatch<React.SetStateAction<MailTemplateItem[]>>;
+  mailQueue?: MailQueueRecord[];
+  onUpdateMailQueue?: React.Dispatch<React.SetStateAction<MailQueueRecord[]>>;
 }
 
 export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
@@ -1177,6 +1210,16 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   onChangeDivisions,
   helpCenterContent = HELP_CENTER_MARKDOWN_DOC,
   onChangeHelpCenterContent,
+  managedCertificates = INITIAL_MANAGED_CERTIFICATES,
+  onUpdateManagedCertificates = () => {},
+  certificateTemplates = INITIAL_CERTIFICATE_TEMPLATES,
+  onUpdateCertificateTemplates = () => {},
+  certQueryLogs = INITIAL_CERT_QUERY_LOGS,
+  onSimulateQrVerify = () => {},
+  mailTemplates = INITIAL_MAIL_TEMPLATES,
+  onUpdateMailTemplates = () => {},
+  mailQueue = INITIAL_MAIL_QUEUE,
+  onUpdateMailQueue = () => {},
 }) => {
   // 后台当前角色视角：根据当前登录账号角色自动匹配初始视角
   const initialAdminAccount = platformUsers.find(
@@ -1205,8 +1248,10 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     !initialAdminAccount.extendedRoles?.includes('秘书处') &&
     !initialAdminAccount.tags?.includes('秘书处管理员') &&
     String(initialAdminAccount.baseRole) !== '超级管理员' &&
-    (initialAdminAccount.extendedRoles?.includes('专家') ||
-      initialAdminAccount.tags?.includes('专家'));
+    (initialAdminAccount.extendedRoles?.includes('高校专家') ||
+      initialAdminAccount.extendedRoles?.includes('大赛专家') ||
+      initialAdminAccount.tags?.includes('高校专家') ||
+      initialAdminAccount.tags?.includes('大赛专家'));
 
   const initialDetectedRole: BackendAdminRoleType =
     initialAdminRoleOverride ||
@@ -1226,6 +1271,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     | 'competitions'
     | 'registrations-defense'
     | 'registrations-works'
+    | 'certificates'
     | 'analytics'
     | 'works-review-school'
     | 'works-review-prelim'
@@ -1235,9 +1281,12 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     | 'verify-secretariat-admin'
     | 'verify-school-expert'
     | 'verify-competition-expert'
+    | 'mail-templates'
+    | 'mail-queue'
     | 'institutions'
     | 'users'
     | 'divisions'
+    | 'audit-logs'
     | 'content-home'
     | 'content-announcements'
     | 'content-news'
@@ -1253,9 +1302,11 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
       ? 'works-review-prelim'
       : 'competitions'
   );
+  const [certBreadcrumbSub, setCertBreadcrumbSub] = useState<'list' | 'templates' | 'wizard'>('list');
   const [regMenuExpanded, setRegMenuExpanded] = useState<boolean>(true);
   const [reviewMenuExpanded, setReviewMenuExpanded] = useState<boolean>(true);
   const [verifyMenuExpanded, setVerifyMenuExpanded] = useState<boolean>(true);
+  const [notificationMenuExpanded, setNotificationMenuExpanded] = useState<boolean>(true);
   const [contentMenuExpanded, setContentMenuExpanded] = useState<boolean>(true);
   const [systemMenuExpanded, setSystemMenuExpanded] = useState<boolean>(true);
   const [subView, setSubView] = useState<'list' | 'form'>('list');
@@ -1860,6 +1911,37 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               </div>
             )}
 
+            {/* 证书管理（报名管理后同级一级菜单：仅超级管理员、秘书处管理员可见；高校管理员不可见） */}
+            {(adminRole === 'super_admin' || adminRole === 'secretariat_admin') && (
+              <button
+                type="button"
+                onClick={() => setActiveMenu('certificates')}
+                className={`w-full px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-between transition-colors cursor-pointer ${
+                  activeMenu === 'certificates'
+                    ? 'bg-[#0284C7] text-white shadow-xs'
+                    : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <Award
+                    className={`w-4 h-4 ${
+                      activeMenu === 'certificates' ? 'text-white' : 'text-[#0284C7]'
+                    }`}
+                  />
+                  <span>证书管理</span>
+                </span>
+                <span
+                  className={`text-[11px] font-mono-num px-1.5 py-0.5 rounded ${
+                    activeMenu === 'certificates'
+                      ? 'bg-white/20 text-white'
+                      : 'bg-slate-100 text-slate-600 border border-slate-200/80'
+                  }`}
+                >
+                  {managedCertificates.length}
+                </span>
+              </button>
+            )}
+
             {/* 数据分析（报名管理后同级一级菜单：仅超级管理员、秘书处管理员可见） */}
             {(adminRole === 'super_admin' || adminRole === 'secretariat_admin') && (
               <button
@@ -1909,7 +1991,27 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                   {adminRole !== 'competition_expert' && (
                     <button
                       type="button"
-                      onClick={() => setActiveMenu('works-review-school')}
+                      onClick={() => {
+                        if (adminRole === 'school_expert') {
+                          const check = validateExpertPortalAccess({
+                            expertType: 'school',
+                            username: adminUsername,
+                            phone: currentUserPhone || initialAdminAccount?.phone,
+                            schoolExpertCertState,
+                            competitionExpertCertState,
+                            expertCertRecords,
+                          });
+                          if (!check.ok) {
+                            showToast(
+                              check.reason ||
+                                '当前高校专家账号已被停用或未完成认证，无法进入【校内评审】页面。',
+                              'error'
+                            );
+                            return;
+                          }
+                        }
+                        setActiveMenu('works-review-school');
+                      }}
                       className={`w-full px-3 py-2 rounded-lg text-xs font-bold flex items-center justify-between transition-colors cursor-pointer ${
                         activeMenu === 'works-review-school'
                           ? 'bg-[#0284C7] text-white shadow-xs'
@@ -1935,7 +2037,27 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                   {adminRole !== 'school_admin' && adminRole !== 'school_expert' && (
                     <button
                       type="button"
-                      onClick={() => setActiveMenu('works-review-prelim')}
+                      onClick={() => {
+                        if (adminRole === 'competition_expert') {
+                          const check = validateExpertPortalAccess({
+                            expertType: 'competition',
+                            username: adminUsername,
+                            phone: currentUserPhone || initialAdminAccount?.phone,
+                            schoolExpertCertState,
+                            competitionExpertCertState,
+                            expertCertRecords,
+                          });
+                          if (!check.ok) {
+                            showToast(
+                              check.reason ||
+                                '当前大赛专家账号已被停用或未完成认证，无法进入【初赛评审】页面。',
+                              'error'
+                            );
+                            return;
+                          }
+                        }
+                        setActiveMenu('works-review-prelim');
+                      }}
                       className={`w-full px-3 py-2 rounded-lg text-xs font-bold flex items-center justify-between transition-colors cursor-pointer ${
                         activeMenu === 'works-review-prelim'
                           ? 'bg-[#0284C7] text-white shadow-xs'
@@ -2179,6 +2301,83 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               </div>
             )}
 
+            {/* 通知管理（位于认证管理之后同级一级菜单：仅超级管理员、秘书处管理员可见；高校管理员与专家不可见） */}
+            {(adminRole === 'super_admin' || adminRole === 'secretariat_admin') && (
+              <div className="pt-1">
+                <button
+                  type="button"
+                  onClick={() => setNotificationMenuExpanded((v) => !v)}
+                  className={`w-full px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-between transition-colors cursor-pointer ${
+                    activeMenu === 'mail-templates' || activeMenu === 'mail-queue'
+                      ? 'bg-sky-50 text-[#0284C7] border border-sky-200/80'
+                      : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
+                  }`}
+                >
+                  <span className="flex items-center gap-2.5">
+                    <Mail className="w-4 h-4 text-[#0284C7]" />
+                    <span>通知管理</span>
+                  </span>
+                  <ChevronDown
+                    className={`w-4 h-4 text-slate-400 transition-transform ${
+                      notificationMenuExpanded ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+
+                {notificationMenuExpanded && (
+                  <div className="mt-1.5 ml-4 pl-3 border-l-2 border-slate-200 space-y-1">
+                    <button
+                      type="button"
+                      onClick={() => setActiveMenu('mail-templates')}
+                      className={`w-full px-3 py-2 rounded-lg text-xs font-bold flex items-center justify-between transition-colors cursor-pointer ${
+                        activeMenu === 'mail-templates'
+                          ? 'bg-[#0284C7] text-white shadow-xs'
+                          : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2">
+                        <FileText className="w-3.5 h-3.5" />
+                        <span>邮件模板管理</span>
+                      </span>
+                      <span
+                        className={`text-[11px] font-mono-num px-1.5 py-0.5 rounded ${
+                          activeMenu === 'mail-templates'
+                            ? 'bg-white/20 text-white'
+                            : 'bg-slate-100 text-slate-600 border border-slate-200/80'
+                        }`}
+                      >
+                        {mailTemplates.length}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setActiveMenu('mail-queue')}
+                      className={`w-full px-3 py-2 rounded-lg text-xs font-bold flex items-center justify-between transition-colors cursor-pointer ${
+                        activeMenu === 'mail-queue'
+                          ? 'bg-[#0284C7] text-white shadow-xs'
+                          : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2">
+                        <Send className="w-3.5 h-3.5" />
+                        <span>发送队列</span>
+                      </span>
+                      <span
+                        className={`text-[11px] font-mono-num px-1.5 py-0.5 rounded ${
+                          activeMenu === 'mail-queue'
+                            ? 'bg-white/20 text-white'
+                            : 'bg-slate-100 text-slate-600 border border-slate-200/80'
+                        }`}
+                      >
+                        {mailQueue.length}
+                      </span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
             {adminRole !== 'school_admin' &&
               adminRole !== 'school_expert' &&
               adminRole !== 'competition_expert' && (
@@ -2358,7 +2557,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                   )}
                 </div>
 
-                {/* 系统管理（内容管理下方同级菜单，含二级子菜单：院校管理、用户管理、赛区管理） */}
+                {/* 系统管理（内容管理下方同级菜单，含二级子菜单：院校管理、用户管理、赛区管理、日志审计） */}
                 <div className="pt-1">
                   <button
                     type="button"
@@ -2366,7 +2565,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                     className={`w-full px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-between transition-colors cursor-pointer ${
                       activeMenu === 'institutions' ||
                       activeMenu === 'users' ||
-                      activeMenu === 'divisions'
+                      activeMenu === 'divisions' ||
+                      activeMenu === 'audit-logs'
                         ? 'bg-sky-50 text-[#0284C7] border border-sky-200/80'
                         : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
                     }`}
@@ -2455,6 +2655,32 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                           {divisions.length}
                         </span>
                       </button>
+
+                      {adminRole === 'super_admin' && (
+                        <button
+                          type="button"
+                          onClick={() => setActiveMenu('audit-logs')}
+                          className={`w-full px-3 py-2 rounded-lg text-xs font-bold flex items-center justify-between transition-colors cursor-pointer ${
+                            activeMenu === 'audit-logs'
+                              ? 'bg-[#0284C7] text-white shadow-xs'
+                              : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                          }`}
+                        >
+                          <span className="flex items-center gap-2">
+                            <ScrollText className="w-3.5 h-3.5" />
+                            <span>日志审计</span>
+                          </span>
+                          <span
+                            className={`text-[11px] font-mono-num px-1.5 py-0.5 rounded ${
+                              activeMenu === 'audit-logs'
+                                ? 'bg-white/20 text-white'
+                                : 'bg-slate-100 text-slate-600 border border-slate-200/80'
+                            }`}
+                          >
+                            {auditLogs.length}
+                          </span>
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>
@@ -2493,6 +2719,15 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               <span className="font-bold text-slate-900">报名管理 &rsaquo; 防护赛报名管理</span>
             ) : activeMenu === 'registrations-works' ? (
               <span className="font-bold text-slate-900">报名管理 &rsaquo; 作品赛报名管理</span>
+            ) : activeMenu === 'certificates' ? (
+              <span className="font-bold text-slate-900">
+                证书管理
+                {certBreadcrumbSub === 'templates'
+                  ? ' › 证书模板管理'
+                  : certBreadcrumbSub === 'wizard'
+                  ? ' › 新增证书'
+                  : ''}
+              </span>
             ) : activeMenu === 'analytics' ? (
               <span className="font-bold text-slate-900">数据分析</span>
             ) : activeMenu === 'works-review-school' ? (
@@ -2531,12 +2766,18 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               <span className="font-bold text-slate-900">认证管理 &rsaquo; 高校专家认证</span>
             ) : activeMenu === 'verify-competition-expert' ? (
               <span className="font-bold text-slate-900">认证管理 &rsaquo; 大赛专家认证</span>
+            ) : activeMenu === 'mail-templates' ? (
+              <span className="font-bold text-slate-900">通知管理 &rsaquo; 邮件模板管理</span>
+            ) : activeMenu === 'mail-queue' ? (
+              <span className="font-bold text-slate-900">通知管理 &rsaquo; 发送队列</span>
             ) : activeMenu === 'institutions' ? (
               <span className="font-bold text-slate-900">系统管理 &rsaquo; 院校管理</span>
             ) : activeMenu === 'users' ? (
               <span className="font-bold text-slate-900">系统管理 &rsaquo; 用户管理</span>
             ) : activeMenu === 'divisions' ? (
               <span className="font-bold text-slate-900">系统管理 &rsaquo; 赛区管理</span>
+            ) : activeMenu === 'audit-logs' ? (
+              <span className="font-bold text-slate-900">系统管理 &rsaquo; 日志审计</span>
             ) : activeMenu === 'content-home' ? (
               <span className="font-bold text-slate-900">内容管理 &rsaquo; 首页配置</span>
             ) : activeMenu === 'content-announcements' ? (
@@ -2599,13 +2840,16 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                   if (
                     activeMenu !== 'registrations-defense' &&
                     activeMenu !== 'registrations-works' &&
+                    activeMenu !== 'certificates' &&
                     activeMenu !== 'analytics' &&
                     activeMenu !== 'works-review-school' &&
                     activeMenu !== 'works-review-prelim' &&
                     activeMenu !== 'verify-school-expert' &&
                     activeMenu !== 'verify-competition-expert' &&
                     activeMenu !== 'verify-univ-admin' &&
-                    activeMenu !== 'verify-secretariat-admin'
+                    activeMenu !== 'verify-secretariat-admin' &&
+                    activeMenu !== 'mail-templates' &&
+                    activeMenu !== 'mail-queue'
                   ) {
                     setActiveMenu('registrations-defense');
                   }
@@ -2790,6 +3034,24 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               onSendSystemNotification={onSendSystemNotification}
               onToast={showToast}
             />
+          ) : activeMenu === 'certificates' ? (
+            <AdminCertificateManagement
+              certificates={managedCertificates}
+              onUpdateCertificates={onUpdateManagedCertificates}
+              templates={certificateTemplates}
+              onUpdateTemplates={onUpdateCertificateTemplates}
+              certQueryLogs={certQueryLogs}
+              competitions={competitions}
+              captainTeams={captainTeams}
+              worksTeams={worksTeams}
+              platformUsers={platformUsers}
+              adminName={effectiveAdminDisplayName}
+              onAddAuditLog={onAddAuditLog}
+              onSendSystemNotification={onSendSystemNotification}
+              onSimulateQrVerify={onSimulateQrVerify}
+              onToast={showToast}
+              onBreadcrumbSubChange={setCertBreadcrumbSub}
+            />
           ) : activeMenu === 'analytics' ? (
             <AdminAnalyticsDashboard
               adminRole={adminRole}
@@ -2808,31 +3070,101 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               onToast={showToast}
             />
           ) : activeMenu === 'works-review-school' ? (
-            <AdminWorksReviewManagement
-              reviewStage="school"
-              competitions={competitions}
-              worksConfigs={worksConfigs}
-              worksTeams={worksTeams}
-              onUpdateWorksTeams={onUpdateWorksTeams}
-              institutions={institutions}
-              adminRole={adminRole}
-              adminName={effectiveAdminDisplayName}
-              adminInstitutionName={effectiveAdminInstitutionName}
-              onToast={showToast}
-            />
+            (() => {
+              if (adminRole === 'school_expert') {
+                const check = validateExpertPortalAccess({
+                  expertType: 'school',
+                  username: adminUsername,
+                  phone: currentUserPhone || initialAdminAccount?.phone,
+                  schoolExpertCertState,
+                  competitionExpertCertState,
+                  expertCertRecords,
+                });
+                if (!check.ok) {
+                  return (
+                    <div className="bg-white rounded-2xl border border-red-200 p-8 max-w-xl mx-auto mt-8 text-center space-y-4 shadow-2xs">
+                      <div className="w-12 h-12 rounded-2xl bg-red-50 text-red-600 flex items-center justify-center mx-auto">
+                        <AlertTriangle className="w-6 h-6" />
+                      </div>
+                      <h3 className="text-base font-extrabold text-slate-900">
+                        无法进入【校内评审】页面
+                      </h3>
+                      <p className="text-xs text-slate-600 leading-relaxed">{check.reason}</p>
+                      <button
+                        type="button"
+                        onClick={onBackToFrontend}
+                        className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer"
+                      >
+                        返回前台首页
+                      </button>
+                    </div>
+                  );
+                }
+              }
+              return (
+                <AdminWorksReviewManagement
+                  reviewStage="school"
+                  competitions={competitions}
+                  worksConfigs={worksConfigs}
+                  worksTeams={worksTeams}
+                  onUpdateWorksTeams={onUpdateWorksTeams}
+                  institutions={institutions}
+                  adminRole={adminRole}
+                  adminName={effectiveAdminDisplayName}
+                  adminInstitutionName={effectiveAdminInstitutionName}
+                  onAddAuditLog={onAddAuditLog}
+                  onToast={showToast}
+                />
+              );
+            })()
           ) : activeMenu === 'works-review-prelim' ? (
-            <AdminWorksReviewManagement
-              reviewStage="prelim"
-              competitions={competitions}
-              worksConfigs={worksConfigs}
-              worksTeams={worksTeams}
-              onUpdateWorksTeams={onUpdateWorksTeams}
-              institutions={institutions}
-              adminRole={adminRole}
-              adminName={effectiveAdminDisplayName}
-              adminInstitutionName={effectiveAdminInstitutionName}
-              onToast={showToast}
-            />
+            (() => {
+              if (adminRole === 'competition_expert') {
+                const check = validateExpertPortalAccess({
+                  expertType: 'competition',
+                  username: adminUsername,
+                  phone: currentUserPhone || initialAdminAccount?.phone,
+                  schoolExpertCertState,
+                  competitionExpertCertState,
+                  expertCertRecords,
+                });
+                if (!check.ok) {
+                  return (
+                    <div className="bg-white rounded-2xl border border-red-200 p-8 max-w-xl mx-auto mt-8 text-center space-y-4 shadow-2xs">
+                      <div className="w-12 h-12 rounded-2xl bg-red-50 text-red-600 flex items-center justify-center mx-auto">
+                        <AlertTriangle className="w-6 h-6" />
+                      </div>
+                      <h3 className="text-base font-extrabold text-slate-900">
+                        无法进入【初赛评审】页面
+                      </h3>
+                      <p className="text-xs text-slate-600 leading-relaxed">{check.reason}</p>
+                      <button
+                        type="button"
+                        onClick={onBackToFrontend}
+                        className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer"
+                      >
+                        返回前台首页
+                      </button>
+                    </div>
+                  );
+                }
+              }
+              return (
+                <AdminWorksReviewManagement
+                  reviewStage="prelim"
+                  competitions={competitions}
+                  worksConfigs={worksConfigs}
+                  worksTeams={worksTeams}
+                  onUpdateWorksTeams={onUpdateWorksTeams}
+                  institutions={institutions}
+                  adminRole={adminRole}
+                  adminName={effectiveAdminDisplayName}
+                  adminInstitutionName={effectiveAdminInstitutionName}
+                  onAddAuditLog={onAddAuditLog}
+                  onToast={showToast}
+                />
+              );
+            })()
           ) : activeMenu === 'verify-student' ? (
             <AdminVerificationManagement
               applicantType="student"
@@ -2932,6 +3264,25 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               onAddAuditLog={onAddAuditLog}
               onToast={showToast}
             />
+          ) : activeMenu === 'mail-templates' ? (
+            <AdminMailTemplatesManagement
+              templates={mailTemplates}
+              onUpdateTemplates={onUpdateMailTemplates}
+              mailQueue={mailQueue}
+              onUpdateMailQueue={onUpdateMailQueue}
+              adminName={effectiveAdminDisplayName}
+              onAddAuditLog={onAddAuditLog}
+              onToast={showToast}
+            />
+          ) : activeMenu === 'mail-queue' ? (
+            <AdminMailQueueManagement
+              mailQueue={mailQueue}
+              onUpdateMailQueue={onUpdateMailQueue}
+              templates={mailTemplates}
+              adminName={effectiveAdminDisplayName}
+              onAddAuditLog={onAddAuditLog}
+              onToast={showToast}
+            />
           ) : activeMenu === 'institutions' ? (
             <AdminInstitutionManagement
               institutions={institutions}
@@ -2957,6 +3308,16 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
             <AdminDivisionManagement
               divisions={divisions}
               onChangeDivisions={onChangeDivisions || (() => {})}
+            />
+          ) : activeMenu === 'audit-logs' ? (
+            <AdminAuditLogsManagement
+              auditLogs={auditLogs}
+              platformUsers={platformUsers}
+              adminRole={adminRole}
+              adminName={effectiveAdminDisplayName}
+              adminUsername={adminUsername}
+              onAddAuditLog={onAddAuditLog}
+              onToast={showToast}
             />
           ) : activeMenu === 'content-home' ? (
             <AdminHomeConfigManagement

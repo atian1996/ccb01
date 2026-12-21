@@ -644,7 +644,7 @@ export function buildApprovedSnapshotFromCaptainTeam(
 }
 
 export type UserBaseRole = '普通用户' | '学生' | '教师';
-export type UserExtendedRole = '专家' | '高校管理员' | '秘书处';
+export type UserExtendedRole = '高校专家' | '大赛专家' | '高校管理员' | '秘书处';
 export type UserAccountStatus = '正常' | '停用';
 export type UserIdCardType = '身份证' | '护照';
 
@@ -661,7 +661,7 @@ export interface PlatformDirectoryUser {
   idType?: UserIdCardType; // 证件类型：身份证 / 护照
   idNumber?: string; // 证件号（全局唯一）
   baseRole?: UserBaseRole; // 基础身份（三选一互斥）：普通用户 / 学生 / 教师
-  extendedRoles?: UserExtendedRole[]; // 扩展身份（可多选叠加）：专家 / 高校管理员 / 秘书处
+  extendedRoles?: UserExtendedRole[]; // 扩展身份（可多选叠加）：高校专家 / 大赛专家 / 高校管理员 / 秘书处
   assignedViaInstitutionModule?: boolean; // 是否由【院校管理】模块分配高校管理员（若是则表单中所属院校只读回显）
   expireTime?: string | null; // 账号过期时间（YYYY-MM-DD HH:mm:ss，null或空代表永久有效）
   status?: UserAccountStatus; // 账号状态：正常 / 停用
@@ -708,7 +708,7 @@ export const PLATFORM_DIRECTORY_USERS: PlatformDirectoryUser[] = [
     idType: '身份证',
     idNumber: '110108197805123419',
     baseRole: '教师',
-    extendedRoles: ['专家', '秘书处'],
+    extendedRoles: ['大赛专家', '秘书处'],
     expireTime: null,
     status: '正常',
     isDeleted: false,
@@ -718,7 +718,7 @@ export const PLATFORM_DIRECTORY_USERS: PlatformDirectoryUser[] = [
     isRealNameVerified: true,
     isAcademicOrTeacherVerified: true,
     tagHint: '组委会超级管理员 · 总裁判长',
-    tags: ['专家', '秘书处', '秘书处管理员'],
+    tags: ['大赛专家', '秘书处', '秘书处管理员'],
   },
   {
     id: 'u-captain-self',
@@ -758,7 +758,7 @@ export const PLATFORM_DIRECTORY_USERS: PlatformDirectoryUser[] = [
     idType: '身份证',
     idNumber: '11010819801120451X',
     baseRole: '教师',
-    extendedRoles: ['高校管理员', '专家'],
+    extendedRoles: ['高校管理员', '高校专家'],
     assignedViaInstitutionModule: true,
     expireTime: '2027-12-31 23:59:59',
     status: '正常',
@@ -768,8 +768,8 @@ export const PLATFORM_DIRECTORY_USERS: PlatformDirectoryUser[] = [
     identityType: 'teacher',
     isRealNameVerified: true,
     isAcademicOrTeacherVerified: true,
-    tagHint: '老师D · 本校合规指导教师 / 北航高校管理员',
-    tags: ['高校管理员', '专家'],
+    tagHint: '老师D · 本校合规指导教师 / 北航高校管理员 / 高校专家',
+    tags: ['高校管理员', '高校专家'],
     managedInstitutionId: 'inst-3',
   },
   {
@@ -808,7 +808,7 @@ export const PLATFORM_DIRECTORY_USERS: PlatformDirectoryUser[] = [
     idType: '身份证',
     idNumber: '110108197908245137',
     baseRole: '教师',
-    extendedRoles: ['高校管理员', '专家'],
+    extendedRoles: ['高校管理员', '大赛专家'],
     assignedViaInstitutionModule: true,
     expireTime: null,
     status: '正常',
@@ -818,8 +818,8 @@ export const PLATFORM_DIRECTORY_USERS: PlatformDirectoryUser[] = [
     identityType: 'teacher',
     isRealNameVerified: true,
     isAcademicOrTeacherVerified: true,
-    tagHint: '外校已认证教师 · 清华大学 / 清华高校管理员',
-    tags: ['高校管理员', '专家'],
+    tagHint: '外校已认证教师 · 清华大学 / 清华高校管理员 / 大赛专家',
+    tags: ['高校管理员', '大赛专家'],
     managedInstitutionId: 'inst-2',
   },
   {
@@ -1148,7 +1148,7 @@ export const PLATFORM_DIRECTORY_USERS: PlatformDirectoryUser[] = [
     idType: '身份证',
     idNumber: '110108198610154912',
     baseRole: '教师',
-    extendedRoles: ['专家'],
+    extendedRoles: ['高校专家'],
     expireTime: '2026-05-01 00:00:00', // 已过期的账号，状态自动转为停用，登录拦截提示“账号已过期，请联系管理员”
     status: '停用',
     isDeleted: false,
@@ -1157,8 +1157,8 @@ export const PLATFORM_DIRECTORY_USERS: PlatformDirectoryUser[] = [
     identityType: 'teacher',
     isRealNameVerified: true,
     isAcademicOrTeacherVerified: false,
-    tagHint: '已过期专家账号（用于测试过期自动转停用及前台登录拦截）',
-    tags: ['专家'],
+    tagHint: '已过期高校专家账号（用于测试过期自动转停用及前台登录拦截）',
+    tags: ['高校专家'],
   },
 ];
 

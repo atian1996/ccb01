@@ -76,9 +76,16 @@ import {
 import {
   WORKS_STATUS_META,
   WORKS_ATTACHMENT_SLOTS_META,
+  WORKS_ATTACHMENT_SUGGESTED_EXTS,
+  WORKS_ATTACHMENT_MAX_TOTAL_GB_LIMIT,
   WORKS_PROPOSITION_DIRECTIONS,
   DEFAULT_WORKS_SCORING_DIMENSIONS,
   DEFAULT_DIRECTION_KEYWORD_MAP,
+  createDefaultWorksAttachmentConfig,
+  cloneWorksAttachmentConfig,
+  resolveWorksAttachmentConfig,
+  normalizeAttachmentExtToken,
+  formatAllowedExtsSummary,
   createFallbackDirectionKeywordTuple,
   buildDefaultDirectionExpertKeywords,
   computeWorksRegStatus,
@@ -93,6 +100,8 @@ import {
   isBeforeFinalistModifyDeadline,
   createWorksSubmissionVersionRecord,
   getLatestWorksVersion,
+  type ConfigurableWorksAttachmentSlot,
+  type WorksAttachmentConfig,
   type WorksDirectionKeywordTuple,
   type WorksRegistrationConfig,
   type WorksScoringDimension,
@@ -195,6 +204,25 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
   >(() => buildDefaultDirectionExpertKeywords(WORKS_PROPOSITION_DIRECTIONS));
   const [cfgScoreDiffThreshold, setCfgScoreDiffThreshold] = useState(3);
   const [cfgDimensions, setCfgDimensions] = useState<WorksScoringDimension[]>([]);
+  const [cfgAttachmentConfig, setCfgAttachmentConfig] = useState<WorksAttachmentConfig>(() =>
+    createDefaultWorksAttachmentConfig()
+  );
+  const [cfgUnrestrictedSlots, setCfgUnrestrictedSlots] = useState<
+    Record<ConfigurableWorksAttachmentSlot, boolean>
+  >({
+    techDoc: false,
+    demoVideo: false,
+    codePackage: false,
+    supplement: true,
+  });
+  const [cfgExtInputs, setCfgExtInputs] = useState<
+    Record<ConfigurableWorksAttachmentSlot, string>
+  >({
+    techDoc: '',
+    demoVideo: '',
+    codePackage: '',
+    supplement: '',
+  });
   const [cfgError, setCfgError] = useState<string | null>(null);
 
   const toDateTimeLocal = (val: string) => {
@@ -246,6 +274,13 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
   const [viewingWorkTeamMode, setViewingWorkTeamMode] = useState<'standard' | 'tracking'>('standard');
   const [rejectModalTeam, setRejectModalTeam] = useState<WorksTeamRecord | null>(null);
   const [rejectReasonInput, setRejectReasonInput] = useState('');
+  const [selectedTab1TeamIds, setSelectedTab1TeamIds] = useState<string[]>([]);
+  const [tab1BatchAuditModal, setTab1BatchAuditModal] = useState<{
+    teamIds: string[];
+    decision: 'approve' | 'reject';
+  } | null>(null);
+  const [tab1BatchRejectReason, setTab1BatchRejectReason] = useState('');
+  const [tab1BatchAuditError, setTab1BatchAuditError] = useState<string | null>(null);
 
   // 统一【分配评审专家】居中大弹窗 & 【作品评审分配详情】弹窗
   const [assignDrawerStage, setAssignDrawerStage] = useState<'school' | 'prelim' | null>(null);
@@ -306,12 +341,13 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
   } | null>(null);
   const [previewZoom, setPreviewZoom] = useState<75 | 100 | 125 | 150>(100);
 
-  // 秘书处 Tab 3：晋级名单复核（对齐防护赛统一审核弹窗）
+  // 秘书处 Tab 3：晋级名单复核（对齐防护赛统一审核弹窗，支持多高校批量审核）
+  const [selectedTab3BatchIds, setSelectedTab3BatchIds] = useState<string[]>([]);
   const [viewingBatchModal, setViewingBatchModal] = useState<WorksSchoolPromotionBatch | null>(
     null
   );
   const [secBatchAuditModal, setSecBatchAuditModal] = useState<{
-    batch: WorksSchoolPromotionBatch;
+    batches: WorksSchoolPromotionBatch[];
     decision: 'approve' | 'reject';
   } | null>(null);
   const [secBatchRejectReason, setSecBatchRejectReason] = useState('');
@@ -449,6 +485,15 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
     setCfgDirectionKeywords(mergedKw);
     setCfgScoreDiffThreshold(cfg.scoreDiffThreshold);
     setCfgDimensions(cfg.scoringDimensions.map((d) => ({ ...d })));
+    const resolvedAttCfg = resolveWorksAttachmentConfig(cfg);
+    setCfgAttachmentConfig(resolvedAttCfg);
+    setCfgUnrestrictedSlots({
+      techDoc: resolvedAttCfg.slots.techDoc.allowedExts.length === 0,
+      demoVideo: resolvedAttCfg.slots.demoVideo.allowedExts.length === 0,
+      codePackage: resolvedAttCfg.slots.codePackage.allowedExts.length === 0,
+      supplement: resolvedAttCfg.slots.supplement.allowedExts.length === 0,
+    });
+    setCfgExtInputs({ techDoc: '', demoVideo: '', codePackage: '', supplement: '' });
     setCfgError(null);
     setSubView('config');
   };
@@ -472,6 +517,15 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
     setCfgDirectionKeywords(buildDefaultDirectionExpertKeywords(WORKS_PROPOSITION_DIRECTIONS));
     setCfgScoreDiffThreshold(3);
     setCfgDimensions(DEFAULT_WORKS_SCORING_DIMENSIONS.map((d) => ({ ...d })));
+    const defaultAttCfg = createDefaultWorksAttachmentConfig();
+    setCfgAttachmentConfig(defaultAttCfg);
+    setCfgUnrestrictedSlots({
+      techDoc: false,
+      demoVideo: false,
+      codePackage: false,
+      supplement: true,
+    });
+    setCfgExtInputs({ techDoc: '', demoVideo: '', codePackage: '', supplement: '' });
     setCfgError(null);
     setSubView('config');
   };
@@ -521,6 +575,73 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
       setCfgError('请至少配置 1 个评分维度');
       return;
     }
+    const invalidDim = cfgDimensions.find((d) => !d.name.trim() || !(Number(d.maxScore) > 0));
+    if (invalidDim) {
+      setCfgError('请完整填写每个评分维度的名称，并确保满分分值大于 0');
+      return;
+    }
+
+    const totalSizeGb = Number(cfgAttachmentConfig.maxTotalSizeGb);
+    if (
+      !Number.isFinite(totalSizeGb) ||
+      totalSizeGb <= 0 ||
+      totalSizeGb > WORKS_ATTACHMENT_MAX_TOTAL_GB_LIMIT
+    ) {
+      setCfgError(
+        `作品附件总大小上限须大于 0 GB 且最大不超过 ${WORKS_ATTACHMENT_MAX_TOTAL_GB_LIMIT} GB`
+      );
+      return;
+    }
+
+    for (const slotMeta of WORKS_ATTACHMENT_SLOTS_META) {
+      const rule = cfgAttachmentConfig.slots[slotMeta.slot];
+      const maxCount = Math.floor(Number(rule.maxCount));
+      if (!Number.isFinite(maxCount) || maxCount < 1 || maxCount > 50) {
+        setCfgError(`【${slotMeta.label}】附件数量上限须为 1~50 之间的整数`);
+        return;
+      }
+      if (!cfgUnrestrictedSlots[slotMeta.slot] && rule.allowedExts.length === 0) {
+        setCfgError(
+          `【${slotMeta.label}】已设为限制指定格式，请至少保留或添加 1 种允许格式，或切换为“不限制格式”`
+        );
+        return;
+      }
+    }
+
+    const normalizedAttachmentConfig = cloneWorksAttachmentConfig({
+      maxTotalSizeGb: Number(totalSizeGb.toFixed(2)),
+      slots: {
+        techDoc: {
+          slot: 'techDoc',
+          allowedExts: cfgUnrestrictedSlots.techDoc
+            ? []
+            : [...cfgAttachmentConfig.slots.techDoc.allowedExts],
+          maxCount: Math.floor(Number(cfgAttachmentConfig.slots.techDoc.maxCount)),
+        },
+        demoVideo: {
+          slot: 'demoVideo',
+          allowedExts: cfgUnrestrictedSlots.demoVideo
+            ? []
+            : [...cfgAttachmentConfig.slots.demoVideo.allowedExts],
+          maxCount: Math.floor(Number(cfgAttachmentConfig.slots.demoVideo.maxCount)),
+        },
+        codePackage: {
+          slot: 'codePackage',
+          allowedExts: cfgUnrestrictedSlots.codePackage
+            ? []
+            : [...cfgAttachmentConfig.slots.codePackage.allowedExts],
+          maxCount: Math.floor(Number(cfgAttachmentConfig.slots.codePackage.maxCount)),
+        },
+        supplement: {
+          slot: 'supplement',
+          allowedExts: cfgUnrestrictedSlots.supplement
+            ? []
+            : [...cfgAttachmentConfig.slots.supplement.allowedExts],
+          maxCount: Math.floor(Number(cfgAttachmentConfig.slots.supplement.maxCount)),
+        },
+      },
+    });
+
     const sanitizedKeywords: Record<string, WorksDirectionKeywordTuple> = {};
     allDirKeys.forEach((dir) => {
       const t = cfgDirectionKeywords[dir];
@@ -550,12 +671,13 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                 directionExpertKeywords: sanitizedKeywords,
                 scoreDiffThreshold: cfgScoreDiffThreshold,
                 scoringDimensions: cfgDimensions,
+                attachmentConfig: normalizedAttachmentConfig,
                 updatedAt: nowTs,
               }
             : c
         )
       );
-      notify('已保存作品赛报名配置（含提报截止时间、命题方向及评分维度）！');
+      notify('已保存作品赛报名配置（含提报截止时间、命题方向、评分维度及附件上传规则）！');
     } else {
       const newCfg: WorksRegistrationConfig = {
         id: `wreg-cfg-${Date.now()}`,
@@ -579,6 +701,7 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
         directionExpertKeywords: sanitizedKeywords,
         scoreDiffThreshold: cfgScoreDiffThreshold,
         scoringDimensions: cfgDimensions,
+        attachmentConfig: normalizedAttachmentConfig,
         finalistModifyDeadline: '2026-12-31 23:59:59',
         updatedAt: nowTs,
       };
@@ -1145,6 +1268,7 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
       if (isSchoolSwitch) {
         setShowPromoDeclareModal(false);
         setRejectModalTeam(null);
+        setTab1BatchAuditModal(null);
         setEditingWorkTeam(null);
         if (assignDrawerStage === 'school') setAssignDrawerStage(null);
       } else {
@@ -1635,6 +1759,76 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
     notify(`已驳回队伍【${rejectModalTeam.teamName}】，队长可在前台修改作品并重新提交。`);
     setRejectModalTeam(null);
     setRejectReasonInput('');
+  };
+
+  // Tab 1 高校报名资格批量审核（批量通过 / 批量驳回）
+  const handleConfirmTab1BatchAudit = () => {
+    if (!tab1BatchAuditModal) return;
+    if (!activeConfig?.enableSchoolReview) {
+      notify('校内评审开关处于关闭状态，无法执行批量审核操作！');
+      return;
+    }
+    setTab1BatchAuditError(null);
+    const { teamIds, decision } = tab1BatchAuditModal;
+    const isApprove = decision === 'approve';
+    const reason = tab1BatchRejectReason.trim();
+    if (!isApprove && !reason) {
+      setTab1BatchAuditError('强校验拦截：批量驳回队伍时必须填写具体驳回修改意见！');
+      return;
+    }
+    const targetSet = new Set(teamIds);
+    const affectedTeams = worksTeams.filter(
+      (t) => targetSet.has(t.id) && t.status === 'pending_review'
+    );
+    if (affectedTeams.length === 0) {
+      setTab1BatchAuditModal(null);
+      return;
+    }
+    const nowTs = getWorksCurrentDateTimeString();
+    const affectedIdSet = new Set(affectedTeams.map((t) => t.id));
+
+    onUpdateWorksTeams(
+      worksTeams.map((t) => {
+        if (!affectedIdSet.has(t.id)) return t;
+        return isApprove
+          ? {
+              ...t,
+              status: 'school_reviewing',
+              rejectReason: undefined,
+              schoolAuditedAt: nowTs,
+              secretariatAuditStatus: 'none',
+              updatedAt: nowTs,
+            }
+          : {
+              ...t,
+              status: 'rejected',
+              rejectReason: reason,
+              updatedAt: nowTs,
+            };
+      })
+    );
+
+    onAddAuditLog?.({
+      operator: adminName,
+      ip: '10.28.104.22',
+      location: '作品赛报名管理',
+      device: 'Web 管理端',
+      action: `批量${isApprove ? '通过' : '驳回'}作品赛报名资格（${affectedTeams.length} 支队伍）`,
+      result: '成功',
+      detail: `涉及队伍：${affectedTeams.map((t) => t.teamName).join('、')}${
+        !isApprove ? `｜驳回原因：${reason}` : ''
+      }`,
+    });
+
+    notify(
+      isApprove
+        ? `已批量通过 ${affectedTeams.length} 支队伍的报名资格审核，已流转至「校内评审中」！`
+        : `已批量驳回 ${affectedTeams.length} 支队伍，队长可在前台修改作品并重新提交。`
+    );
+    setSelectedTab1TeamIds((prev) => prev.filter((id) => !affectedIdSet.has(id)));
+    setTab1BatchAuditModal(null);
+    setTab1BatchRejectReason('');
+    setTab1BatchAuditError(null);
   };
 
   // 统一处理 3步走【分配评审专家】抽屉的最终确认发布
@@ -2169,7 +2363,7 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
     setShowPromoDeclareModal(false);
   };
 
-  // 秘书处 Tab 3：统一处理高校晋级名单复核（通过 / 驳回）
+  // 秘书处 Tab 3：统一处理高校晋级名单复核（支持单批与多高校批量通过 / 驳回）
   const handleConfirmSecretariatWorksBatchAudit = () => {
     if (!(activeConfig?.enablePrelimReview ?? true)) {
       notify('初赛评审开关处于关闭状态，无法执行通过或驳回操作！');
@@ -2177,7 +2371,8 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
     }
     if (!secBatchAuditModal) return;
     setSecBatchAuditError(null);
-    const { batch, decision } = secBatchAuditModal;
+    const { batches, decision } = secBatchAuditModal;
+    if (batches.length === 0) return;
     const isApprove = decision === 'approve';
     const reason = secBatchRejectReason.trim();
     if (!isApprove && !reason) {
@@ -2185,11 +2380,12 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
       return;
     }
     const nowTs = getWorksCurrentDateTimeString();
-    const batchTeamSet = new Set(batch.teamIds);
+    const batchIdSet = new Set(batches.map((b) => b.id));
+    const batchTeamSet = new Set(batches.flatMap((b) => b.teamIds));
 
     onUpdatePromotionBatches(
       promotionBatches.map((b) =>
-        b.id === batch.id
+        batchIdSet.has(b.id)
           ? {
               ...b,
               status: isApprove ? 'approved' : 'rejected',
@@ -2225,23 +2421,31 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
       })
     );
 
+    const univNames = batches.map((b) => b.university).join('、');
+    const totalTeams = batchTeamSet.size;
+
     onAddAuditLog?.({
       operator: adminName,
       ip: '10.28.104.22',
       location: '作品赛报名管理',
       device: 'Web 管理端',
-      action: `秘书处${isApprove ? '通过' : '驳回'}高校晋级名单（${batch.university}）`,
+      action: `秘书处${batches.length > 1 ? '批量' : ''}${isApprove ? '通过' : '驳回'}高校晋级名单（${univNames}）`,
       result: '成功',
       detail: isApprove
-        ? `批次内 ${batch.teamIds.length} 支队伍正式进入初赛评审`
-        : `驳回原因：${reason}`,
+        ? `涉及 ${batches.length} 个批次共 ${totalTeams} 支队伍正式进入初赛评审`
+        : `涉及 ${batches.length} 个批次｜驳回原因：${reason}`,
     });
 
     notify(
       isApprove
-        ? `已通过【${batch.university}】晋级名单复核，名单内 ${batch.teamIds.length} 支队伍正式进入「初赛评审中」！`
-        : `已驳回【${batch.university}】晋级申报批次，已通知相关高校管理员重新调整并提报。`
+        ? batches.length === 1
+          ? `已通过【${batches[0].university}】晋级名单复核，名单内 ${totalTeams} 支队伍正式进入「初赛评审中」！`
+          : `已批量通过 ${batches.length} 所高校的晋级名单复核，共 ${totalTeams} 支队伍正式进入「初赛评审中」！`
+        : batches.length === 1
+        ? `已驳回【${batches[0].university}】晋级申报批次，已通知相关高校管理员重新调整并提报。`
+        : `已批量驳回 ${batches.length} 所高校的晋级申报批次，已通知相关高校管理员重新调整并提报。`
     );
+    setSelectedTab3BatchIds((prev) => prev.filter((id) => !batchIdSet.has(id)));
     setSecBatchAuditModal(null);
     setSecBatchRejectReason('');
     setSecBatchAuditError(null);
@@ -2381,7 +2585,10 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
   // 视图 2：新增 / 编辑作品赛报名配置页（与防护赛报名配置页 UI 风格与桌面排版完全一致）
   // ============================================================================
   if (subView === 'config') {
-    const totalMaxScore = cfgDimensions.reduce((sum, d) => sum + (Number(d.maxScore) || 0), 0);
+    const totalMaxScore = cfgDimensions.reduce(
+      (sum, d) => sum + Math.max(0, Number(d.maxScore) || 0),
+      0
+    );
     const editingCompTitle =
       competitions.find((c) => c.id === cfgEventId)?.title || cfgEventId || '未选择赛事';
 
@@ -2400,7 +2607,7 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                   : '新增作品赛报名配置（规则级设计）'}
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                配置基础报名规则（起止时间、队伍/指导教师人数、提前关闭通道）、命题方向及各方向专家匹配关键词、评分维度与分差提醒阈值
+                配置基础报名规则（起止时间、队伍/指导教师人数、提前关闭通道）、命题方向及各方向专家匹配关键词、评分维度与分差提醒阈值、作品附件上传规则
               </p>
             </div>
             <button
@@ -2862,7 +3069,7 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
               </div>
               <div className="flex items-center gap-2.5">
                 <span className="text-xs font-mono-num px-3 py-1.5 rounded-lg bg-sky-50 border border-sky-200 text-[#0369A1] font-bold">
-                  当前维度满分合计：{totalMaxScore} 分
+                  当前维度满分合计：{totalMaxScore} 分（权重合计：{totalMaxScore > 0 ? '100%' : '0%'}）
                 </span>
                 <button
                   type="button"
@@ -2911,75 +3118,430 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
               <div className="hidden md:grid md:grid-cols-12 gap-3 px-3.5 text-[11px] font-bold text-slate-500">
                 <div className="md:col-span-3">维度名称 *</div>
                 <div className="md:col-span-2">满分分值 *</div>
-                <div className="md:col-span-6">评审要点与给分参考说明</div>
+                <div className="md:col-span-2">权重占比（自动计算）</div>
+                <div className="md:col-span-4">评审要点与给分参考说明</div>
                 <div className="md:col-span-1 text-right">操作</div>
               </div>
-              {cfgDimensions.map((dim, idx) => (
-                <div
-                  key={dim.id}
-                  className="grid grid-cols-1 md:grid-cols-12 gap-3 p-3 rounded-xl bg-white border border-slate-200 items-center"
-                >
-                  <div className="md:col-span-3">
-                    <input
-                      type="text"
-                      value={dim.name}
-                      onChange={(e) =>
-                        setCfgDimensions((prev) =>
-                          prev.map((item, i) =>
-                            i === idx ? { ...item, name: e.target.value } : item
+              {cfgDimensions.map((dim, idx) => {
+                const dimScore = Math.max(0, Number(dim.maxScore) || 0);
+                const weightPercent = totalMaxScore > 0 ? (dimScore / totalMaxScore) * 100 : 0;
+                const weightLabel =
+                  totalMaxScore > 0 ? `${Number(weightPercent.toFixed(2))}%` : '0%';
+                return (
+                  <div
+                    key={dim.id}
+                    className="grid grid-cols-1 md:grid-cols-12 gap-3 p-3 rounded-xl bg-white border border-slate-200 items-center"
+                  >
+                    <div className="md:col-span-3">
+                      <input
+                        type="text"
+                        value={dim.name}
+                        onChange={(e) =>
+                          setCfgDimensions((prev) =>
+                            prev.map((item, i) =>
+                              i === idx ? { ...item, name: e.target.value } : item
+                            )
                           )
-                        )
-                      }
-                      placeholder="维度名称（如：应用性）"
-                      className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-300 rounded-lg font-semibold focus:bg-white focus:border-[#0284C7] focus:outline-none"
-                    />
-                  </div>
-                  <div className="md:col-span-2 flex items-center gap-1.5">
-                    <input
-                      type="number"
-                      min={1}
-                      max={100}
-                      value={dim.maxScore}
-                      onChange={(e) =>
-                        setCfgDimensions((prev) =>
-                          prev.map((item, i) =>
-                            i === idx ? { ...item, maxScore: Number(e.target.value) } : item
+                        }
+                        placeholder="维度名称（如：应用性）"
+                        className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-300 rounded-lg font-semibold focus:bg-white focus:border-[#0284C7] focus:outline-none"
+                      />
+                    </div>
+                    <div className="md:col-span-2 flex items-center gap-1.5">
+                      <input
+                        type="number"
+                        min={1}
+                        max={100}
+                        value={dim.maxScore}
+                        onChange={(e) =>
+                          setCfgDimensions((prev) =>
+                            prev.map((item, i) =>
+                              i === idx ? { ...item, maxScore: Number(e.target.value) } : item
+                            )
                           )
-                        )
-                      }
-                      className="w-full px-3 py-2 text-xs font-mono-num font-bold bg-slate-50 border border-slate-300 rounded-lg focus:bg-white focus:border-[#0284C7] focus:outline-none"
-                    />
-                    <span className="text-xs text-slate-500 shrink-0">分</span>
-                  </div>
-                  <div className="md:col-span-6">
-                    <input
-                      type="text"
-                      value={dim.description}
-                      onChange={(e) =>
-                        setCfgDimensions((prev) =>
-                          prev.map((item, i) =>
-                            i === idx ? { ...item, description: e.target.value } : item
+                        }
+                        className="w-full px-3 py-2 text-xs font-mono-num font-bold bg-slate-50 border border-slate-300 rounded-lg focus:bg-white focus:border-[#0284C7] focus:outline-none"
+                      />
+                      <span className="text-xs text-slate-500 shrink-0">分</span>
+                    </div>
+                    <div className="md:col-span-2">
+                      <div
+                        className="w-full px-3 py-2 text-xs font-mono-num font-bold bg-sky-50/80 border border-sky-200/80 text-[#0369A1] rounded-lg flex items-center justify-between md:justify-center"
+                        title={`该维度满分 ${dimScore} 分占当前总分 ${totalMaxScore} 分的权重占比`}
+                      >
+                        <span className="md:hidden text-[11px] font-semibold text-slate-500">
+                          权重占比
+                        </span>
+                        <span>{weightLabel}</span>
+                      </div>
+                    </div>
+                    <div className="md:col-span-4">
+                      <input
+                        type="text"
+                        value={dim.description}
+                        onChange={(e) =>
+                          setCfgDimensions((prev) =>
+                            prev.map((item, i) =>
+                              i === idx ? { ...item, description: e.target.value } : item
+                            )
                           )
-                        )
-                      }
-                      placeholder="评审要点与给分参考说明..."
-                      className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-300 rounded-lg focus:bg-white focus:border-[#0284C7] focus:outline-none"
-                    />
+                        }
+                        placeholder="评审要点与给分参考说明..."
+                        className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-300 rounded-lg focus:bg-white focus:border-[#0284C7] focus:outline-none"
+                      />
+                    </div>
+                    <div className="md:col-span-1 text-right">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCfgDimensions((prev) => prev.filter((_, i) => i !== idx))
+                        }
+                        className="p-1.5 text-slate-400 hover:text-red-600 cursor-pointer"
+                        title="删除维度"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
                   </div>
-                  <div className="md:col-span-1 text-right">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setCfgDimensions((prev) => prev.filter((_, i) => i !== idx))
-                      }
-                      className="p-1.5 text-slate-400 hover:text-red-600 cursor-pointer"
-                      title="删除维度"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 7. 作品附件上传规则配置（总大小上限 + 4个栏目格式与数量限制） */}
+          <div className="p-5 rounded-xl bg-slate-50/70 border border-slate-200/90 space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-extrabold text-slate-900 flex items-center gap-1.5">
+                  <Paperclip className="w-4 h-4 text-[#0284C7]" />
+                  <span>作品附件上传规则配置</span>
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  配置参赛队伍提交作品时 4 类附件栏目的总体存储容量上限，以及各栏目的允许文件格式与最大上传附件数量
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setCfgAttachmentConfig(createDefaultWorksAttachmentConfig());
+                  setCfgUnrestrictedSlots({
+                    techDoc: false,
+                    demoVideo: false,
+                    codePackage: false,
+                    supplement: true,
+                  });
+                  setCfgExtInputs({
+                    techDoc: '',
+                    demoVideo: '',
+                    codePackage: '',
+                    supplement: '',
+                  });
+                }}
+                className="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-xs font-bold text-slate-700 cursor-pointer inline-flex items-center gap-1"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>恢复默认附件规则</span>
+              </button>
+            </div>
+
+            {/* 总大小上限配置 */}
+            <div className="p-4 rounded-xl bg-white border border-slate-200 flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <div className="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
+                  <span>作品附件总大小上限（GB）</span>
+                  <span className="text-red-500">*</span>
+                  <span className="px-2 py-0.5 rounded bg-sky-50 border border-sky-200 text-[10px] font-bold text-[#0369A1]">
+                    默认 6 GB · 最大不超过 {WORKS_ATTACHMENT_MAX_TOTAL_GB_LIMIT} GB
+                  </span>
                 </div>
-              ))}
+                <p className="text-[11px] text-slate-500 mt-1">
+                  单支作品队伍上传的全部 4 类栏目附件累计占用容量总和不得超过该上限，前台报名填报与决赛补充修改将实时校验拦截。
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <span className="text-xs font-bold text-slate-600">总上限</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={WORKS_ATTACHMENT_MAX_TOTAL_GB_LIMIT}
+                  step={0.5}
+                  value={cfgAttachmentConfig.maxTotalSizeGb}
+                  onChange={(e) => {
+                    const val = Number(e.target.value);
+                    setCfgAttachmentConfig((prev) => ({
+                      ...prev,
+                      maxTotalSizeGb: val,
+                    }));
+                  }}
+                  className="w-24 px-3 py-1.5 text-sm font-mono-num font-extrabold bg-slate-50 border border-slate-300 rounded-lg text-slate-900 focus:bg-white focus:border-[#0284C7] focus:outline-none text-center"
+                />
+                <span className="text-xs font-bold text-slate-700">GB</span>
+              </div>
+            </div>
+
+            {/* 4 个附件栏目逐项配置 */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              {WORKS_ATTACHMENT_SLOTS_META.map((slotMeta) => {
+                const slot = slotMeta.slot;
+                const rule = cfgAttachmentConfig.slots[slot];
+                const isUnrestricted = cfgUnrestrictedSlots[slot];
+                const inputVal = cfgExtInputs[slot] || '';
+                const suggestedExts = WORKS_ATTACHMENT_SUGGESTED_EXTS[slot].filter(
+                  (ext) => !rule.allowedExts.includes(ext)
+                );
+                const SlotIcon =
+                  slot === 'techDoc'
+                    ? FileText
+                    : slot === 'demoVideo'
+                    ? Video
+                    : slot === 'codePackage'
+                    ? FileArchive
+                    : Paperclip;
+
+                const handleAddExts = () => {
+                  const tokens = inputVal
+                    .split(/[,，/\s;；|]+/)
+                    .map(normalizeAttachmentExtToken)
+                    .filter(Boolean);
+                  if (tokens.length === 0) return;
+                  setCfgUnrestrictedSlots((prev) => ({ ...prev, [slot]: false }));
+                  setCfgAttachmentConfig((prev) => ({
+                    ...prev,
+                    slots: {
+                      ...prev.slots,
+                      [slot]: {
+                        ...prev.slots[slot],
+                        allowedExts: Array.from(
+                          new Set([...prev.slots[slot].allowedExts, ...tokens])
+                        ),
+                      },
+                    },
+                  }));
+                  setCfgExtInputs((prev) => ({ ...prev, [slot]: '' }));
+                };
+
+                return (
+                  <div
+                    key={slot}
+                    className="p-4 rounded-xl bg-white border border-slate-200 space-y-3.5 flex flex-col justify-between"
+                  >
+                    <div className="space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
+                        <div className="flex items-center gap-2">
+                          <SlotIcon className="w-4 h-4 text-[#0284C7]" />
+                          <span className="text-xs font-extrabold text-slate-900">
+                            {slotMeta.label}
+                          </span>
+                          {slotMeta.required ? (
+                            <span className="px-1.5 py-0.5 rounded bg-red-50 text-red-600 border border-red-200 text-[10px] font-bold">
+                              必传
+                            </span>
+                          ) : (
+                            <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 text-[10px] font-semibold">
+                              选传
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[11px] font-bold text-slate-600">数量上限</span>
+                          <input
+                            type="number"
+                            min={1}
+                            max={50}
+                            step={1}
+                            value={rule.maxCount}
+                            onChange={(e) => {
+                              const nextCount = Number(e.target.value);
+                              setCfgAttachmentConfig((prev) => ({
+                                ...prev,
+                                slots: {
+                                  ...prev.slots,
+                                  [slot]: {
+                                    ...prev.slots[slot],
+                                    maxCount: nextCount,
+                                  },
+                                },
+                              }));
+                            }}
+                            className="w-16 px-2 py-1 text-xs font-mono-num font-bold bg-slate-50 border border-slate-300 rounded-lg text-center focus:bg-white focus:border-[#0284C7] focus:outline-none"
+                          />
+                          <span className="text-[11px] text-slate-500">个附件</span>
+                        </div>
+                      </div>
+
+                      {/* 允许格式限制切换 */}
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[11px] font-bold text-slate-700">
+                          允许上传格式：
+                        </span>
+                        <div className="inline-flex rounded-lg bg-slate-100 p-0.5 border border-slate-200">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCfgUnrestrictedSlots((prev) => ({ ...prev, [slot]: false }));
+                              if (rule.allowedExts.length === 0) {
+                                const fallback =
+                                  slotMeta.acceptExts.length > 0
+                                    ? [...slotMeta.acceptExts]
+                                    : ['pdf', 'doc', 'docx', 'zip'];
+                                setCfgAttachmentConfig((prev) => ({
+                                  ...prev,
+                                  slots: {
+                                    ...prev.slots,
+                                    [slot]: {
+                                      ...prev.slots[slot],
+                                      allowedExts: fallback,
+                                    },
+                                  },
+                                }));
+                              }
+                            }}
+                            className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-colors cursor-pointer ${
+                              !isUnrestricted
+                                ? 'bg-white text-[#0284C7] shadow-2xs'
+                                : 'text-slate-500 hover:text-slate-800'
+                            }`}
+                          >
+                            限制指定格式
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCfgUnrestrictedSlots((prev) => ({ ...prev, [slot]: true }));
+                              setCfgAttachmentConfig((prev) => ({
+                                ...prev,
+                                slots: {
+                                  ...prev.slots,
+                                  [slot]: {
+                                    ...prev.slots[slot],
+                                    allowedExts: [],
+                                  },
+                                },
+                              }));
+                            }}
+                            className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-colors cursor-pointer ${
+                              isUnrestricted
+                                ? 'bg-white text-emerald-700 shadow-2xs'
+                                : 'text-slate-500 hover:text-slate-800'
+                            }`}
+                          >
+                            不限制格式
+                          </button>
+                        </div>
+                      </div>
+
+                      {isUnrestricted ? (
+                        <div className="p-3 rounded-lg bg-emerald-50/70 border border-emerald-200/80 text-[11px] text-emerald-800 leading-relaxed">
+                          当前设为<strong>不限制格式</strong>，参赛队伍可上传任意扩展名文件，单栏目最多支持上传{' '}
+                          <strong className="font-mono-num">{rule.maxCount || 0}</strong> 个附件。
+                        </div>
+                      ) : (
+                        <div className="space-y-2.5">
+                          {/* 已启用的格式标签 */}
+                          <div className="flex flex-wrap gap-1.5 min-h-[28px]">
+                            {rule.allowedExts.length === 0 ? (
+                              <span className="text-[11px] text-amber-600 font-semibold">
+                                请从下方添加或输入至少 1 种允许格式
+                              </span>
+                            ) : (
+                              rule.allowedExts.map((ext) => (
+                                <span
+                                  key={ext}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-sky-50 border border-sky-200 text-[11px] font-mono-num font-bold text-[#0369A1]"
+                                >
+                                  <span>{ext.toUpperCase()}</span>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setCfgAttachmentConfig((prev) => ({
+                                        ...prev,
+                                        slots: {
+                                          ...prev.slots,
+                                          [slot]: {
+                                            ...prev.slots[slot],
+                                            allowedExts: prev.slots[slot].allowedExts.filter(
+                                              (item) => item !== ext
+                                            ),
+                                          },
+                                        },
+                                      }))
+                                    }
+                                    className="text-sky-500 hover:text-red-600 cursor-pointer"
+                                    title={`移除 ${ext.toUpperCase()}`}
+                                  >
+                                    <X className="w-3 h-3" />
+                                  </button>
+                                </span>
+                              ))
+                            )}
+                          </div>
+
+                          {/* 快捷常用格式补充 */}
+                          {suggestedExts.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-1">
+                              <span className="text-[10px] text-slate-400 mr-0.5">快捷添加：</span>
+                              {suggestedExts.map((ext) => (
+                                <button
+                                  key={ext}
+                                  type="button"
+                                  onClick={() =>
+                                    setCfgAttachmentConfig((prev) => ({
+                                      ...prev,
+                                      slots: {
+                                        ...prev.slots,
+                                        [slot]: {
+                                          ...prev.slots[slot],
+                                          allowedExts: [...prev.slots[slot].allowedExts, ext],
+                                        },
+                                      },
+                                    }))
+                                  }
+                                  className="px-1.5 py-0.5 rounded bg-slate-100 hover:bg-sky-50 border border-slate-200 hover:border-sky-300 text-[10px] font-mono-num font-semibold text-slate-600 hover:text-[#0284C7] cursor-pointer"
+                                >
+                                  + {ext.toUpperCase()}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+
+                          {/* 自定义格式输入 */}
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="text"
+                              value={inputVal}
+                              onChange={(e) =>
+                                setCfgExtInputs((prev) => ({ ...prev, [slot]: e.target.value }))
+                              }
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  handleAddExts();
+                                }
+                              }}
+                              placeholder="自定义格式，如 pdf, tar.gz（逗号分隔）"
+                              className="flex-1 px-2.5 py-1.5 text-[11px] bg-slate-50 border border-slate-300 rounded-lg focus:bg-white focus:border-[#0284C7] focus:outline-none"
+                            />
+                            <button
+                              type="button"
+                              onClick={handleAddExts}
+                              className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-[11px] font-bold cursor-pointer shrink-0"
+                            >
+                              添加
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="pt-2 border-t border-slate-100 text-[10px] text-slate-400 flex items-center justify-between gap-2">
+                      <span>当前规则：{formatAllowedExtsSummary(isUnrestricted ? [] : rule.allowedExts)}</span>
+                      <span className="font-mono-num font-semibold text-slate-500">
+                        上限 {rule.maxCount || 0} 个
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
 
@@ -4741,21 +5303,60 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                     </select>
                   </div>
                 </div>
-                <div className="pt-2 border-t border-slate-100 flex justify-end">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setTab1Keyword('');
-                      setTab1SchoolFilter('all');
-                      setTab1StatusFilter('all');
-                      setTab1DirectionFilter('all');
-                    }}
-                    className="px-3.5 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
-                  >
-                    <RefreshCw className="w-3.5 h-3.5" />
-                    <span>重置筛选</span>
-                  </button>
-                </div>
+                {(() => {
+                  const visiblePendingIds = filteredSchoolTeams
+                    .filter((t) => t.status === 'pending_review')
+                    .map((t) => t.id);
+                  const selectedPendingIds = visiblePendingIds.filter((id) =>
+                    selectedTab1TeamIds.includes(id)
+                  );
+                  return (
+                    <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={
+                            selectedPendingIds.length === 0 || !activeConfig.enableSchoolReview
+                          }
+                          onClick={() => {
+                            setTab1BatchRejectReason('');
+                            setTab1BatchAuditError(null);
+                            setTab1BatchAuditModal({
+                              teamIds: selectedPendingIds,
+                              decision: 'approve',
+                            });
+                          }}
+                          className="px-3.5 py-1.5 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>
+                            批量审核 ({selectedPendingIds.length})
+                            {!activeConfig.enableSchoolReview ? ' [阶段已关闭]' : ''}
+                          </span>
+                        </button>
+                        {selectedPendingIds.length > 0 && (
+                          <span className="text-[11px] text-slate-500">
+                            已勾选 <strong className="text-[#0284C7] font-mono">{selectedPendingIds.length}</strong> 支待审队伍
+                          </span>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTab1Keyword('');
+                          setTab1SchoolFilter('all');
+                          setTab1StatusFilter('all');
+                          setTab1DirectionFilter('all');
+                          setSelectedTab1TeamIds([]);
+                        }}
+                        className="px-3.5 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        <span>重置筛选</span>
+                      </button>
+                    </div>
+                  );
+                })()}
               </div>
 
               <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs overflow-hidden">
@@ -4763,6 +5364,33 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
                       <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold">
+                        <th className="py-3.5 px-4 w-10">
+                          {(() => {
+                            const visiblePendingIds = filteredSchoolTeams
+                              .filter((t) => t.status === 'pending_review')
+                              .map((t) => t.id);
+                            const allSelected =
+                              visiblePendingIds.length > 0 &&
+                              visiblePendingIds.every((id) => selectedTab1TeamIds.includes(id));
+                            return (
+                              <button
+                                type="button"
+                                disabled={visiblePendingIds.length === 0}
+                                onClick={() =>
+                                  setSelectedTab1TeamIds(allSelected ? [] : visiblePendingIds)
+                                }
+                                className="text-slate-500 hover:text-[#0284C7] disabled:opacity-40 cursor-pointer flex items-center"
+                                title="全选当前待审核队伍"
+                              >
+                                {allSelected ? (
+                                  <CheckSquare className="w-4 h-4 text-[#0284C7]" />
+                                ) : (
+                                  <Square className="w-4 h-4" />
+                                )}
+                              </button>
+                            );
+                          })()}
+                        </th>
                         <th className="py-3.5 px-4 whitespace-nowrap">队伍名称</th>
                         {adminRole !== 'school_admin' && (
                           <th className="py-3.5 px-4 whitespace-nowrap">所属院校</th>
@@ -4779,7 +5407,7 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                       {filteredSchoolTeams.length === 0 ? (
                         <tr>
                           <td
-                            colSpan={adminRole !== 'school_admin' ? 8 : 7}
+                            colSpan={adminRole !== 'school_admin' ? 9 : 8}
                             className="py-12 text-center text-slate-400"
                           >
                             暂无符合条件的已提交作品赛队伍
@@ -4788,8 +5416,43 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                       ) : (
                         filteredSchoolTeams.map((team) => {
                           const stages = resolveWorksAuditStages(team);
+                          const canBatchSelect = team.status === 'pending_review';
+                          const isChecked = canBatchSelect && selectedTab1TeamIds.includes(team.id);
                           return (
-                            <tr key={team.id} className="hover:bg-sky-50/30">
+                            <tr
+                              key={team.id}
+                              className={`hover:bg-sky-50/30 ${isChecked ? 'bg-sky-50/50' : ''}`}
+                            >
+                              <td className="py-3.5 px-4">
+                                <button
+                                  type="button"
+                                  disabled={!canBatchSelect}
+                                  title={
+                                    canBatchSelect
+                                      ? '勾选加入批量审核'
+                                      : '仅待高校审核状态的队伍支持批量审核'
+                                  }
+                                  onClick={() => {
+                                    if (!canBatchSelect) return;
+                                    setSelectedTab1TeamIds((prev) =>
+                                      prev.includes(team.id)
+                                        ? prev.filter((id) => id !== team.id)
+                                        : [...prev, team.id]
+                                    );
+                                  }}
+                                  className={`flex items-center ${
+                                    canBatchSelect
+                                      ? 'text-slate-400 hover:text-[#0284C7] cursor-pointer'
+                                      : 'text-slate-200 cursor-not-allowed'
+                                  }`}
+                                >
+                                  {isChecked ? (
+                                    <CheckSquare className="w-4 h-4 text-[#0284C7]" />
+                                  ) : (
+                                    <Square className="w-4 h-4" />
+                                  )}
+                                </button>
+                              </td>
                               <td className="py-3.5 px-4 font-extrabold text-slate-900 whitespace-nowrap">
                                 <div>{team.teamName}</div>
                                 <div className="text-[11px] font-normal text-slate-400">
@@ -5571,59 +6234,119 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                   </span>
                 </div>
               )}
-              {/* 顶部筛选栏 */}
-              <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-4 flex flex-wrap items-end justify-between gap-3">
-                <div className="flex flex-wrap items-center gap-3">
-                  <div className="min-w-[210px]">
-                    <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                      所属院校
-                    </label>
-                    <SearchableSchoolSelect
-                      value={tab3SchoolFilter}
-                      onChange={setTab3SchoolFilter}
-                      options={availableSchoolsInBatches}
-                      allLabel="全部所属院校"
-                      placeholder="搜索所属院校..."
-                    />
+              {/* 顶部筛选与批量审核栏 */}
+              {(() => {
+                const visiblePendingBatches = filteredEventBatches.filter(
+                  (b) => b.status === 'pending'
+                );
+                const selectedPendingBatches = visiblePendingBatches.filter((b) =>
+                  selectedTab3BatchIds.includes(b.id)
+                );
+                const prelimSwitchOpen = activeConfig.enablePrelimReview ?? true;
+                return (
+                  <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-4 flex flex-wrap items-end justify-between gap-3">
+                    <div className="flex flex-wrap items-center gap-3">
+                      <div className="min-w-[210px]">
+                        <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                          所属院校
+                        </label>
+                        <SearchableSchoolSelect
+                          value={tab3SchoolFilter}
+                          onChange={setTab3SchoolFilter}
+                          options={availableSchoolsInBatches}
+                          allLabel="全部所属院校"
+                          placeholder="搜索所属院校..."
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                          初审状态
+                        </label>
+                        <select
+                          value={tab3StatusFilter}
+                          onChange={(e) =>
+                            setTab3StatusFilter(
+                              e.target.value as 'all' | 'pending' | 'approved' | 'rejected'
+                            )
+                          }
+                          className="px-3 py-2 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-lg text-slate-800 focus:bg-white focus:border-[#0284C7] focus:outline-none cursor-pointer"
+                        >
+                          <option value="all">全部初审状态</option>
+                          <option value="pending">待秘书处初审</option>
+                          <option value="approved">初审通过（已进初赛）</option>
+                          <option value="rejected">初审驳回</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={selectedPendingBatches.length === 0 || !prelimSwitchOpen}
+                        onClick={() => {
+                          setSecBatchAuditError(null);
+                          setSecBatchRejectReason('');
+                          setSecBatchAuditModal({
+                            batches: selectedPendingBatches,
+                            decision: 'approve',
+                          });
+                        }}
+                        className="px-4 py-2 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>
+                          批量审核 ({selectedPendingBatches.length})
+                          {!prelimSwitchOpen ? ' [阶段已关闭]' : ''}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTab3SchoolFilter('all');
+                          setTab3StatusFilter('all');
+                          setSelectedTab3BatchIds([]);
+                        }}
+                        className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        <span>重置</span>
+                      </button>
+                    </div>
                   </div>
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                      初审状态
-                    </label>
-                    <select
-                      value={tab3StatusFilter}
-                      onChange={(e) =>
-                        setTab3StatusFilter(
-                          e.target.value as 'all' | 'pending' | 'approved' | 'rejected'
-                        )
-                      }
-                      className="px-3 py-2 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-lg text-slate-800 focus:bg-white focus:border-[#0284C7] focus:outline-none cursor-pointer"
-                    >
-                      <option value="all">全部初审状态</option>
-                      <option value="pending">待秘书处初审</option>
-                      <option value="approved">初审通过（已进初赛）</option>
-                      <option value="rejected">初审驳回</option>
-                    </select>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTab3SchoolFilter('all');
-                    setTab3StatusFilter('all');
-                  }}
-                  className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  <span>重置</span>
-                </button>
-              </div>
+                );
+              })()}
 
               <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs overflow-hidden">
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
                       <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold">
+                        <th className="py-3.5 px-4 w-10">
+                          {(() => {
+                            const visiblePendingIds = filteredEventBatches
+                              .filter((b) => b.status === 'pending')
+                              .map((b) => b.id);
+                            const allSelected =
+                              visiblePendingIds.length > 0 &&
+                              visiblePendingIds.every((id) => selectedTab3BatchIds.includes(id));
+                            return (
+                              <button
+                                type="button"
+                                disabled={visiblePendingIds.length === 0}
+                                onClick={() =>
+                                  setSelectedTab3BatchIds(allSelected ? [] : visiblePendingIds)
+                                }
+                                className="text-slate-500 hover:text-[#0284C7] disabled:opacity-40 cursor-pointer flex items-center"
+                                title="全选当前待秘书处初审批次"
+                              >
+                                {allSelected ? (
+                                  <CheckSquare className="w-4 h-4 text-[#0284C7]" />
+                                ) : (
+                                  <Square className="w-4 h-4" />
+                                )}
+                              </button>
+                            );
+                          })()}
+                        </th>
                         <th className="py-3.5 px-4 whitespace-nowrap">所属院校</th>
                         <th className="py-3.5 px-4 whitespace-nowrap">申报晋级队伍数</th>
                         <th className="py-3.5 px-4 min-w-[240px]">晋级队伍概览</th>
@@ -5636,15 +6359,53 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                     <tbody className="divide-y divide-slate-100">
                       {filteredEventBatches.length === 0 ? (
                         <tr>
-                          <td colSpan={7} className="py-12 text-center text-slate-400">
+                          <td colSpan={8} className="py-12 text-center text-slate-400">
                             暂无符合条件的高校晋级申报批次
                           </td>
                         </tr>
                       ) : (
                         filteredEventBatches.map((batch) => {
                           const batchTeams = worksTeams.filter((t) => batch.teamIds.includes(t.id));
+                          const canSelectBatch = batch.status === 'pending';
+                          const isChecked =
+                            canSelectBatch && selectedTab3BatchIds.includes(batch.id);
                           return (
-                            <tr key={batch.id} className="hover:bg-sky-50/30 align-top">
+                            <tr
+                              key={batch.id}
+                              className={`hover:bg-sky-50/30 align-top ${
+                                isChecked ? 'bg-sky-50/50' : ''
+                              }`}
+                            >
+                              <td className="py-3.5 px-4">
+                                <button
+                                  type="button"
+                                  disabled={!canSelectBatch}
+                                  title={
+                                    canSelectBatch
+                                      ? '勾选加入批量审核'
+                                      : '仅待秘书处初审状态的批次支持批量审核'
+                                  }
+                                  onClick={() => {
+                                    if (!canSelectBatch) return;
+                                    setSelectedTab3BatchIds((prev) =>
+                                      prev.includes(batch.id)
+                                        ? prev.filter((id) => id !== batch.id)
+                                        : [...prev, batch.id]
+                                    );
+                                  }}
+                                  className={`flex items-center ${
+                                    canSelectBatch
+                                      ? 'text-slate-400 hover:text-[#0284C7] cursor-pointer'
+                                      : 'text-slate-200 cursor-not-allowed'
+                                  }`}
+                                >
+                                  {isChecked ? (
+                                    <CheckSquare className="w-4 h-4 text-[#0284C7]" />
+                                  ) : (
+                                    <Square className="w-4 h-4" />
+                                  )}
+                                </button>
+                              </td>
                               <td className="py-3.5 px-4 font-extrabold text-slate-900 whitespace-nowrap">
                                 {batch.university}
                               </td>
@@ -5770,7 +6531,7 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                                           if (!(activeConfig.enablePrelimReview ?? true)) return;
                                           setSecBatchAuditError(null);
                                           setSecBatchRejectReason('');
-                                          setSecBatchAuditModal({ batch, decision: 'approve' });
+                                          setSecBatchAuditModal({ batches: [batch], decision: 'approve' });
                                         }}
                                         className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-400 text-white font-bold cursor-pointer disabled:cursor-not-allowed"
                                       >
@@ -5788,7 +6549,7 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                                           if (!(activeConfig.enablePrelimReview ?? true)) return;
                                           setSecBatchAuditError(null);
                                           setSecBatchRejectReason('');
-                                          setSecBatchAuditModal({ batch, decision: 'reject' });
+                                          setSecBatchAuditModal({ batches: [batch], decision: 'reject' });
                                         }}
                                         className="px-2.5 py-1 rounded-lg bg-red-50 hover:bg-red-100 border border-red-200 text-red-600 disabled:bg-slate-100 disabled:border-slate-200 disabled:text-slate-400 font-bold cursor-pointer disabled:cursor-not-allowed"
                                       >
@@ -6634,6 +7395,114 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
           </div>
         )}
 
+        {/* ================== 业务台弹窗 2B：Tab 1 报名资格批量审核弹窗 ================== */}
+        {tab1BatchAuditModal && (
+          <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+            <div className="bg-white rounded-2xl border border-slate-200 max-w-lg w-full overflow-hidden shadow-2xl">
+              <div className="px-6 py-4 bg-slate-50 border-b border-slate-200 text-slate-900 font-extrabold text-sm flex items-center justify-between">
+                <span>
+                  批量审核作品赛报名资格（共 {tab1BatchAuditModal.teamIds.length} 支队伍）
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setTab1BatchAuditModal(null)}
+                  className="text-slate-400 hover:text-slate-700 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="p-6 space-y-4">
+                {tab1BatchAuditError && (
+                  <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs font-bold text-red-700">
+                    {tab1BatchAuditError}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-2 gap-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTab1BatchAuditError(null);
+                      setTab1BatchAuditModal({
+                        ...tab1BatchAuditModal,
+                        decision: 'approve',
+                      });
+                    }}
+                    className={`py-2.5 px-4 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer ${
+                      tab1BatchAuditModal.decision === 'approve'
+                        ? 'bg-emerald-50 border-emerald-500 text-emerald-800'
+                        : 'bg-white border-slate-200 text-slate-600'
+                    }`}
+                  >
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                    <span>批量审核通过</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTab1BatchAuditError(null);
+                      setTab1BatchAuditModal({
+                        ...tab1BatchAuditModal,
+                        decision: 'reject',
+                      });
+                    }}
+                    className={`py-2.5 px-4 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer ${
+                      tab1BatchAuditModal.decision === 'reject'
+                        ? 'bg-red-50 border-red-500 text-red-800'
+                        : 'bg-white border-slate-200 text-slate-600'
+                    }`}
+                  >
+                    <XCircle className="w-4 h-4 text-red-600" />
+                    <span>批量驳回重改</span>
+                  </button>
+                </div>
+
+                {tab1BatchAuditModal.decision === 'approve' ? (
+                  <div className="p-4 rounded-xl bg-emerald-50/80 border border-emerald-200 text-xs text-emerald-900 leading-relaxed">
+                    <strong>批量审核通过后：</strong>所选 {tab1BatchAuditModal.teamIds.length}{' '}
+                    支待审队伍将正式通过报名资格审核，状态流转至
+                    <strong>「校内评审中」</strong>，可在【校内选拔与申报】分配校内专家评审或申报晋级。
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    <label className="block text-xs font-bold text-slate-700">
+                      统一驳回修改意见 <span className="text-red-500">*（必填）</span>
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={tab1BatchRejectReason}
+                      onChange={(e) => setTab1BatchRejectReason(e.target.value)}
+                      placeholder="请填写明确驳回原因，所选队伍队长端将实时展示并允许修改重提..."
+                      className="w-full p-3 text-xs border border-slate-300 rounded-xl focus:border-red-500 focus:outline-none"
+                    />
+                  </div>
+                )}
+
+                <div className="flex justify-end gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setTab1BatchAuditModal(null)}
+                    className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer"
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleConfirmTab1BatchAudit}
+                    className={`px-5 py-2 rounded-lg text-white text-xs font-bold cursor-pointer ${
+                      tab1BatchAuditModal.decision === 'approve'
+                        ? 'bg-emerald-600 hover:bg-emerald-700'
+                        : 'bg-red-600 hover:bg-red-700'
+                    }`}
+                  >
+                    确认提交批量审核
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* ================== 业务台弹窗 4：高校【申报晋级队伍】（宽屏双栏穿梭 + 左侧分页表格 + 两赛道独立排名） ================== */}
         {showPromoDeclareModal && (() => {
           const targetUniv = promoDeclareUniv;
@@ -7377,19 +8246,25 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
           );
         })()}
 
-        {/* ================== 业务台弹窗 5：秘书处晋级名单复核（排版对齐防护赛） ================== */}
-        {secBatchAuditModal && (
+        {/* ================== 业务台弹窗 5：秘书处晋级名单复核（支持单批与多高校批量审核） ================== */}
+        {secBatchAuditModal && (() => {
+          const batches = secBatchAuditModal.batches;
+          const isMulti = batches.length > 1;
+          const totalTeamCount = batches.reduce((sum, b) => sum + b.teamIds.length, 0);
+          const univTitle = isMulti
+            ? `${batches.length} 所高校（${batches.map((b) => b.university).join('、')}）`
+            : `【${batches[0]?.university}】`;
+          return (
           <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
             <div className="bg-white rounded-2xl border border-slate-200 max-w-lg w-full overflow-hidden shadow-2xl">
-              <div className="px-6 py-4 bg-slate-50 border-b border-slate-200 text-slate-900 font-extrabold text-sm flex items-center justify-between">
-                <span>
-                  秘书处复核 —— 【{secBatchAuditModal.batch.university}】晋级名单（共{' '}
-                  {secBatchAuditModal.batch.teamIds.length} 支队伍）
+              <div className="px-6 py-4 bg-slate-50 border-b border-slate-200 text-slate-900 font-extrabold text-sm flex items-center justify-between gap-2">
+                <span className="truncate">
+                  秘书处{isMulti ? '批量' : ''}复核 —— {univTitle}晋级名单（共 {totalTeamCount} 支队伍）
                 </span>
                 <button
                   type="button"
                   onClick={() => setSecBatchAuditModal(null)}
-                  className="text-slate-400 hover:text-slate-700 cursor-pointer"
+                  className="text-slate-400 hover:text-slate-700 cursor-pointer shrink-0"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -7416,7 +8291,7 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                     }`}
                   >
                     <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                    <span>审核通过整批名单</span>
+                    <span>{isMulti ? '批量通过所选名单' : '审核通过整批名单'}</span>
                   </button>
                   <button
                     type="button"
@@ -7431,24 +8306,22 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                     }`}
                   >
                     <XCircle className="w-4 h-4 text-red-600" />
-                    <span>驳回高校重报</span>
+                    <span>{isMulti ? '批量驳回重报' : '驳回高校重报'}</span>
                   </button>
                 </div>
 
                 {secBatchAuditModal.decision === 'approve' ? (
                   <div className="p-4 rounded-xl bg-emerald-50/80 border border-emerald-200 text-xs text-emerald-900 leading-relaxed">
-                    <strong>秘书处复核通过后：</strong>【
-                    {secBatchAuditModal.batch.university}】提报的{' '}
-                    {secBatchAuditModal.batch.teamIds.length} 支队伍将正式进入
+                    <strong>秘书处复核通过后：</strong>
+                    {univTitle}提报的 {totalTeamCount} 支队伍将正式进入
                     <strong>“初赛评审中”</strong>，自动纳入{' '}
                     <strong>【初赛评审与选拔】</strong>环节，同时前台个人中心与高校跟踪台同步更新！
                   </div>
                 ) : (
                   <div className="space-y-3">
                     <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 leading-relaxed">
-                      <strong>打回高校重报机制：</strong>驳回后将直接退回给【
-                      {secBatchAuditModal.batch.university}
-                      】高校管理员重新调整晋级排名或补充校赛证明材料后重新提交（前台队长无需改动报名表）。
+                      <strong>打回高校重报机制：</strong>驳回后将直接退回给
+                      {univTitle}高校管理员重新调整晋级排名或补充校赛证明材料后重新提交（前台队长无需改动报名表）。
                     </div>
                     <label className="block text-xs font-bold text-slate-700">
                       填写驳回原因 <span className="text-red-500">*（必填）</span>
@@ -7503,7 +8376,8 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
               </div>
             </div>
           </div>
-        )}
+          );
+        })()}
 
         {/* ================== 业务台弹窗 5B：晋级名单初审 - 查看某高校晋级队伍明细（排版对齐防护赛） ================== */}
         {viewingBatchModal && (() => {
@@ -7729,7 +8603,7 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                           setViewingBatchModal(null);
                           setSecBatchAuditError(null);
                           setSecBatchRejectReason('');
-                          setSecBatchAuditModal({ batch: target, decision: 'reject' });
+                          setSecBatchAuditModal({ batches: [target], decision: 'reject' });
                         }}
                         className="px-4 py-2 rounded-xl bg-red-50 hover:bg-red-100 border border-red-200 text-red-600 disabled:bg-slate-100 disabled:border-slate-200 disabled:text-slate-400 text-xs font-bold cursor-pointer disabled:cursor-not-allowed"
                       >
@@ -7749,7 +8623,7 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                           setViewingBatchModal(null);
                           setSecBatchAuditError(null);
                           setSecBatchRejectReason('');
-                          setSecBatchAuditModal({ batch: target, decision: 'approve' });
+                          setSecBatchAuditModal({ batches: [target], decision: 'approve' });
                         }}
                         className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-400 text-white text-xs font-extrabold cursor-pointer disabled:cursor-not-allowed shadow-xs"
                       >
