@@ -103,11 +103,8 @@ export const AdminCertificateManagement: React.FC<AdminCertificateManagementProp
   // 弹窗状态
   const [detailCert, setDetailCert] = useState<ManagedCertificateRecord | null>(null);
 
-  // 发送 / 批量发送弹窗
+  // 发送 / 批量发送二次确认弹窗
   const [sendModalCerts, setSendModalCerts] = useState<ManagedCertificateRecord[] | null>(null);
-  const [sendChannel, setSendChannel] = useState<'站内信+邮件' | '站内信' | '邮件'>(
-    '站内信+邮件'
-  );
 
   // 作废 / 批量作废弹窗
   const [voidModalCerts, setVoidModalCerts] = useState<ManagedCertificateRecord[] | null>(null);
@@ -226,7 +223,7 @@ export const AdminCertificateManagement: React.FC<AdminCertificateManagementProp
               ...c,
               status: 'sent',
               sentAt: nowTs,
-              sendChannel,
+              sendChannel: '站内信+邮件',
               sentBy: adminName,
             }
           : c
@@ -240,8 +237,8 @@ export const AdminCertificateManagement: React.FC<AdminCertificateManagementProp
         ? `【获奖证书发放通知】共 ${sendModalCerts.length} 份荣誉证书已签发`
         : `【获奖证书发放通知】${sample.recipientName}《${sample.awardName}》证书已发放`,
       isBatch
-        ? `组委会已通过「${sendChannel}」发放 ${sendModalCerts.length} 张荣誉证书（含 ${sample.certNo} 等），获奖者可凭证书编号与获奖对象名称在平台首页【获奖证书查询】专区核验。`
-        : `您的证书（编号：${sample.certNo}，奖项：${sample.awardName}）已通过「${sendChannel}」发送，请前往首页【获奖证书查询】专区输入证书编号与获奖对象名称查验。`
+        ? `组委会已发放 ${sendModalCerts.length} 张荣誉证书（含 ${sample.certNo} 等），获奖者可凭证书编号与获奖对象名称在平台首页【获奖证书查询】专区核验。`
+        : `您的证书（编号：${sample.certNo}，奖项：${sample.awardName}）已发放，请前往首页【获奖证书查询】专区输入证书编号与获奖对象名称查验。`
     );
 
     onAddAuditLog({
@@ -251,10 +248,10 @@ export const AdminCertificateManagement: React.FC<AdminCertificateManagementProp
       device: 'Web 管理端',
       action: isBatch ? '批量发送/重发证书' : '发送/重发证书',
       result: '成功',
-      detail: `通过【${sendChannel}】发送 ${sendModalCerts.length} 张证书（示例编号：${sample.certNo}）`,
+      detail: `确认发送 ${sendModalCerts.length} 张证书（示例编号：${sample.certNo}）`,
     });
 
-    onToast(`已成功通过【${sendChannel}】发送 ${sendModalCerts.length} 张证书！`);
+    onToast(`已成功发送 ${sendModalCerts.length} 张证书！`);
     setSendModalCerts(null);
     setSelectedIds([]);
   };
@@ -1014,39 +1011,18 @@ export const AdminCertificateManagement: React.FC<AdminCertificateManagementProp
         </div>
       )}
 
-      {/* 3. 发送 / 批量发送弹窗 */}
+      {/* 3. 发送 / 批量发送二次确认弹窗 */}
       {sendModalCerts && (
         <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl border border-slate-200 max-w-md w-full p-6 space-y-4 shadow-2xl">
             <h3 className="text-base font-extrabold text-slate-900">
               {sendModalCerts.length > 1
-                ? `批量发送 / 重发通知（共 ${sendModalCerts.length} 张）`
-                : `发送电子证书通知（${sendModalCerts[0].certNo}）`}
+                ? `确认批量发送证书（共 ${sendModalCerts.length} 张）？`
+                : `确认发送电子证书（${sendModalCerts[0].certNo}）？`}
             </h3>
-            <p className="text-xs text-slate-600">
-              发送后将向获奖对象推送领取通知，【待发放】状态将流转为【已发送】并记录发送时间与渠道；对【已发送】证书执行操作将触发重发通知。
+            <p className="text-xs text-slate-600 leading-relaxed">
+              确认后将向获奖对象推送领取通知，【待发放】状态将流转为【已发送】并记录发送时间；对【已发送】证书执行操作将触发重发通知。
             </p>
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                选择通知触达方式
-              </label>
-              <div className="grid grid-cols-3 gap-2">
-                {(['站内信+邮件', '站内信', '邮件'] as const).map((ch) => (
-                  <button
-                    key={ch}
-                    type="button"
-                    onClick={() => setSendChannel(ch)}
-                    className={`py-2 px-2 rounded-lg text-xs font-bold border cursor-pointer ${
-                      sendChannel === ch
-                        ? 'bg-[#0284C7] text-white border-[#0284C7]'
-                        : 'bg-slate-50 text-slate-700 border-slate-200'
-                    }`}
-                  >
-                    {ch}
-                  </button>
-                ))}
-              </div>
-            </div>
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"

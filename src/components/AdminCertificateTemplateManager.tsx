@@ -11,7 +11,6 @@ import {
 } from 'lucide-react';
 import {
   buildDefaultPlacementsForRecipient,
-  CERT_AWARD_PRESETS,
   getFixedCertNumberingRule,
   getNowDateTimeStr,
   type CertCompetitionCategory,
@@ -57,24 +56,16 @@ export const AdminCertificateTemplateManager: React.FC<
 
   // 新增/编辑表单状态（仅保留基础配置）
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [awardPreset, setAwardPreset] = useState<string>('防护赛一等奖');
-  const [customAwardName, setCustomAwardName] = useState<string>('');
+  const [templateName, setTemplateName] = useState<string>('');
+  const [awardName, setAwardName] = useState<string>('');
   const [competitionCategory, setCompetitionCategory] =
     useState<CertCompetitionCategory>('防护赛');
   const [recipientType, setRecipientType] = useState<CertRecipientType>('参赛队伍');
-  const [templateName, setTemplateName] = useState<string>('');
-  const [templateNameTouched, setTemplateNameTouched] = useState<boolean>(false);
   const [status, setStatus] = useState<CertTemplateStatus>('enabled');
   const [formError, setFormError] = useState<string | null>(null);
 
-  const effectiveAwardName =
-    awardPreset === '__custom__' ? customAwardName.trim() : awardPreset;
+  const effectiveAwardName = awardName.trim();
 
-  const autoGenerateTemplateName = (
-    cat: CertCompetitionCategory,
-    award: string,
-    rec: CertRecipientType
-  ) => `${cat}-${award || '未命名奖项'}-${rec}荣誉证书模板`;
 
   const certUsageCountByTemplate = useMemo(() => {
     const map: Record<string, number> = {};
@@ -129,19 +120,14 @@ export const AdminCertificateTemplateManager: React.FC<
 
   const handleRecipientChange = (nextRec: CertRecipientType) => {
     setRecipientType(nextRec);
-    if (!templateNameTouched) {
-      setTemplateName(autoGenerateTemplateName(competitionCategory, effectiveAwardName, nextRec));
-    }
   };
 
   const openCreateTemplate = () => {
     setEditingId(null);
-    setAwardPreset('防护赛一等奖');
-    setCustomAwardName('');
+    setTemplateName('');
+    setAwardName('');
     setCompetitionCategory('防护赛');
     setRecipientType('参赛队伍');
-    setTemplateName(autoGenerateTemplateName('防护赛', '防护赛一等奖', '参赛队伍'));
-    setTemplateNameTouched(false);
     setStatus('enabled');
     setFormError(null);
     setSubView('form');
@@ -149,17 +135,10 @@ export const AdminCertificateTemplateManager: React.FC<
 
   const openEditTemplate = (tpl: CertificateTemplate) => {
     setEditingId(tpl.id);
-    if (CERT_AWARD_PRESETS.includes(tpl.awardName)) {
-      setAwardPreset(tpl.awardName);
-      setCustomAwardName('');
-    } else {
-      setAwardPreset('__custom__');
-      setCustomAwardName(tpl.awardName);
-    }
+    setTemplateName(tpl.templateName);
+    setAwardName(tpl.awardName);
     setCompetitionCategory(tpl.competitionCategory);
     setRecipientType(tpl.recipientType);
-    setTemplateName(tpl.templateName);
-    setTemplateNameTouched(true);
     setStatus(tpl.status);
     setFormError(null);
     setSubView('form');
@@ -253,12 +232,12 @@ export const AdminCertificateTemplateManager: React.FC<
 
   const handleSaveTemplate = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!effectiveAwardName) {
-      setFormError('请填写或选择奖项名称');
-      return;
-    }
     if (!templateName.trim()) {
       setFormError('请填写模板名称');
+      return;
+    }
+    if (!effectiveAwardName) {
+      setFormError('请填写奖项名称');
       return;
     }
     setFormError(null);
@@ -363,7 +342,7 @@ export const AdminCertificateTemplateManager: React.FC<
                 {editingTarget ? '编辑证书模板' : '新增证书模板'}
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                维护奖项名称、赛事类别、获奖对象、模板名称及启用状态等基础配置信息
+                维护模板名称、奖项名称、赛事类别、获奖对象及启用状态等基础配置信息
               </p>
             </div>
             <button
@@ -388,51 +367,32 @@ export const AdminCertificateTemplateManager: React.FC<
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">
-                  奖项名称 <span className="text-red-500">*</span>
+                  模板名称 <span className="text-red-500">*</span>
                 </label>
-                <select
-                  value={awardPreset}
-                  onChange={(e) => {
-                    const v = e.target.value;
-                    setAwardPreset(v);
-                    const nextAward = v === '__custom__' ? customAwardName : v;
-                    if (!templateNameTouched) {
-                      setTemplateName(
-                        autoGenerateTemplateName(competitionCategory, nextAward, recipientType)
-                      );
-                    }
-                  }}
+                <input
+                  type="text"
+                  value={templateName}
+                  onChange={(e) => setTemplateName(e.target.value)}
+                  placeholder="请输入模板名称，如：防护赛-一等奖-参赛队伍模板"
                   className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg font-semibold focus:border-[#0284C7] focus:outline-none"
-                >
-                  {CERT_AWARD_PRESETS.map((p) => (
-                    <option key={p} value={p}>
-                      {p}
-                    </option>
-                  ))}
-                  <option value="__custom__">自定义奖项名称...</option>
-                </select>
-                {awardPreset === '__custom__' && (
-                  <input
-                    type="text"
-                    value={customAwardName}
-                    onChange={(e) => {
-                      setCustomAwardName(e.target.value);
-                      if (!templateNameTouched) {
-                        setTemplateName(
-                          autoGenerateTemplateName(
-                            competitionCategory,
-                            e.target.value,
-                            recipientType
-                          )
-                        );
-                      }
-                    }}
-                    placeholder="请输入自定义奖项名称（如：最具潜力的创新团队奖）"
-                    className="mt-2 w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:border-[#0284C7] focus:outline-none"
-                  />
-                )}
+                />
               </div>
 
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  奖项名称 <span className="text-red-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  value={awardName}
+                  onChange={(e) => setAwardName(e.target.value)}
+                  placeholder="请输入奖项名称，如：防护赛一等奖、创新价值奖"
+                  className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg font-semibold focus:border-[#0284C7] focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">
                   赛事类别 <span className="text-red-500">*</span>
@@ -442,14 +402,7 @@ export const AdminCertificateTemplateManager: React.FC<
                     <button
                       key={cat}
                       type="button"
-                      onClick={() => {
-                        setCompetitionCategory(cat);
-                        if (!templateNameTouched) {
-                          setTemplateName(
-                            autoGenerateTemplateName(cat, effectiveAwardName, recipientType)
-                          );
-                        }
-                      }}
+                      onClick={() => setCompetitionCategory(cat)}
                       className={`py-2 px-3 rounded-lg text-xs font-bold border transition-colors cursor-pointer ${
                         competitionCategory === cat
                           ? 'bg-[#0284C7] text-white border-[#0284C7]'
@@ -461,48 +414,7 @@ export const AdminCertificateTemplateManager: React.FC<
                   ))}
                 </div>
               </div>
-            </div>
 
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
-                获奖对象 <span className="text-red-500">*</span>
-              </label>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                {(
-                  ['参赛院校', '参赛队伍', '参赛学生', '指导教师'] as CertRecipientType[]
-                ).map((rec) => (
-                  <button
-                    key={rec}
-                    type="button"
-                    onClick={() => handleRecipientChange(rec)}
-                    className={`py-2 px-2.5 rounded-lg text-xs font-bold border transition-colors cursor-pointer ${
-                      recipientType === rec
-                        ? 'bg-[#0284C7] text-white border-[#0284C7]'
-                        : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-100'
-                    }`}
-                  >
-                    {rec}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <div className="sm:col-span-2">
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  模板名称 <span className="text-red-500">*</span>
-                </label>
-                <input
-                  type="text"
-                  value={templateName}
-                  onChange={(e) => {
-                    setTemplateName(e.target.value);
-                    setTemplateNameTouched(true);
-                  }}
-                  placeholder="默认自动生成，可手动修改"
-                  className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg font-semibold focus:border-[#0284C7] focus:outline-none"
-                />
-              </div>
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">
                   模板状态
@@ -530,6 +442,30 @@ export const AdminCertificateTemplateManager: React.FC<
                     </button>
                   ))}
                 </div>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                获奖对象 <span className="text-red-500">*</span>
+              </label>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {(
+                  ['参赛院校', '参赛队伍', '参赛学生', '指导教师'] as CertRecipientType[]
+                ).map((rec) => (
+                  <button
+                    key={rec}
+                    type="button"
+                    onClick={() => handleRecipientChange(rec)}
+                    className={`py-2 px-2.5 rounded-lg text-xs font-bold border transition-colors cursor-pointer ${
+                      recipientType === rec
+                        ? 'bg-[#0284C7] text-white border-[#0284C7]'
+                        : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-100'
+                    }`}
+                  >
+                    {rec}
+                  </button>
+                ))}
               </div>
             </div>
           </div>

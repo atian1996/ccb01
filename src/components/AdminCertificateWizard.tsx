@@ -10,6 +10,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Lock,
   Plus,
   Search,
   ShieldAlert,
@@ -1904,7 +1905,7 @@ export const AdminCertificateWizard: React.FC<AdminCertificateWizardProps> = ({
                 待生成证书列表二次编辑（共 {draftList.length} 条）
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                支持行内修改对象名称、所属院校、队伍名称、奖项文字、发证日期及候选编号；证书编号唯一性异常将标红拦截，其余风险项仅标黄提醒不拦截生成
+                支持行内修改对象名称、所属院校、队伍名称、奖项名称及发证日期；证书编号由系统自动生成，只读不可编辑；其他提醒项不拦截生成
               </p>
             </div>
 
@@ -1931,7 +1932,7 @@ export const AdminCertificateWizard: React.FC<AdminCertificateWizardProps> = ({
                   <th className="py-2.5 px-2.5">奖项名称</th>
                   <th className="py-2.5 px-2.5">关联赛事 / 来源</th>
                   <th className="py-2.5 px-2.5 w-32">发证日期</th>
-                  <th className="py-2.5 px-2.5 w-44">候选证书编号 *</th>
+                  <th className="py-2.5 px-2.5 w-48">证书编号（系统生成）</th>
                   <th className="py-2.5 px-3 text-right w-28">调整 / 删除</th>
                 </tr>
               </thead>
@@ -2037,14 +2038,20 @@ export const AdminCertificateWizard: React.FC<AdminCertificateWizardProps> = ({
                           />
                         </td>
                         <td className="py-2.5 px-2">
-                          <input
-                            type="text"
-                            value={row.certNo}
-                            onChange={(e) => updateField({ certNo: e.target.value })}
-                            className={`w-full px-2 py-1.5 rounded border text-xs font-mono-num font-bold ${
-                              hasErr ? 'border-red-400 bg-white' : 'border-slate-200 bg-white'
-                            }`}
-                          />
+                          <div className="relative flex items-center">
+                            <Lock className="w-3 h-3 text-slate-400 absolute left-2 pointer-events-none" />
+                            <input
+                              type="text"
+                              readOnly
+                              value={row.certNo}
+                              title="系统自动生成，不支持手动编辑"
+                              className={`w-full pl-6 pr-2 py-1.5 rounded border text-xs font-mono-num font-bold cursor-not-allowed outline-none ${
+                                hasErr
+                                  ? 'border-red-400 bg-red-50/40 text-red-700'
+                                  : 'border-slate-200 bg-slate-50 text-slate-500'
+                              }`}
+                            />
+                          </div>
                         </td>
                         <td className="py-2.5 px-3 text-right">
                           <div className="inline-flex items-center gap-1">
@@ -2178,7 +2185,7 @@ export const AdminCertificateWizard: React.FC<AdminCertificateWizardProps> = ({
                   <div className="text-xs font-extrabold text-red-800 flex items-center gap-1.5">
                     <ShieldAlert className="w-4 h-4 text-red-600" />
                     <span>
-                      预检发现 {precheckSummary.errors.length} 条证书编号校验异常（拦截），请返回步骤4修正或删除异常行后再确认生成
+                      预检发现 {precheckSummary.errors.length} 条证书编号校验异常（拦截），请返回步骤4删除异常行后重新添加再确认生成
                     </span>
                   </div>
                 </div>
@@ -2238,7 +2245,7 @@ export const AdminCertificateWizard: React.FC<AdminCertificateWizardProps> = ({
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
                     <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-500">
-                      <th className="py-2.5 px-3">候选证书编号</th>
+                      <th className="py-2.5 px-3">证书编号</th>
                       <th className="py-2.5 px-3">获奖对象</th>
                       <th className="py-2.5 px-3">所属院校 / 队伍</th>
                       <th className="py-2.5 px-3">奖项名称</th>
