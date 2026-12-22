@@ -256,8 +256,8 @@ export const AdminAuditLogsManagement: React.FC<AdminAuditLogsManagementProps> =
     );
   };
 
-  // 权限边界守卫：仅超级管理员可见与操作
-  if (adminRole !== 'super_admin') {
+  // 权限边界守卫：仅超级管理员与秘书处管理员可见与操作
+  if (adminRole !== 'super_admin' && adminRole !== 'secretariat_admin') {
     return (
       <div className="bg-white rounded-2xl border border-red-200 p-10 max-w-xl mx-auto mt-10 text-center space-y-4 shadow-2xs">
         <div className="w-12 h-12 rounded-2xl bg-red-50 text-red-600 flex items-center justify-center mx-auto">
@@ -267,7 +267,7 @@ export const AdminAuditLogsManagement: React.FC<AdminAuditLogsManagementProps> =
           无权访问【系统管理 · 日志审计】
         </h3>
         <p className="text-xs text-slate-600 leading-relaxed">
-          安全审计台账包含全站关键行为留痕，当前仅向<strong>超级管理员</strong>开放只读查询与导出权限。
+          安全审计台账包含全站关键行为留痕，当前仅向<strong>超级管理员</strong>与<strong>秘书处管理员</strong>开放只读查询与导出权限。
         </p>
       </div>
     );

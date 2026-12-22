@@ -989,9 +989,9 @@ export const AdminRegistrationManagement: React.FC<AdminRegistrationManagementPr
   const isSchoolStageOpen = Boolean(activeConfigForTeams?.schoolAuditEnabled);
   const isSecretariatStageOpen = Boolean(activeConfigForTeams?.secretariatAuditEnabled);
 
-  // 切换全局/赛事审核阶段开关（仅组委会超级管理员可操作）
+  // 切换全局/赛事审核阶段开关（超级管理员与秘书处管理员均可操作）
   const handleToggleAuditStageSwitch = (stage: 'school' | 'secretariat') => {
-    if (adminRole !== 'super_admin' || !activeConfigForTeams) return;
+    if ((adminRole !== 'super_admin' && adminRole !== 'secretariat_admin') || !activeConfigForTeams) return;
     const nextVal =
       stage === 'school' ? !isSchoolStageOpen : !isSecretariatStageOpen;
     const nowStr = '2026-10-28 12:20:00';
@@ -3952,9 +3952,9 @@ export const AdminRegistrationManagement: React.FC<AdminRegistrationManagementPr
 
         {/* ===================================================================
             全局审核开关控制栏（UI位置：查看报名队伍列表页 -> 列表顶部 / 筛选区上方）
-            权限限制：仅组委会超级管理员 (super_admin) 能看到并操作这两个开关
+            权限限制：组委会超级管理员与秘书处管理员可见并操作这两个开关
            =================================================================== */}
-        {adminRole === 'super_admin' && (
+        {(adminRole === 'super_admin' || adminRole === 'secretariat_admin') && (
           <div className="bg-gradient-to-r from-sky-50/90 via-white to-indigo-50/50 rounded-2xl border border-sky-200/90 p-4 sm:p-5 text-slate-900 flex flex-col lg:flex-row lg:items-center justify-between gap-4 shadow-2xs">
             <div className="flex flex-wrap items-center gap-3 shrink-0">
               {/* 开关1：高校审核阶段 [未开启 / 已开启] */}
@@ -4478,7 +4478,7 @@ export const AdminRegistrationManagement: React.FC<AdminRegistrationManagementPr
                                 >
                                   查看
                                 </button>
-                                {adminRole === 'super_admin' && (
+                                {(adminRole === 'super_admin' || adminRole === 'secretariat_admin') && (
                                   <button
                                     type="button"
                                     onClick={() => handleOpenAdminBackdoorEdit(team)}
@@ -6791,7 +6791,7 @@ export const AdminRegistrationManagement: React.FC<AdminRegistrationManagementPr
         </div>
 
         <div className="flex items-center gap-3 shrink-0">
-          {adminRole === 'super_admin' && (
+          {(adminRole === 'super_admin' || adminRole === 'secretariat_admin') && (
             <button
               type="button"
               onClick={handleOpenNewConfigForm}
@@ -6915,7 +6915,7 @@ export const AdminRegistrationManagement: React.FC<AdminRegistrationManagementPr
                           >
                             查看报名
                           </button>
-                          {adminRole === 'super_admin' && (
+                          {(adminRole === 'super_admin' || adminRole === 'secretariat_admin') && (
                             <>
                               <button
                                 type="button"

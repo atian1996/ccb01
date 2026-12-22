@@ -2656,7 +2656,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                         </span>
                       </button>
 
-                      {adminRole === 'super_admin' && (
+                      {(adminRole === 'super_admin' || adminRole === 'secretariat_admin') && (
                         <button
                           type="button"
                           onClick={() => setActiveMenu('audit-logs')}

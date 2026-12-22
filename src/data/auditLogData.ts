@@ -1319,8 +1319,8 @@ export const INITIAL_AUDIT_LOGS: AuditLogEntry[] = [
     action: '越权访问【系统管理 -> 日志审计】页面被系统拦截',
     businessObject: '后台菜单：系统管理 / 日志审计',
     result: '异常',
-    failureReason: 'ERR_FORBIDDEN_ROLE：日志审计仅限超级管理员访问',
-    detail: '路由权限守卫已拦截非超管访问请求。',
+    failureReason: 'ERR_FORBIDDEN_ROLE：日志审计仅限超级管理员与秘书处管理员访问',
+    detail: '路由权限守卫已拦截非授权角色访问请求。',
   },
   {
     id: 'log-err-04',

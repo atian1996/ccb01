@@ -1310,7 +1310,7 @@ export const AdminMailTemplatesManagement: React.FC<
 
 // ============================================================================
 // 二、发送队列管理（支持“业务类别-模板”二级级联多选筛选、勾选/筛选导出 Excel、
-//     详情冻结快照与轨迹时间线、仅发送失败手动重试）
+//     详情冻结快照与轨迹时间线、发送失败与已退信均支持手动重试）
 // ============================================================================
 
 interface AdminMailQueueManagementProps {
@@ -1576,7 +1576,8 @@ export const AdminMailQueueManagement: React.FC<
   };
 
   const handleManualRetry = (record: MailQueueRecord) => {
-    if (record.status !== '发送失败') return;
+    if (record.status !== '发送失败' && record.status !== '已退信') return;
+    const prevStatus = record.status;
     const now = formatNowDateTime();
     onUpdateMailQueue((prev) =>
       prev.map((item) =>
@@ -1586,6 +1587,7 @@ export const AdminMailQueueManagement: React.FC<
               status: '发送中',
               lastSentAt: now,
               errorReason: undefined,
+              bounceTime: undefined,
               traces: [
                 ...item.traces,
                 {
@@ -1593,7 +1595,7 @@ export const AdminMailQueueManagement: React.FC<
                   time: now,
                   stage: '手动重试',
                   status: 'info',
-                  detail: `管理员【${adminName}】发起手动重试，重新投递至 ${maskEmailAddress(
+                  detail: `管理员【${adminName}】针对原【${prevStatus}】任务发起手动重试，重新投递至 ${maskEmailAddress(
                     item.recipientEmail
                   )}。`,
                 },
@@ -2234,7 +2236,7 @@ export const AdminMailQueueManagement: React.FC<
                           >
                             查看详情
                           </button>
-                          {row.status === '发送失败' && (
+                          {(row.status === '发送失败' || row.status === '已退信') && (
                             <button
                               type="button"
                               onClick={() => handleManualRetry(row)}
@@ -2484,7 +2486,7 @@ export const AdminMailQueueManagement: React.FC<
             </div>
 
             <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2">
-              {detailTarget.status === '发送失败' && (
+              {(detailTarget.status === '发送失败' || detailTarget.status === '已退信') && (
                 <button
                   type="button"
                   onClick={() => handleManualRetry(detailTarget)}
