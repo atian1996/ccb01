@@ -1946,7 +1946,7 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
       `【${activeCompetition?.title || activeConfig.eventId}】${stageLabel}已完成智能专家分配（涉及 ${assignedTeamCount} 件作品，每件目标 ${payload.expertsPerWork} 位专家，截止时间：${payload.deadline || '不限时'}），请相关专家尽快登录后台【作品评审】处理。`
     );
 
-    // 同批次按专家聚合生成 1 封评审提醒汇总邮件（无邮箱专家自动记录为“已跳过”）
+    // 同批次按专家聚合生成 1 封评审提醒汇总邮件（无邮箱专家自动归类为“发送失败”）
     if (newlyAssignedByExpert.size > 0) {
       onEnqueueReviewAssignEmails?.({
         stage,

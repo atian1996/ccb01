@@ -3052,7 +3052,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                     .trim();
                 const baseSeq = mailQueue.length + 1;
                 const createdRecords: MailQueueRecord[] = [];
-                let skippedCount = 0;
+                let noEmailFailedCount = 0;
 
                 experts.forEach((exp, idx) => {
                   const cleanName = stripTitle(exp.name);
@@ -3087,7 +3087,9 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                     seqNo: baseSeq + idx,
                   });
                   if (rec) {
-                    if (rec.status === '已跳过') skippedCount += 1;
+                    if (rec.status === '发送失败' && !rec.recipientEmail) {
+                      noEmailFailedCount += 1;
+                    }
                     createdRecords.push(rec);
                   }
                 });
@@ -3106,7 +3108,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                   result: '成功',
                   detail: `赛事：${competitionTitle}｜模式：${
                     isExtraAdd ? '手动增派单件提醒' : '同批按专家聚合汇总'
-                  }｜生成任务数：${createdRecords.length}｜无邮箱已跳过：${skippedCount}`,
+                  }｜生成任务数：${createdRecords.length}｜无邮箱发送失败：${noEmailFailedCount}`,
                 });
               }}
               onToast={showToast}

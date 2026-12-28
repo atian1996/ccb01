@@ -1,7 +1,7 @@
 // ============================================================================
 // 后台【通知管理】模块数据模型与预置默认数据
 // 包含：15 个系统预置独立邮件模板（全业务类别均按“防护赛 / 作品赛”彻底拆分，含新增“评审提醒”）、
-//       分赛制/模板变量校验与渲染工具、邮箱脱敏工具、发送队列数据结构（含“已跳过”）与示例数据
+//       分赛制/模板变量校验与渲染工具、邮箱脱敏工具、发送队列数据结构与示例数据
 // ============================================================================
 
 export type MailCompetitionType = '防护赛' | '作品赛';
@@ -949,8 +949,7 @@ export type MailQueueStatus =
   | '发送中'
   | '发送成功'
   | '发送失败'
-  | '已退信'
-  | '已跳过';
+  | '已退信';
 
 export const MAIL_QUEUE_STATUS_OPTIONS: ('全部' | MailQueueStatus)[] = [
   '全部',
@@ -959,13 +958,12 @@ export const MAIL_QUEUE_STATUS_OPTIONS: ('全部' | MailQueueStatus)[] = [
   '发送成功',
   '发送失败',
   '已退信',
-  '已跳过',
 ];
 
 export interface MailSendTraceItem {
   id: string;
   time: string;
-  stage: '入队' | '发送尝试' | '发送成功' | '发送失败' | '退信回调' | '手动重试' | '跳过发送';
+  stage: '入队' | '发送尝试' | '发送成功' | '发送失败' | '退信回调' | '手动重试';
   status: 'info' | 'success' | 'warning' | 'error';
   detail: string;
 }
@@ -990,7 +988,6 @@ export interface MailQueueRecord {
   bodySnapshot: string;
   traces: MailSendTraceItem[];
   isTest?: boolean;
-  skipReason?: string;
 }
 
 export const INITIAL_MAIL_QUEUE: MailQueueRecord[] = [
@@ -1134,21 +1131,20 @@ export const INITIAL_MAIL_QUEUE: MailQueueRecord[] = [
     recipientName: '李明哲',
     recipientEmail: '',
     relatedObject: '2026“XX杯”开源操作系统内核与机密计算作品赛 · 校内评审（聚合 2 件作品）',
-    status: '已跳过',
+    status: '发送失败',
     retryCount: 0,
-    maxRetries: 0,
-    errorReason: '跳过原因：无邮箱',
-    skipReason: '跳过原因：无邮箱',
+    maxRetries: 3,
+    errorReason: '无邮箱',
     createdAt: '2026-10-28 16:56:40',
     subjectSnapshot: '作品评审任务提醒 - 2026“XX杯”开源操作系统内核与机密计算作品赛（校内评审）',
-    bodySnapshot: '该专家账号未绑定有效邮箱，已跳过邮件投递；站内评审任务通知已正常发送。',
+    bodySnapshot: '该专家账号未绑定有效邮箱，邮件发送失败；站内评审任务通知已正常发送。',
     traces: [
       {
         id: 'tr-17-1',
         time: '2026-10-28 16:56:40',
-        stage: '跳过发送',
-        status: 'warning',
-        detail: '跳过原因：无邮箱（专家账号未绑定邮箱地址，未执行 SMTP 投递，站内消息已照常生成）。',
+        stage: '发送失败',
+        status: 'error',
+        detail: '失败原因：无邮箱（专家账号未绑定邮箱地址，无法执行 SMTP 投递，站内消息已照常生成）。',
       },
     ],
   },
@@ -1982,7 +1978,7 @@ export function createAutoEnqueuedMailRecord(params: {
   };
 }
 
-/** 构造作品评审任务聚合邮件入队记录（邮箱缺失时生成“已跳过”审计记录） */
+/** 构造作品评审任务聚合邮件入队记录（邮箱缺失时归类为“发送失败”） */
 export function createReviewAssignMailRecord(params: {
   template: MailTemplateItem;
   expertName: string;
@@ -2032,21 +2028,20 @@ export function createReviewAssignMailRecord(params: {
       recipientName: params.expertName,
       recipientEmail: '',
       relatedObject,
-      status: '已跳过',
+      status: '发送失败',
       retryCount: 0,
-      maxRetries: 0,
-      errorReason: '跳过原因：无邮箱',
-      skipReason: '跳过原因：无邮箱',
+      maxRetries: 3,
+      errorReason: '无邮箱',
       createdAt: now,
       subjectSnapshot,
-      bodySnapshot: '该专家账号未绑定有效邮箱，已跳过邮件投递；站内评审任务通知已正常发送。',
+      bodySnapshot: '该专家账号未绑定有效邮箱，邮件发送失败；站内评审任务通知已正常发送。',
       traces: [
         {
-          id: `tr-skip-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          id: `tr-fail-noemail-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           time: now,
-          stage: '跳过发送',
-          status: 'warning',
-          detail: '跳过原因：无邮箱（专家账号未绑定有效邮箱地址，站内消息已照常生成）。',
+          stage: '发送失败',
+          status: 'error',
+          detail: '失败原因：无邮箱（专家账号未绑定有效邮箱地址，无法执行 SMTP 投递，站内消息已照常生成）。',
         },
       ],
     };

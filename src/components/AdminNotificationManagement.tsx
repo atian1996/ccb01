@@ -1374,10 +1374,6 @@ const QUEUE_STATUS_BADGE: Record<
     className: 'bg-amber-50 text-amber-700 border-amber-200',
     icon: <AlertTriangle className="w-3 h-3" />,
   },
-  已跳过: {
-    className: 'bg-slate-100 text-slate-600 border-slate-300',
-    icon: <Info className="w-3 h-3" />,
-  },
 };
 
 export const AdminMailQueueManagement: React.FC<
@@ -1610,6 +1606,13 @@ export const AdminMailQueueManagement: React.FC<
 
   const handleManualRetry = (record: MailQueueRecord) => {
     if (record.status !== '发送失败' && record.status !== '已退信') return;
+    if (!record.recipientEmail || !isValidEmailAddress(record.recipientEmail)) {
+      notify(
+        `任务【${record.id}】收件人未绑定有效邮箱，无法重试发送，请先完善账号邮箱`,
+        'error'
+      );
+      return;
+    }
     const prevStatus = record.status;
     const now = formatNowDateTime();
     onUpdateMailQueue((prev) =>
@@ -1703,7 +1706,7 @@ export const AdminMailQueueManagement: React.FC<
       关联业务对象: r.relatedObject,
       状态: r.status,
       重试次数: `${r.retryCount}/${r.maxRetries}`,
-      '跳过/失败/退信原因': r.skipReason || r.errorReason || '-',
+      '失败/退信原因': r.errorReason || '-',
       创建时间: r.createdAt,
       最后发送时间: r.lastSentAt || '-',
       邮件主题快照: r.subjectSnapshot,
@@ -2166,7 +2169,7 @@ export const AdminMailQueueManagement: React.FC<
                 <th className="px-3 py-3">关联业务对象</th>
                 <th className="px-3 py-3 whitespace-nowrap">状态</th>
                 <th className="px-3 py-3 whitespace-nowrap text-center">重试次数</th>
-                <th className="px-3 py-3 max-w-[200px]">跳过/失败/退信原因</th>
+                <th className="px-3 py-3 max-w-[200px]">失败/退信原因</th>
                 <th className="px-3 py-3 whitespace-nowrap">创建时间</th>
                 <th className="px-3 py-3 whitespace-nowrap">最后发送时间</th>
                 <th className="px-3 py-3 whitespace-nowrap text-right">操作</th>
@@ -2250,16 +2253,12 @@ export const AdminMailQueueManagement: React.FC<
                         {row.retryCount}/{row.maxRetries}
                       </td>
                       <td className="px-3 py-3 text-[11px] text-slate-500 max-w-[200px]">
-                        {row.skipReason || row.errorReason ? (
+                        {row.errorReason ? (
                           <span
-                            className={`line-clamp-2 ${
-                              row.status === '已跳过'
-                                ? 'text-amber-700 font-medium'
-                                : 'text-red-600'
-                            }`}
-                            title={row.skipReason || row.errorReason}
+                            className="text-red-600 line-clamp-2"
+                            title={row.errorReason}
                           >
-                            {row.skipReason || row.errorReason}
+                            {row.errorReason}
                           </span>
                         ) : (
                           <span className="text-slate-300">-</span>
@@ -2457,20 +2456,10 @@ export const AdminMailQueueManagement: React.FC<
                       <span className="font-mono-num">{detailTarget.bounceTime}</span>
                     </div>
                   )}
-                  {(detailTarget.skipReason || detailTarget.errorReason) && (
-                    <div
-                      className={`sm:col-span-2 p-2.5 rounded-lg border ${
-                        detailTarget.status === '已跳过'
-                          ? 'bg-amber-50 border-amber-200 text-amber-800'
-                          : 'bg-red-50 border-red-200 text-red-700'
-                      }`}
-                    >
-                      <strong>
-                        {detailTarget.status === '已跳过'
-                          ? '跳过说明：'
-                          : '失败 / 退信原因：'}
-                      </strong>
-                      {detailTarget.skipReason || detailTarget.errorReason}
+                  {detailTarget.errorReason && (
+                    <div className="sm:col-span-2 p-2.5 rounded-lg border bg-red-50 border-red-200 text-red-700">
+                      <strong>失败 / 退信原因：</strong>
+                      {detailTarget.errorReason}
                     </div>
                   )}
                 </div>
