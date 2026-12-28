@@ -65,9 +65,11 @@ import type {
   VerificationAttachmentItem,
 } from './InstitutionAndContentManagement';
 import { WorksMyRegistrationsPanel } from './WorksMyRegistrationsPanel';
-import type {
-  WorksTeamRecord,
-  WorksRegistrationConfig,
+import {
+  WORKS_STATUS_META,
+  type WorksTeamRecord,
+  type WorksRegistrationConfig,
+  type WorksTeamStatus,
 } from '../data/worksCompetitionData';
 import {
   DEFAULT_USER_SCHOOL_EXPERT_STATE,
@@ -5026,18 +5028,34 @@ export const StandaloneUserCenterPage: React.FC<{
     });
   }, [messages, msgCategoryTab, msgRoleFilter]);
 
-  const [snapshotDrawerItem, setSnapshotDrawerItem] = useState<{
-    competitionTitle: string;
-    competitionType: '防护赛' | '作品赛';
-    myRole: '队长' | '队员' | '指导教师';
-    snapshot: TeamApprovedSnapshot;
+  const [competitionDetailTarget, setCompetitionDetailTarget] = useState<{
+    sourceKind: 'defense_captain' | 'defense_participated' | 'works';
+    sourceId: string;
   } | null>(null);
 
-  // 准入规则极度收紧：只拉取当前用户参与、通过秘书处终审、整体报名状态为【报名成功（已晋级决赛）】的最终队伍档案
+  // 准入规则：
+  // - 防护赛：仅展示通过秘书处终审、状态为【报名成功】的队伍；
+  // - 作品赛：展示当前用户所属队伍至少进入校内/初赛评审流程的赛事（校内评审中、待秘书处初审、初赛评审中、止步初赛、已晋级决赛）
   const myApprovedCompetitions = React.useMemo(() => {
+    const WORKS_ELIGIBLE_STATUSES: WorksTeamStatus[] = [
+      'school_reviewing',
+      'pending_promotion',
+      'prelim_reviewing',
+      'eliminated',
+      'finalist',
+    ];
+    const WORKS_SORT_PRIORITY: Record<string, number> = {
+      finalist: 1,
+      prelim_reviewing: 2,
+      pending_promotion: 3,
+      school_reviewing: 4,
+      eliminated: 5,
+    };
     const currentName = (user.name || '').trim();
     const list: {
       id: string;
+      sourceKind: 'defense_captain' | 'defense_participated' | 'works';
+      sourceId: string;
       competitionId: string;
       competitionTitle: string;
       competitionType: '防护赛' | '作品赛';
@@ -5046,10 +5064,14 @@ export const StandaloneUserCenterPage: React.FC<{
       subTrackName: string;
       statusKey: 'upcoming' | 'ongoing' | 'ended';
       statusLabel: '未开始' | '进行中' | '已结束';
+      regStatusLabel: string;
+      regStatusBadgeClass: string;
+      regStatusDotClass: string;
       teamName: string;
+      workTitle?: string;
       myRole: '队长' | '队员' | '指导教师';
       schoolRank: number;
-      snapshot: TeamApprovedSnapshot;
+      sortOrder: number;
     }[] = [];
 
     // 1. 从 captainTeams 中拉取当前用户参与（作为队长、已同意队员或已同意指导教师）且通过秘书处终审【报名成功（已晋级决赛）】的队伍
@@ -5118,6 +5140,8 @@ export const StandaloneUserCenterPage: React.FC<{
 
       list.push({
         id: `my-comp-cap-${team.id}`,
+        sourceKind: 'defense_captain',
+        sourceId: team.id,
         competitionId: team.competitionId,
         competitionTitle: comp?.title || team.competitionTitle,
         competitionType: comp?.competitionType || '防护赛',
@@ -5126,10 +5150,13 @@ export const StandaloneUserCenterPage: React.FC<{
         subTrackName: snapshot.subTrackName,
         statusKey,
         statusLabel,
+        regStatusLabel: '报名成功',
+        regStatusBadgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+        regStatusDotClass: 'bg-emerald-500',
         teamName: snapshot.teamName,
         myRole,
         schoolRank: resolvedSchoolRank,
-        snapshot,
+        sortOrder: 0,
       });
     });
 
@@ -5216,6 +5243,8 @@ export const StandaloneUserCenterPage: React.FC<{
 
         list.push({
           id: `my-comp-part-${pt.id}`,
+          sourceKind: 'defense_participated',
+          sourceId: pt.id,
           competitionId: pt.competitionId,
           competitionTitle: comp?.title || pt.competitionTitle,
           competitionType: comp?.competitionType || '防护赛',
@@ -5224,16 +5253,151 @@ export const StandaloneUserCenterPage: React.FC<{
           subTrackName: fallbackSnapshot.subTrackName,
           statusKey,
           statusLabel,
+          regStatusLabel: '报名成功',
+          regStatusBadgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+          regStatusDotClass: 'bg-emerald-500',
           teamName: fallbackSnapshot.teamName,
           myRole,
           schoolRank: resolvedPtRank,
-          snapshot: fallbackSnapshot,
+          sortOrder: 0,
         });
       });
     }
 
-    return list;
-  }, [captainTeams, participatedTeams, competitions, user, platformUsers]);
+    // 3. 从 worksTeams 中拉取当前用户参与（作为队长、已同意队员或已同意指导教师）且处于以下 5 种状态的作品赛队伍：
+    //    校内评审中 / 待秘书处初审 / 初赛评审中 / 止步初赛 / 已晋级决赛
+    const uname = (user.username || '').toLowerCase();
+    const uphone = (user.phone || '').trim();
+    worksTeams.forEach((team) => {
+      if (!WORKS_ELIGIBLE_STATUSES.includes(team.status)) return;
+
+      const isCaptain =
+        (Boolean(uname) && team.captainUsername.toLowerCase() === uname) ||
+        (Boolean(currentName) && team.captainName === currentName) ||
+        (Boolean(uphone) && team.captainPhone === uphone);
+      const isAdvisor =
+        !isCaptain &&
+        team.members.some(
+          (m) =>
+            m.role === 'advisor' &&
+            m.confirmStatus === 'accepted' &&
+            ((Boolean(currentName) && m.name.includes(currentName)) ||
+              (Boolean(uphone) && m.phone === uphone))
+        );
+      const isMember =
+        !isCaptain &&
+        !isAdvisor &&
+        team.members.some(
+          (m) =>
+            m.role === 'member' &&
+            m.confirmStatus === 'accepted' &&
+            ((Boolean(currentName) && m.name.includes(currentName)) ||
+              (Boolean(uphone) && m.phone === uphone))
+        );
+
+      if (!isCaptain && !isMember && !isAdvisor) return;
+
+      const myRole: '队长' | '队员' | '指导教师' = isCaptain
+        ? '队长'
+        : isAdvisor
+        ? '指导教师'
+        : '队员';
+      const comp = competitions.find((c) => c.id === team.competitionId);
+      const statusKey = comp ? computeCompetitionStatus(comp.startDate, comp.endDate) : 'ongoing';
+      const statusLabel = getCompetitionStatusLabel(statusKey);
+      const subTrackName =
+        team.trackType === '自由作品赛' && team.freeTrackKeyword
+          ? `${team.trackType} · ${team.freeTrackKeyword.primary} / ${team.freeTrackKeyword.secondary}`
+          : `${team.trackType}${team.propositionDirection ? ` · ${team.propositionDirection}` : ''}`;
+      const latestVer =
+        team.versions && team.versions.length > 0
+          ? team.versions[team.versions.length - 1]
+          : undefined;
+      const capContact = resolvePersonContactByName(
+        team.captainName,
+        team.captainPhone,
+        team.captainEmail,
+        platformUsers
+      );
+      const acceptedMembers = team.members.filter((m) => m.confirmStatus === 'accepted');
+      const snapshotMembers: TeamApprovedSnapshot['members'] = [
+        {
+          name: team.captainName,
+          role: '队长',
+          university: team.university,
+          phone: capContact.phone,
+          email: capContact.email,
+          divisionDesc: team.captainDivisionDesc,
+        },
+        ...acceptedMembers.map((m) => {
+          const contact = resolvePersonContactByName(
+            m.name,
+            m.phone,
+            m.email,
+            platformUsers
+          );
+          return {
+            name: m.name,
+            role: (m.role === 'advisor' ? '指导教师' : '队员') as '队员' | '指导教师',
+            university: m.university,
+            phone: contact.phone,
+            email: contact.email,
+            divisionDesc: m.divisionDesc,
+          };
+        }),
+      ];
+      const resolvedSchoolRank = team.schoolRank || 1;
+      const snapshot: TeamApprovedSnapshot = {
+        competitionTitle: comp?.title || team.competitionTitle,
+        teamName: team.teamName,
+        teamLogo: team.teamLogo || 'default-logo',
+        teamIntro: team.teamIntro || '专注网络与数据安全技术创新研发。',
+        subTrackName,
+        university: team.university,
+        captainName: team.captainName,
+        captainPhone: capContact.phone,
+        captainEmail: capContact.email,
+        schoolRank: resolvedSchoolRank,
+        prelimRank: team.prelimRank,
+        workTitle: team.workTitle,
+        trackType: team.trackType,
+        submissionCode: latestVer?.submissionCode,
+        receiptNo: latestVer?.receiptNo,
+        createdAt: team.createdAt,
+        approvedAt:
+          team.updatedAt ||
+          team.secretariatAuditedAt ||
+          team.submittedAt ||
+          team.createdAt,
+        members: snapshotMembers,
+      };
+
+      const statusMeta = WORKS_STATUS_META[team.status];
+      list.push({
+        id: `my-comp-work-${team.id}`,
+        sourceKind: 'works',
+        sourceId: team.id,
+        competitionId: team.competitionId,
+        competitionTitle: comp?.title || team.competitionTitle,
+        competitionType: comp?.competitionType || '作品赛',
+        startDate: comp?.startDate || '2026-06-01',
+        endDate: comp?.endDate || '2026-09-25',
+        subTrackName,
+        statusKey,
+        statusLabel,
+        regStatusLabel: statusMeta.label,
+        regStatusBadgeClass: statusMeta.badgeClass,
+        regStatusDotClass: statusMeta.dotClass,
+        teamName: team.teamName,
+        workTitle: team.workTitle,
+        myRole,
+        schoolRank: resolvedSchoolRank,
+        sortOrder: WORKS_SORT_PRIORITY[team.status] ?? 9,
+      });
+    });
+
+    return list.sort((a, b) => a.sortOrder - b.sortOrder);
+  }, [captainTeams, participatedTeams, worksTeams, competitions, user, platformUsers]);
 
   // --------------------------------------------------------------------------
   // 1、【个人信息】修改/绑定弹窗状态（用户名、手机号、邮箱）
@@ -5982,7 +6146,10 @@ export const StandaloneUserCenterPage: React.FC<{
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => setActiveTab(item.id as typeof activeTab)}
+                  onClick={() => {
+                    setCompetitionDetailTarget(null);
+                    setActiveTab(item.id as typeof activeTab);
+                  }}
                   className={`w-full px-4 py-2.5 rounded-lg text-left text-xs font-bold flex items-center justify-between gap-2.5 cursor-pointer transition-colors ${
                     active
                       ? 'bg-[#0284C7] text-white'
@@ -7208,8 +7375,58 @@ export const StandaloneUserCenterPage: React.FC<{
             </div>
           )}
 
-          {/* Tab 4：我的竞赛（准入规则收紧：仅展示通过秘书处终审、状态为【报名成功】的最终参赛队伍档案） */}
+          {/* Tab 4：我的竞赛（防护赛【报名成功】+ 作品赛进入评审/初赛/决赛阶段档案；查看队伍详情复用【我的报名】二级详情页） */}
           {activeTab === 'competitions' && (
+            competitionDetailTarget ? (
+              competitionDetailTarget.sourceKind === 'works' ? (
+                <WorksMyRegistrationsPanel
+                  currentUser={user}
+                  worksTeams={worksTeams}
+                  onUpdateWorksTeams={onUpdateWorksTeams || (() => {})}
+                  onEditWorksTeam={onEditWorksTeam || (() => {})}
+                  onDisbandWorksTeamNotify={onDisbandWorksTeamNotify}
+                  competitions={competitions}
+                  worksConfigs={worksConfigs}
+                  initialSelectedTeamId={competitionDetailTarget.sourceId}
+                  onBackFromDetail={() => setCompetitionDetailTarget(null)}
+                  detailBackLabel="返回【我的竞赛】列表"
+                />
+              ) : (
+                <MyRegistrationsClosedLoopModule
+                  currentUser={user}
+                  captainTeams={captainTeams}
+                  onUpdateCaptainTeams={onUpdateCaptainTeams}
+                  participatedTeams={participatedTeams}
+                  onUpdateParticipatedTeams={onUpdateParticipatedTeams}
+                  platformUsers={platformUsers}
+                  competitions={competitions}
+                  registrationConfigs={registrationConfigs}
+                  onContinueEditDraft={onContinueEditDraft}
+                  onJumpToCertification={() => {
+                    setCompetitionDetailTarget(null);
+                    setActiveTab('certification');
+                  }}
+                  initialRoleViewTab={
+                    competitionDetailTarget.sourceKind === 'defense_captain'
+                      ? 'initiated'
+                      : 'participated'
+                  }
+                  initialManagingTeamId={
+                    competitionDetailTarget.sourceKind === 'defense_captain'
+                      ? competitionDetailTarget.sourceId
+                      : null
+                  }
+                  initialViewingParticipatedId={
+                    competitionDetailTarget.sourceKind === 'defense_participated'
+                      ? competitionDetailTarget.sourceId
+                      : null
+                  }
+                  onBackFromDetail={() => setCompetitionDetailTarget(null)}
+                  detailBackLabel="返回【我的竞赛】列表"
+                  onDisbandTeamNotify={onDisbandTeamNotify}
+                />
+              )
+            ) : (
             <div className="bg-white rounded-xl border border-slate-200 shadow-2xs p-6 space-y-5">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-slate-100">
                 <div>
@@ -7219,7 +7436,7 @@ export const StandaloneUserCenterPage: React.FC<{
 
               {myApprovedCompetitions.length === 0 ? (
                 <div className="py-12 text-center text-xs text-slate-400">
-                  暂无通过秘书处终审、报名状态为“报名成功”的赛事档案。请先在【我的报名】中查看报名与审核进度。
+                  暂无符合条件的赛事档案（防护赛需为“报名成功”，作品赛需处于“校内评审中、待秘书处初审、初赛评审中、止步初赛、已晋级决赛”阶段）。请先在【我的报名】中查看报名与审核进度。
                 </div>
               ) : (
                 <div className="overflow-x-auto rounded-xl border border-slate-200">
@@ -7231,6 +7448,7 @@ export const StandaloneUserCenterPage: React.FC<{
                         <th className="py-3.5 px-4 whitespace-nowrap">起止时间</th>
                         <th className="py-3.5 px-4 whitespace-nowrap">赛事状态</th>
                         <th className="py-3.5 px-4 whitespace-nowrap">参赛队伍名称</th>
+                        <th className="py-3.5 px-4 whitespace-nowrap">报名状态</th>
                         <th className="py-3.5 px-4 whitespace-nowrap">我的身份</th>
                         <th className="py-3.5 px-4 text-right whitespace-nowrap">操作</th>
                       </tr>
@@ -7243,6 +7461,14 @@ export const StandaloneUserCenterPage: React.FC<{
                             <div className="font-bold text-slate-900 line-clamp-2">
                               {item.competitionTitle}
                             </div>
+                            {item.competitionType === '作品赛' && item.workTitle && (
+                              <div
+                                className="mt-1 text-xs text-slate-500 line-clamp-1"
+                                title={item.workTitle}
+                              >
+                                作品：《{item.workTitle}》
+                              </div>
+                            )}
                           </td>
 
                           {/* 2. 赛事类型 */}
@@ -7291,6 +7517,16 @@ export const StandaloneUserCenterPage: React.FC<{
                             {item.teamName}
                           </td>
 
+                          {/* 6. 报名状态 */}
+                          <td className="py-4 px-4 align-middle whitespace-nowrap">
+                            <span
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-xs font-bold border ${item.regStatusBadgeClass}`}
+                            >
+                              <span className={`w-1.5 h-1.5 rounded-full ${item.regStatusDotClass}`} />
+                              <span>{item.regStatusLabel}</span>
+                            </span>
+                          </td>
+
                           {/* 7. 我的身份（队长/队员/指导教师） */}
                           <td className="py-4 px-4 align-middle whitespace-nowrap">
                             <span
@@ -7321,14 +7557,13 @@ export const StandaloneUserCenterPage: React.FC<{
                               </button>
                               <button
                                 type="button"
-                                onClick={() =>
-                                  setSnapshotDrawerItem({
-                                    competitionTitle: item.competitionTitle,
-                                    competitionType: item.competitionType,
-                                    myRole: item.myRole,
-                                    snapshot: item.snapshot,
-                                  })
-                                }
+                                onClick={() => {
+                                  setCompetitionDetailTarget({
+                                    sourceKind: item.sourceKind,
+                                    sourceId: item.sourceId,
+                                  });
+                                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                                }}
                                 className="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-bold cursor-pointer transition-colors"
                               >
                                 查看队伍详情
@@ -7342,6 +7577,7 @@ export const StandaloneUserCenterPage: React.FC<{
                 </div>
               )}
             </div>
+            )
           )}
 
           {/* =================================================================
@@ -7799,256 +8035,7 @@ export const StandaloneUserCenterPage: React.FC<{
         </div>
       </div>
 
-      {/* =====================================================================
-          弹窗：【我的竞赛 -> 查看队伍详情】（完整回显报名时填写的所有队伍字段 + 每个队员的手机号与邮箱）
-         ===================================================================== */}
-      {snapshotDrawerItem && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white w-full max-w-3xl rounded-2xl shadow-2xl border border-slate-200 flex flex-col max-h-[90vh] overflow-hidden my-auto">
-            {/* 弹窗顶部栏 */}
-            <div className="px-6 py-4 bg-gradient-to-r from-[#0369A1] to-[#0284C7] text-white flex items-center justify-between shrink-0">
-              <div>
-                <div className="text-[11px] text-sky-100 font-semibold">
-                  报名成功队伍档案 · 完整报名信息
-                </div>
-                <h3 className="text-base sm:text-lg font-extrabold mt-0.5">
-                  查看队伍详情（{snapshotDrawerItem.snapshot.teamName}）
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSnapshotDrawerItem(null)}
-                className="text-white/80 hover:text-white p-1 cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {/* 弹窗主体内容区 */}
-            <div className="p-6 space-y-6 overflow-y-auto flex-1">
-              {/* 一、赛事与队伍基本信息（对应报名表第一部分所有字段） */}
-              <div className="space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h4 className="text-xs sm:text-sm font-extrabold text-slate-900 flex items-center gap-1.5">
-                    <Trophy className="w-4 h-4 text-[#0284C7]" />
-                    <span>一、赛事与队伍基本信息</span>
-                  </h4>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-extrabold">
-                      <Trophy className="w-3.5 h-3.5 text-amber-600" />
-                      <span>
-                        校内排名：第{snapshotDrawerItem.snapshot.schoolRank || 1}名
-                      </span>
-                    </span>
-                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-bold">
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                      <span>报名成功</span>
-                    </span>
-                  </div>
-                </div>
-
-                <div className="bg-slate-50 rounded-xl border border-slate-200 p-5 space-y-4 text-xs">
-                  {/* 队伍 LOGO + 队伍名称 + 我的参赛身份 */}
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200/80">
-                    <div className="flex items-center gap-3.5">
-                      <TeamLogoAvatar
-                        logo={snapshotDrawerItem.snapshot.teamLogo}
-                        teamName={snapshotDrawerItem.snapshot.teamName}
-                        size="lg"
-                      />
-                      <div className="space-y-1">
-                        <div className="text-[11px] text-slate-400 font-semibold">
-                          队伍名称 &amp; 队伍 LOGO
-                        </div>
-                        <div className="text-base sm:text-lg font-extrabold text-slate-900">
-                          {snapshotDrawerItem.snapshot.teamName}
-                        </div>
-                        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
-                          <span>
-                            所属院校：
-                            <strong className="text-[#0369A1]">
-                              {snapshotDrawerItem.snapshot.university}
-                            </strong>
-                          </span>
-                          <span className="text-slate-300">|</span>
-                          <span>
-                            校内排名：
-                            <strong className="text-amber-700">
-                              第{snapshotDrawerItem.snapshot.schoolRank || 1}名
-                            </strong>
-                          </span>
-                          <span className="text-slate-300">|</span>
-                          <span>
-                            发起队长：
-                            <strong className="text-slate-900">
-                              {snapshotDrawerItem.snapshot.captainName}
-                            </strong>
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="sm:text-right shrink-0">
-                      <span className="text-slate-400 block mb-1">我的参赛身份</span>
-                      <span
-                        className={`inline-flex items-center px-3 py-1 rounded-lg text-xs font-extrabold border ${
-                          snapshotDrawerItem.myRole === '队长'
-                            ? 'bg-sky-50 text-[#0284C7] border-sky-200'
-                            : snapshotDrawerItem.myRole === '指导教师'
-                            ? 'bg-purple-50 text-purple-700 border-purple-200'
-                            : 'bg-white text-slate-700 border-slate-200'
-                        }`}
-                      >
-                        {snapshotDrawerItem.myRole}
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* 赛事名称、赛事类型、所属院校、报名时间等完整字段 */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <span className="text-slate-400 block mb-1">赛事名称</span>
-                      <span className="font-bold text-slate-900 text-xs sm:text-sm">
-                        {snapshotDrawerItem.snapshot.competitionTitle ||
-                          snapshotDrawerItem.competitionTitle}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-slate-400 block mb-1">赛事类型</span>
-                      <span
-                        className={`inline-flex items-center px-2.5 py-0.5 rounded-md text-xs font-bold border ${
-                          snapshotDrawerItem.competitionType === '防护赛'
-                            ? 'bg-sky-50 text-[#0284C7] border-sky-200'
-                            : 'bg-indigo-50 text-indigo-700 border-indigo-200'
-                        }`}
-                      >
-                        {snapshotDrawerItem.competitionType}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-slate-400 block mb-1">所属院校</span>
-                      <span className="font-bold text-slate-800">
-                        {snapshotDrawerItem.snapshot.university}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-slate-400 block mb-1">校内排名</span>
-                      <span className="font-extrabold text-amber-700">
-                        校内排名：第{snapshotDrawerItem.snapshot.schoolRank || 1}名（高校晋级提报确认）
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-slate-400 block mb-1">发起队长及联系方式</span>
-                      <span className="font-semibold text-slate-800 font-mono-num">
-                        {snapshotDrawerItem.snapshot.captainName}
-                        {snapshotDrawerItem.snapshot.captainPhone
-                          ? ` · ${snapshotDrawerItem.snapshot.captainPhone}`
-                          : ''}
-                        {snapshotDrawerItem.snapshot.captainEmail
-                          ? ` · ${snapshotDrawerItem.snapshot.captainEmail}`
-                          : ''}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-slate-400 block mb-1">秘书处终审通过时间</span>
-                      <span className="font-mono-num text-slate-700">
-                        {snapshotDrawerItem.snapshot.approvedAt}
-                      </span>
-                    </div>
-
-                    {/* 队伍介绍（报名表必填项） */}
-                    <div className="sm:col-span-2 pt-3 border-t border-slate-200/80">
-                      <span className="text-slate-400 block mb-1">队伍介绍（简短介绍）</span>
-                      <p className="text-slate-800 text-xs sm:text-sm leading-relaxed bg-white p-3 rounded-lg border border-slate-200/80">
-                        {snapshotDrawerItem.snapshot.teamIntro || '专注网络与数据安全攻防技术研究。'}
-                      </p>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* 二、成员管理明细（完整回显队长、团队成员、指导教师的姓名、身份、院校、手机号、邮箱） */}
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <h4 className="text-xs sm:text-sm font-extrabold text-slate-900 flex items-center gap-1.5">
-                    <Users className="w-4 h-4 text-[#0284C7]" />
-                    <span>
-                      二、队伍成员与指导教师名单（共 {snapshotDrawerItem.snapshot.members.length} 人）
-                    </span>
-                  </h4>
-                  <span className="text-[11px] text-slate-400">
-                    含队长、团队成员及指导教师完整联系方式
-                  </span>
-                </div>
-
-                <div className="rounded-xl border border-slate-200 overflow-x-auto">
-                  <table className="w-full text-left border-collapse text-xs">
-                    <thead>
-                      <tr className="bg-slate-50 border-b border-slate-200 font-bold text-slate-600">
-                        <th className="py-3 px-3.5 whitespace-nowrap">姓名</th>
-                        <th className="py-3 px-3.5 whitespace-nowrap">队伍身份</th>
-                        <th className="py-3 px-3.5 whitespace-nowrap">队内角色</th>
-                        <th className="py-3 px-3.5 whitespace-nowrap">所属院校</th>
-                        <th className="py-3 px-3.5 whitespace-nowrap">手机号</th>
-                        <th className="py-3 px-3.5 whitespace-nowrap">电子邮箱</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 bg-white">
-                      {snapshotDrawerItem.snapshot.members.map((m, idx) => (
-                        <tr key={idx} className="hover:bg-slate-50/70 transition-colors">
-                          <td className="py-3 px-3.5 whitespace-nowrap">
-                            <div className="font-bold text-slate-900">{m.name}</div>
-                          </td>
-                          <td className="py-3 px-3.5 whitespace-nowrap">
-                            <span
-                              className={`inline-flex px-2 py-0.5 rounded text-[11px] font-bold border ${
-                                m.role === '队长'
-                                  ? 'bg-sky-50 text-[#0284C7] border-sky-200'
-                                  : m.role === '指导教师'
-                                  ? 'bg-purple-50 text-purple-700 border-purple-200'
-                                  : 'bg-slate-50 text-slate-700 border-slate-200'
-                              }`}
-                            >
-                              {m.role}
-                            </span>
-                          </td>
-                          <td className="py-3 px-3.5 whitespace-nowrap">
-                            <CtfRoleBadges
-                              roles={m.ctfRoles}
-                              isAdvisor={m.role === '指导教师'}
-                              emptyText="-"
-                            />
-                          </td>
-                          <td className="py-3 px-3.5 text-slate-700 whitespace-nowrap">
-                            {m.university}
-                          </td>
-                          <td className="py-3 px-3.5 font-mono-num text-slate-700 whitespace-nowrap">
-                            {m.phone || '-'}
-                          </td>
-                          <td className="py-3 px-3.5 font-mono-num text-slate-700 whitespace-nowrap">
-                            {m.email || '-'}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            </div>
-
-            {/* 弹窗底部栏 */}
-            <div className="px-6 py-4 border-t border-slate-200 bg-slate-50 flex justify-end shrink-0">
-              <button
-                type="button"
-                onClick={() => setSnapshotDrawerItem(null)}
-                className="px-6 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer"
-              >
-                关闭弹窗
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* 原【我的竞赛 -> 查看队伍详情】弹窗已移除，统一改为复用【我的报名】防护赛/作品赛队伍详情二级页面 */}
 
       {/* =====================================================================
           弹窗 A：【个人信息】修改用户名 / 绑定或修改手机 / 绑定或修改邮箱

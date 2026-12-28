@@ -303,6 +303,7 @@ export interface TeamApprovedSnapshotMember {
   phone?: string;
   email?: string;
   ctfRoles?: CtfRoleType[];
+  divisionDesc?: string; // 作品赛成员分工说明
 }
 
 export interface TeamApprovedSnapshot {
@@ -316,6 +317,11 @@ export interface TeamApprovedSnapshot {
   captainPhone?: string;
   captainEmail?: string;
   schoolRank?: number; // 最终校内排名（如：1 代表校内第1名）
+  prelimRank?: number; // 作品赛初赛排名
+  workTitle?: string; // 作品赛作品名称
+  trackType?: string; // 作品赛赛道类型（命题挑战赛 / 自由作品赛）
+  submissionCode?: string; // 作品赛最新提交编号
+  receiptNo?: string; // 作品赛电子回执编号
   createdAt?: string;
   approvedAt: string;
   members: TeamApprovedSnapshotMember[];
@@ -5351,6 +5357,10 @@ interface MyRegistrationsClosedLoopModuleProps {
   onRoleViewTabChange?: (tab: 'initiated' | 'participated') => void;
   onDisbandTeamNotify?: (team: CaptainTeamRecord) => void;
   embeddedInParentCard?: boolean;
+  initialManagingTeamId?: string | null;
+  initialViewingParticipatedId?: string | null;
+  onBackFromDetail?: () => void;
+  detailBackLabel?: string;
 }
 
 export const MyRegistrationsClosedLoopModule: React.FC<MyRegistrationsClosedLoopModuleProps> = ({
@@ -5368,6 +5378,10 @@ export const MyRegistrationsClosedLoopModule: React.FC<MyRegistrationsClosedLoop
   onRoleViewTabChange,
   onDisbandTeamNotify,
   embeddedInParentCard = false,
+  initialManagingTeamId = null,
+  initialViewingParticipatedId = null,
+  onBackFromDetail,
+  detailBackLabel,
 }) => {
   const activePlatformUsers = useMemo(
     () =>
@@ -5396,9 +5410,23 @@ export const MyRegistrationsClosedLoopModule: React.FC<MyRegistrationsClosedLoop
   };
 
   // 页面3：队长当前打开的【队伍详情/管理页】ID
-  const [managingTeamId, setManagingTeamId] = useState<string | null>(null);
+  const [managingTeamId, setManagingTeamId] = useState<string | null>(initialManagingTeamId);
   // 页面4：队员/老师当前打开的【受邀队伍详情页】ID
-  const [viewingParticipatedId, setViewingParticipatedId] = useState<string | null>(null);
+  const [viewingParticipatedId, setViewingParticipatedId] = useState<string | null>(
+    initialViewingParticipatedId
+  );
+
+  useEffect(() => {
+    if (initialManagingTeamId !== undefined) {
+      setManagingTeamId(initialManagingTeamId);
+    }
+  }, [initialManagingTeamId]);
+
+  useEffect(() => {
+    if (initialViewingParticipatedId !== undefined) {
+      setViewingParticipatedId(initialViewingParticipatedId);
+    }
+  }, [initialViewingParticipatedId]);
 
   // 队长管理页内部状态（移除已同意成员警告弹窗、添加新成员输入框、高校/秘书处驳回输入等）
   const [removeAcceptedConfirmModal, setRemoveAcceptedConfirmModal] = useState<{
@@ -6069,13 +6097,17 @@ export const MyRegistrationsClosedLoopModule: React.FC<MyRegistrationsClosedLoop
           <button
             type="button"
             onClick={() => {
+              if (onBackFromDetail) {
+                onBackFromDetail();
+                return;
+              }
               setManagingTeamId(null);
               setManageFeedback(null);
             }}
             className="inline-flex items-center gap-2 text-xs sm:text-sm font-bold text-slate-700 hover:text-[#0284C7] cursor-pointer"
           >
             <ArrowLeft className="w-4 h-4" />
-            <span>返回【我的报名】列表</span>
+            <span>{detailBackLabel || '返回【我的报名】列表'}</span>
           </button>
 
           {/* 三段式审核全景快捷模拟按钮（第一段：高校资格审核 -> 第二段：高校晋级提报 -> 第三段：秘书处终审） */}
@@ -7452,11 +7484,17 @@ export const MyRegistrationsClosedLoopModule: React.FC<MyRegistrationsClosedLoop
         <div className="bg-white rounded-xl border border-slate-200 p-4 flex items-center justify-between">
           <button
             type="button"
-            onClick={() => setViewingParticipatedId(null)}
+            onClick={() => {
+              if (onBackFromDetail) {
+                onBackFromDetail();
+                return;
+              }
+              setViewingParticipatedId(null);
+            }}
             className="inline-flex items-center gap-2 text-xs sm:text-sm font-bold text-slate-700 hover:text-[#0284C7] cursor-pointer"
           >
             <ArrowLeft className="w-4 h-4" />
-            <span>返回【我参与的】列表</span>
+            <span>{detailBackLabel || '返回【我参与的】列表'}</span>
           </button>
           <span className="text-xs text-slate-400">被邀请者（队员/指导教师）详情页</span>
         </div>

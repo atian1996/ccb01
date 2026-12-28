@@ -70,6 +70,9 @@ interface WorksMyRegistrationsPanelProps {
   onDisbandWorksTeamNotify?: (team: WorksTeamRecord) => void;
   competitions?: CompetitionCatalogItem[];
   worksConfigs?: WorksRegistrationConfig[];
+  initialSelectedTeamId?: string | null;
+  onBackFromDetail?: () => void;
+  detailBackLabel?: string;
 }
 
 export const WorksMyRegistrationsPanel: React.FC<WorksMyRegistrationsPanelProps> = ({
@@ -80,10 +83,19 @@ export const WorksMyRegistrationsPanel: React.FC<WorksMyRegistrationsPanelProps>
   onDisbandWorksTeamNotify,
   competitions = [],
   worksConfigs = [],
+  initialSelectedTeamId = null,
+  onBackFromDetail,
+  detailBackLabel,
 }) => {
   // 二级 Tab：我发起的 | 我参与的（与防护赛报名保持完全一致）
   const [subTab, setSubTab] = useState<'created' | 'participated'>('created');
-  const [selectedTeamId, setSelectedTeamId] = useState<string | null>(null);
+  const [selectedTeamId, setSelectedTeamId] = useState<string | null>(initialSelectedTeamId);
+
+  React.useEffect(() => {
+    if (initialSelectedTeamId !== undefined) {
+      setSelectedTeamId(initialSelectedTeamId);
+    }
+  }, [initialSelectedTeamId]);
   const [disbandConfirmTeam, setDisbandConfirmTeam] = useState<WorksTeamRecord | null>(null);
   const [finalSupplementModalTeam, setFinalSupplementModalTeam] =
     useState<WorksTeamRecord | null>(null);
@@ -1307,11 +1319,17 @@ export const WorksMyRegistrationsPanel: React.FC<WorksMyRegistrationsPanelProps>
         <div className="bg-white rounded-xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3">
           <button
             type="button"
-            onClick={() => setSelectedTeamId(null)}
+            onClick={() => {
+              if (onBackFromDetail) {
+                onBackFromDetail();
+                return;
+              }
+              setSelectedTeamId(null);
+            }}
             className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold text-slate-700 hover:text-[#0284C7] cursor-pointer"
           >
             <ArrowLeft className="w-4 h-4" />
-            <span>返回【我的报名】列表</span>
+            <span>{detailBackLabel || '返回【我的报名】列表'}</span>
           </button>
 
           <span

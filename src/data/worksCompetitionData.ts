@@ -2437,6 +2437,8 @@ export const INITIAL_WORKS_TEAMS: WorksTeamRecord[] = [
         scoredAt: '2026-10-06 09:15:00',
       },
     ],
+    schoolRank: 1,
+    prelimRank: 1,
     isPromotedToPrelim: true,
     isFinalistSelected: true,
   },
@@ -7873,6 +7875,112 @@ const ENRICHED_WORKS_TEAMS: WorksTeamRecord[] = [
 ];
 
 INITIAL_WORKS_TEAMS.push(...ENRICHED_WORKS_TEAMS);
+
+// 补充：林远航（指导教师视角）在已结束历届作品赛中的晋级决赛示例记录
+INITIAL_WORKS_TEAMS.push({
+  id: 'wteam-part-lin-advisor-finalist',
+  competitionId: 'comp-2025-works-archive',
+  competitionTitle: '2025第四届“XX杯”全国大学生信息安全创新作品赛（历届成果）',
+  teamName: '北航星盾供应链审计队',
+  teamIntro: '第四届作品赛全国二等奖战队，聚焦开源软件供应链恶意投毒静态检测与SBOM溯源。',
+  university: '北京航空航天大学',
+  captainName: '许嘉宁',
+  captainUsername: 'xujianing',
+  captainPhone: '13910668421',
+  captainEmail: 'xujn@buaa.edu.cn',
+  captainStudentId: '2022041092',
+  captainDivisionDesc: '负责依赖图构建与恶意提交特征提取引擎',
+  members: [
+    {
+      id: 'wm-lin-adv-m1',
+      name: '韩明轩',
+      phone: '13710229318',
+      email: 'hanmx@buaa.edu.cn',
+      university: '北京航空航天大学',
+      studentOrStaffId: '2022041105',
+      role: 'member',
+      divisionDesc: '负责SBOM自动化生成与可视化审计报告',
+      confirmStatus: 'accepted',
+    },
+    {
+      id: 'wm-lin-adv-1',
+      name: '林远航',
+      phone: '13810246921',
+      email: 'linyh@buaa.edu.cn',
+      university: '北京航空航天大学',
+      studentOrStaffId: 'T20200138',
+      role: 'advisor',
+      divisionDesc: '指导教师（往届指导教师视角演示）',
+      confirmStatus: 'accepted',
+    },
+  ],
+  memberDivisionText:
+    '许嘉宁-负责依赖图构建与恶意提交特征提取引擎；韩明轩-负责SBOM自动化生成与可视化审计报告。',
+  trackType: '自由作品赛',
+  freeTrackKeyword: { primary: '系统安全', secondary: '软件供应链安全' },
+  workTitle: 'ChainGuard-SBOM：开源软件供应链投毒预警与全链路依赖审计平台',
+  workSummary:
+    '面向 npm/PyPI/Maven 多生态依赖包构建静态语义差分与动态沙箱行为指纹模型，在 CI/CD 流水线中秒级阻断隐蔽投毒包。',
+  workInnovation:
+    '1. 首创包版本 AST 突变与外联权限增量联合打分机制；\n2. 兼容 CycloneDX/SPDX 标准，一键生成可核验供应链安全证明。',
+  attachments: [
+    {
+      id: 'watt-lin-adv-1',
+      slot: 'techDoc',
+      name: 'ChainGuard-SBOM技术方案白皮书.pdf',
+      sizeBytes: 14200000,
+      sizeLabel: '13.5 MB',
+      ext: 'pdf',
+      uploadedAt: '2025-09-16 14:20:00',
+    },
+    {
+      id: 'watt-lin-adv-2',
+      slot: 'demoVideo',
+      name: 'ChainGuard-SBOM系统演示视频.mp4',
+      sizeBytes: 196000000,
+      sizeLabel: '186.9 MB',
+      ext: 'mp4',
+      uploadedAt: '2025-09-16 14:28:00',
+    },
+    {
+      id: 'watt-lin-adv-3',
+      slot: 'codePackage',
+      name: 'chainguard-sbom-v1.0.zip',
+      sizeBytes: 68000000,
+      sizeLabel: '64.8 MB',
+      ext: 'zip',
+      uploadedAt: '2025-09-16 14:32:00',
+    },
+  ],
+  finalSupplementAttachments: [],
+  versions: [
+    {
+      version: 'V1.0',
+      submittedAt: '2025-09-16 14:35:00',
+      summary: '正式提交作品参与第四届作品赛评审',
+      fileCount: 3,
+    },
+  ],
+  status: 'finalist',
+  submittedAt: '2025-09-16 14:35:00',
+  createdAt: '2025-08-22 10:00:00',
+  updatedAt: '2025-10-30 16:40:00',
+  schoolAuditedAt: '2025-09-25 11:00:00',
+  advancementSubmittedAt: '2025-09-30 15:20:00',
+  secretariatAuditStatus: 'approved',
+  secretariatAuditedAt: '2025-10-08 09:30:00',
+  schoolAssignedExperts: [
+    makeExpertScoreRecord('exp-buaa-1', 91, 'default', '供应链检测场景清晰，工程落地度高。', '2025-09-28 16:10:00'),
+  ],
+  prelimAssignedExperts: [
+    makeExpertScoreRecord('exp-tsinghua-1', 90, 'default', '差分审计思路扎实，推荐晋级总决赛。', '2025-10-22 10:45:00'),
+    makeExpertScoreRecord('exp-sjtu-1', 91, 'default', '标准兼容性和可视化报表表现良好。', '2025-10-23 15:20:00'),
+  ],
+  schoolRank: 2,
+  prelimRank: 4,
+  isPromotedToPrelim: true,
+  isFinalistSelected: true,
+});
 
 // 统一补齐初始示例队伍的作品提交编号、电子回执号、操作类型与变更记录元数据
 INITIAL_WORKS_TEAMS.forEach((team) => {
