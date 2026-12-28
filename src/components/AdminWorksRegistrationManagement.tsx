@@ -146,6 +146,14 @@ interface AdminWorksRegistrationManagementProps {
   divisions?: DivisionRecord[];
   onAddAuditLog?: (entry: Omit<AuditLogEntry, 'id' | 'time'>) => void;
   onSendSystemNotification?: (title: string, desc: string) => void;
+  onEnqueueReviewAssignEmails?: (params: {
+    stage: 'school' | 'prelim';
+    competitionTitle: string;
+    experts: { id: string; name: string; university: string; workCount: number }[];
+    deadline?: string;
+    isExtraAdd?: boolean;
+    extraTeamName?: string;
+  }) => void;
   onToast?: (msg: string) => void;
 }
 
@@ -166,6 +174,7 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
   divisions = INITIAL_DIVISIONS,
   onAddAuditLog,
   onSendSystemNotification,
+  onEnqueueReviewAssignEmails,
   onToast,
 }) => {
   const notify = (msg: string) => {
@@ -1853,6 +1862,10 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
     const stageLabel = stage === 'school' ? '校内评审' : '初赛评审';
     const assignedTeamCount = Object.keys(payload.assignmentsByTeamId).length;
     const notifiedExpertNames = new Set<string>();
+    const newlyAssignedByExpert = new Map<
+      string,
+      { id: string; name: string; university: string; workCount: number }
+    >();
 
     onUpdateWorksTeams(
       worksTeams.map((t) => {
@@ -1866,6 +1879,17 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
           const prev = existingMap.get(exp.id);
           if (prev) return prev;
           notifiedExpertNames.add(exp.name);
+          const agg = newlyAssignedByExpert.get(exp.id);
+          if (agg) {
+            agg.workCount += 1;
+          } else {
+            newlyAssignedByExpert.set(exp.id, {
+              id: exp.id,
+              name: exp.name,
+              university: exp.university,
+              workCount: 1,
+            });
+          }
           return {
             expertId: exp.id,
             expertName: exp.name,
@@ -1921,6 +1945,17 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
       '您有新的作品评审任务，请及时处理',
       `【${activeCompetition?.title || activeConfig.eventId}】${stageLabel}已完成智能专家分配（涉及 ${assignedTeamCount} 件作品，每件目标 ${payload.expertsPerWork} 位专家，截止时间：${payload.deadline || '不限时'}），请相关专家尽快登录后台【作品评审】处理。`
     );
+
+    // 同批次按专家聚合生成 1 封评审提醒汇总邮件（无邮箱专家自动记录为“已跳过”）
+    if (newlyAssignedByExpert.size > 0) {
+      onEnqueueReviewAssignEmails?.({
+        stage,
+        competitionTitle: activeCompetition?.title || activeConfig.eventId,
+        experts: Array.from(newlyAssignedByExpert.values()),
+        deadline: payload.deadline,
+        isExtraAdd: false,
+      });
+    }
 
     // 记录操作审计日志
     onAddAuditLog?.({
@@ -8683,6 +8718,16 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
             onSimulateScore={handleSimulateExpertScoring}
             onAddAuditLog={onAddAuditLog}
             onSendSystemNotification={onSendSystemNotification}
+            onEnqueueReviewAssignEmails={
+              onEnqueueReviewAssignEmails
+                ? (params) =>
+                    onEnqueueReviewAssignEmails({
+                      ...params,
+                      competitionTitle:
+                        activeCompetition?.title || params.competitionTitle,
+                    })
+                : undefined
+            }
           />
         )}
 

@@ -124,6 +124,7 @@ import {
 import {
   INITIAL_MAIL_TEMPLATES,
   INITIAL_MAIL_QUEUE,
+  createReviewAssignMailRecord,
   type MailTemplateItem,
   type MailQueueRecord,
 } from '../data/mailNotificationData';
@@ -3032,6 +3033,82 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               expertCertRecords={expertCertRecords}
               onAddAuditLog={onAddAuditLog}
               onSendSystemNotification={onSendSystemNotification}
+              onEnqueueReviewAssignEmails={({
+                stage,
+                competitionTitle,
+                experts,
+                deadline,
+                isExtraAdd,
+                extraTeamName,
+              }) => {
+                const tpl = mailTemplates.find(
+                  (t) => t.code === 'MAIL_REVIEW_ASSIGN_REMIND'
+                );
+                if (!tpl || !tpl.enabled || experts.length === 0) return;
+                const stageLabel = stage === 'school' ? '校内评审' : '初赛评审';
+                const stripTitle = (raw: string) =>
+                  raw
+                    .replace(/(教授|副教授|研究员|高级工程师|工程师|讲师)$/g, '')
+                    .trim();
+                const baseSeq = mailQueue.length + 1;
+                const createdRecords: MailQueueRecord[] = [];
+                let skippedCount = 0;
+
+                experts.forEach((exp, idx) => {
+                  const cleanName = stripTitle(exp.name);
+                  const certMatch = expertCertRecords.find(
+                    (c) =>
+                      c.id === exp.id ||
+                      stripTitle(c.realName || '') === cleanName
+                  );
+                  const userMatch = platformUsers.find(
+                    (u) =>
+                      !u.isDeleted &&
+                      ((u.realName && stripTitle(u.realName) === cleanName) ||
+                        stripTitle(u.name || '') === cleanName ||
+                        (certMatch?.username && u.username === certMatch.username))
+                  );
+                  const resolvedEmail = (
+                    certMatch?.email ||
+                    userMatch?.email ||
+                    ''
+                  ).trim();
+
+                  const rec = createReviewAssignMailRecord({
+                    template: tpl,
+                    expertName: exp.name,
+                    expertEmail: resolvedEmail,
+                    competitionTitle,
+                    reviewStageLabel: stageLabel,
+                    workCount: exp.workCount,
+                    deadlineText: deadline || '2026-12-31 23:59:59',
+                    isExtraAdd,
+                    extraTeamName,
+                    seqNo: baseSeq + idx,
+                  });
+                  if (rec) {
+                    if (rec.status === '已跳过') skippedCount += 1;
+                    createdRecords.push(rec);
+                  }
+                });
+
+                if (createdRecords.length === 0) return;
+                onUpdateMailQueue((prev) => [...createdRecords, ...prev]);
+                onAddAuditLog?.({
+                  operator: effectiveAdminDisplayName,
+                  ip: '10.28.104.22',
+                  location: '作品赛报名管理',
+                  device: 'Web 管理端',
+                  action: '评审提醒邮件入队',
+                  behaviorType: '权限与配置变更',
+                  businessObject: `发送队列 · ${stageLabel}评审提醒`,
+                  configModule: '通知管理 / 发送队列',
+                  result: '成功',
+                  detail: `赛事：${competitionTitle}｜模式：${
+                    isExtraAdd ? '手动增派单件提醒' : '同批按专家聚合汇总'
+                  }｜生成任务数：${createdRecords.length}｜无邮箱已跳过：${skippedCount}`,
+                });
+              }}
               onToast={showToast}
             />
           ) : activeMenu === 'certificates' ? (

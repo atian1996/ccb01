@@ -1,7 +1,7 @@
 // ============================================================================
 // 后台【通知管理】模块数据模型与预置默认数据
-// 包含：14 个系统预置独立邮件模板（全业务类别均按“防护赛 / 作品赛”彻底拆分）、
-//       分赛制变量校验/渲染工具、邮箱脱敏工具、发送队列数据结构与示例数据
+// 包含：15 个系统预置独立邮件模板（全业务类别均按“防护赛 / 作品赛”彻底拆分，含新增“评审提醒”）、
+//       分赛制/模板变量校验与渲染工具、邮箱脱敏工具、发送队列数据结构（含“已跳过”）与示例数据
 // ============================================================================
 
 export type MailCompetitionType = '防护赛' | '作品赛';
@@ -12,12 +12,14 @@ export type MailTemplateCategory =
   | '报名提交确认'
   | '资格审核结果'
   | '赛前提醒'
+  | '评审提醒'
   | '结果告知';
 
 export const MAIL_TEMPLATE_CATEGORIES: MailTemplateCategory[] = [
   '报名提交确认',
   '资格审核结果',
   '赛前提醒',
+  '评审提醒',
   '结果告知',
 ];
 
@@ -33,7 +35,9 @@ export type MailTemplateCode =
   // 三、赛前提醒（2）
   | 'MAIL_DEF_PRE_MATCH_REMIND'
   | 'MAIL_WRK_PRE_MATCH_REMIND'
-  // 四、结果告知（6）
+  // 四、评审提醒（1）
+  | 'MAIL_REVIEW_ASSIGN_REMIND'
+  // 五、结果告知（6）
   | 'MAIL_DEF_RESULT_NOT_ADVANCED'
   | 'MAIL_DEF_RESULT_PASS'
   | 'MAIL_WRK_RESULT_SCHOOL_FAIL'
@@ -47,6 +51,8 @@ export interface MailTemplateVariableSpec {
   label: string;
   desc: string;
   scopes: MailCompetitionType[];
+  templateCodes?: MailTemplateCode[];
+  required?: boolean;
   sampleDefense: string;
   sampleWorks: string;
 }
@@ -137,18 +143,96 @@ export const MAIL_TEMPLATE_VARIABLES: MailTemplateVariableSpec[] = [
     key: '跳转链接',
     placeholder: '{跳转链接}',
     label: '平台跳转链接',
-    desc: '对应前台个人中心或处理页面 URL',
+    desc: '对应前台个人中心、处理页面或后台评审工作台 URL',
     scopes: ['防护赛', '作品赛'],
     sampleDefense: 'https://contest.example.edu.cn/user-center?tab=registrations',
     sampleWorks: 'https://contest.example.edu.cn/user-center?tab=registrations&type=works',
   },
+  // === 评审提醒专属变量 ===
+  {
+    key: '专家姓名',
+    placeholder: '{专家姓名}',
+    label: '专家姓名',
+    desc: '专家真实姓名',
+    scopes: ['作品赛'],
+    templateCodes: ['MAIL_REVIEW_ASSIGN_REMIND'],
+    required: true,
+    sampleDefense: '',
+    sampleWorks: '张三',
+  },
+  {
+    key: '评审阶段',
+    placeholder: '{评审阶段}',
+    label: '评审阶段',
+    desc: '校内评审 / 初赛评审',
+    scopes: ['作品赛'],
+    templateCodes: ['MAIL_REVIEW_ASSIGN_REMIND'],
+    required: true,
+    sampleDefense: '',
+    sampleWorks: '校内评审',
+  },
+  {
+    key: '待评作品数',
+    placeholder: '{待评作品数}',
+    label: '待评作品数',
+    desc: '本次分配的待评作品数量（同一批次多件自动聚合为 1 封邮件）',
+    scopes: ['作品赛'],
+    templateCodes: ['MAIL_REVIEW_ASSIGN_REMIND'],
+    required: true,
+    sampleDefense: '',
+    sampleWorks: '3',
+  },
+  {
+    key: '评审截止时间',
+    placeholder: '{评审截止时间}',
+    label: '评审截止时间',
+    desc: '评审截止时间，精确到秒',
+    scopes: ['作品赛'],
+    templateCodes: ['MAIL_REVIEW_ASSIGN_REMIND'],
+    required: true,
+    sampleDefense: '',
+    sampleWorks: '2026-12-31 23:59:59',
+  },
 ];
 
-/** 按模板所属赛制获取适用变量说明列表 */
+export const REVIEW_ASSIGN_REQUIRED_VAR_KEYS = [
+  '专家姓名',
+  '赛事名称',
+  '评审阶段',
+  '待评作品数',
+  '评审截止时间',
+  '跳转链接',
+] as const;
+
+/** 按模板所属赛制与模板编码获取适用变量说明列表 */
 export function getVariablesForCompetitionType(
-  competitionType: MailCompetitionType
+  competitionType: MailCompetitionType,
+  templateCode?: MailTemplateCode
 ): MailTemplateVariableSpec[] {
-  return MAIL_TEMPLATE_VARIABLES.filter((v) => v.scopes.includes(competitionType));
+  if (templateCode === 'MAIL_REVIEW_ASSIGN_REMIND') {
+    return REVIEW_ASSIGN_REQUIRED_VAR_KEYS.map((key) => {
+      const found = MAIL_TEMPLATE_VARIABLES.find((v) => v.key === key)!;
+      if (key === '赛事名称') {
+        return {
+          ...found,
+          required: true,
+          sampleWorks: '2026“XX杯”作品赛',
+        };
+      }
+      if (key === '跳转链接') {
+        return {
+          ...found,
+          required: true,
+          desc: '后台【作品评审】工作台直达链接',
+          sampleWorks: 'https://contest.example.edu.cn/admin?menu=works-review',
+        };
+      }
+      return { ...found, required: true };
+    });
+  }
+  return MAIL_TEMPLATE_VARIABLES.filter(
+    (v) => !v.templateCodes && v.scopes.includes(competitionType)
+  );
 }
 
 export interface MailTemplateItem {
@@ -662,19 +746,72 @@ export const INITIAL_MAIL_TEMPLATES: MailTemplateItem[] = [
     updatedAt: '2026-10-20 10:00:00',
     updatedBy: '系统预置',
   },
+  // ==================== 五、评审提醒（1） ====================
+  {
+    id: 'mail-tpl-review-assign-remind',
+    code: 'MAIL_REVIEW_ASSIGN_REMIND',
+    name: '作品评审任务提醒',
+    competitionType: '作品赛',
+    category: '评审提醒',
+    triggerNode: '分配校内/初赛评审专家发布生效（含批量发布聚合与分配详情手动增派）',
+    recipientsDesc: '高校专家（校内评审）/ 大赛专家（初赛评审）',
+    enabled: true,
+    isPreset: true,
+    subject: '作品评审任务提醒 - {赛事名称}（{评审阶段}）',
+    body: `尊敬的 {专家姓名}：
+
+您好！您有新的作品评审任务待处理，具体信息如下：
+
+赛事名称：{赛事名称}
+评审阶段：{评审阶段}
+待评作品数：{待评作品数} 件
+评审截止时间：{评审截止时间}
+
+系统已按专业方向与回避规则完成分配。请您在截止时间前登录后台【作品评审】工作台完成盲评打分；如您尚未配置赛事关键词，请先前往个人中心【专家认证】完成配置，否则将无法进入评审台。
+
+前往评审工作台：{跳转链接}
+
+本邮件由系统自动发送，请勿直接回复。`,
+    defaultSubject: '作品评审任务提醒 - {赛事名称}（{评审阶段}）',
+    defaultBody: `尊敬的 {专家姓名}：
+
+您好！您有新的作品评审任务待处理，具体信息如下：
+
+赛事名称：{赛事名称}
+评审阶段：{评审阶段}
+待评作品数：{待评作品数} 件
+评审截止时间：{评审截止时间}
+
+系统已按专业方向与回避规则完成分配。请您在截止时间前登录后台【作品评审】工作台完成盲评打分；如您尚未配置赛事关键词，请先前往个人中心【专家认证】完成配置，否则将无法进入评审台。
+
+前往评审工作台：{跳转链接}
+
+本邮件由系统自动发送，请勿直接回复。`,
+    supportedVariables: [
+      '专家姓名',
+      '赛事名称',
+      '评审阶段',
+      '待评作品数',
+      '评审截止时间',
+      '跳转链接',
+    ],
+    updatedAt: '2026-10-28 10:00:00',
+    updatedBy: '系统预置',
+  },
 ];
 
-/** 按模板所属赛制校验主题与正文中的占位符是否合法 */
+/** 按模板所属赛制与编码校验主题与正文中的占位符是否合法 */
 export function validateMailTemplateVariables(
   text: string,
-  competitionType: MailCompetitionType
+  competitionType: MailCompetitionType,
+  templateCode?: MailTemplateCode
 ): {
   valid: boolean;
   invalidVars: string[];
   usedVars: string[];
 } {
   const allowedKeys = new Set(
-    getVariablesForCompetitionType(competitionType).map((v) => v.key)
+    getVariablesForCompetitionType(competitionType, templateCode).map((v) => v.key)
   );
   const matches = text.match(/\{([^{}]+)\}/g) || [];
   const invalidSet = new Set<string>();
@@ -694,6 +831,24 @@ export function validateMailTemplateVariables(
     invalidVars: Array.from(invalidSet),
     usedVars: Array.from(usedSet),
   };
+}
+
+/** 校验特定模板必须包含的必填占位符（主题 + 正文合计检查） */
+export function findMissingRequiredMailVariables(
+  subject: string,
+  body: string,
+  competitionType: MailCompetitionType,
+  templateCode?: MailTemplateCode
+): string[] {
+  const requiredSpecs = getVariablesForCompetitionType(
+    competitionType,
+    templateCode
+  ).filter((v) => v.required);
+  if (requiredSpecs.length === 0) return [];
+  const combined = `${subject}\n${body}`;
+  return requiredSpecs
+    .filter((spec) => !combined.includes(spec.placeholder))
+    .map((spec) => spec.placeholder);
 }
 
 /** 渲染邮件主题/正文（纯变量替换，无混合条件语法） */
@@ -717,7 +872,7 @@ export function buildSampleMailVariables(
   overrides?: Partial<Record<string, string>>
 ): Record<string, string> {
   const vars: Record<string, string> = {};
-  for (const item of getVariablesForCompetitionType(competitionType)) {
+  for (const item of getVariablesForCompetitionType(competitionType, templateCode)) {
     vars[item.key] =
       competitionType === '作品赛' ? item.sampleWorks : item.sampleDefense;
   }
@@ -747,6 +902,13 @@ export function buildSampleMailVariables(
   } else if (templateCode === 'MAIL_WRK_RESULT_FINAL_PASS') {
     vars['报名状态'] = '已晋级决赛';
     vars['截止时间'] = '2026-11-30 23:59:59';
+  } else if (templateCode === 'MAIL_REVIEW_ASSIGN_REMIND') {
+    vars['专家姓名'] = '张三';
+    vars['赛事名称'] = '2026“XX杯”作品赛';
+    vars['评审阶段'] = '校内评审';
+    vars['待评作品数'] = '3';
+    vars['评审截止时间'] = '2026-12-31 23:59:59';
+    vars['跳转链接'] = 'https://contest.example.edu.cn/admin?menu=works-review';
   }
 
   if (overrides) {
@@ -787,7 +949,8 @@ export type MailQueueStatus =
   | '发送中'
   | '发送成功'
   | '发送失败'
-  | '已退信';
+  | '已退信'
+  | '已跳过';
 
 export const MAIL_QUEUE_STATUS_OPTIONS: ('全部' | MailQueueStatus)[] = [
   '全部',
@@ -796,12 +959,13 @@ export const MAIL_QUEUE_STATUS_OPTIONS: ('全部' | MailQueueStatus)[] = [
   '发送成功',
   '发送失败',
   '已退信',
+  '已跳过',
 ];
 
 export interface MailSendTraceItem {
   id: string;
   time: string;
-  stage: '入队' | '发送尝试' | '发送成功' | '发送失败' | '退信回调' | '手动重试';
+  stage: '入队' | '发送尝试' | '发送成功' | '发送失败' | '退信回调' | '手动重试' | '跳过发送';
   status: 'info' | 'success' | 'warning' | 'error';
   detail: string;
 }
@@ -826,9 +990,270 @@ export interface MailQueueRecord {
   bodySnapshot: string;
   traces: MailSendTraceItem[];
   isTest?: boolean;
+  skipReason?: string;
 }
 
 export const INITIAL_MAIL_QUEUE: MailQueueRecord[] = [
+  // === 新增：评审提醒示例队列记录（含批量聚合、手动增派单件、无邮箱跳过、失败/退信） ===
+  {
+    id: 'MQ-20261028-0020',
+    templateCode: 'MAIL_REVIEW_ASSIGN_REMIND',
+    templateName: '作品评审任务提醒',
+    competitionType: '作品赛',
+    category: '评审提醒',
+    recipientName: '陈建国',
+    recipientEmail: 'chenjg@buaa.edu.cn',
+    relatedObject: '2026“XX杯”生成式大模型红蓝对抗与内生安全创新赛 · 校内评审（聚合 3 件作品）',
+    status: '发送成功',
+    retryCount: 0,
+    maxRetries: 3,
+    createdAt: '2026-10-28 17:12:05',
+    lastSentAt: '2026-10-28 17:12:09',
+    subjectSnapshot: '作品评审任务提醒 - 2026“XX杯”生成式大模型红蓝对抗与内生安全创新赛（校内评审）',
+    bodySnapshot: `尊敬的 陈建国：
+
+您好！您有新的作品评审任务待处理，具体信息如下：
+
+赛事名称：2026“XX杯”生成式大模型红蓝对抗与内生安全创新赛
+评审阶段：校内评审
+待评作品数：3 件
+评审截止时间：2026-12-31 23:59:59
+
+系统已按专业方向与回避规则完成分配。请您在截止时间前登录后台【作品评审】工作台完成盲评打分；如您尚未配置赛事关键词，请先前往个人中心【专家认证】完成配置，否则将无法进入评审台。
+
+前往评审工作台：https://contest.example.edu.cn/admin?menu=works-review
+
+本邮件由系统自动发送，请勿直接回复。`,
+    traces: [
+      {
+        id: 'tr-20-1',
+        time: '2026-10-28 17:12:05',
+        stage: '入队',
+        status: 'info',
+        detail: '高校管理员发布【校内评审】专家分配，同批次 3 件作品聚合为 1 封邮件并冻结快照入队（模板 MAIL_REVIEW_ASSIGN_REMIND）。',
+      },
+      {
+        id: 'tr-20-2',
+        time: '2026-10-28 17:12:09',
+        stage: '发送成功',
+        status: 'success',
+        detail: '邮件服务商已接收并完成投递（250 OK）。',
+      },
+    ],
+  },
+  {
+    id: 'MQ-20261028-0019',
+    templateCode: 'MAIL_REVIEW_ASSIGN_REMIND',
+    templateName: '作品评审任务提醒',
+    competitionType: '作品赛',
+    category: '评审提醒',
+    recipientName: '王海涛',
+    recipientEmail: 'wanght@tsinghua.edu.cn',
+    relatedObject: '2026“XX杯”生成式大模型红蓝对抗与内生安全创新赛 · 初赛评审（聚合 4 件作品）',
+    status: '发送成功',
+    retryCount: 0,
+    maxRetries: 3,
+    createdAt: '2026-10-28 17:08:30',
+    lastSentAt: '2026-10-28 17:08:33',
+    subjectSnapshot: '作品评审任务提醒 - 2026“XX杯”生成式大模型红蓝对抗与内生安全创新赛（初赛评审）',
+    bodySnapshot: `尊敬的 王海涛：
+
+您好！您有新的作品评审任务待处理，具体信息如下：
+
+赛事名称：2026“XX杯”生成式大模型红蓝对抗与内生安全创新赛
+评审阶段：初赛评审
+待评作品数：4 件
+评审截止时间：2026-12-31 23:59:59
+
+系统已按专业方向与回避规则完成分配。请您在截止时间前登录后台【作品评审】工作台完成盲评打分；如您尚未配置赛事关键词，请先前往个人中心【专家认证】完成配置，否则将无法进入评审台。
+
+前往评审工作台：https://contest.example.edu.cn/admin?menu=works-review
+
+本邮件由系统自动发送，请勿直接回复。`,
+    traces: [
+      {
+        id: 'tr-19-1',
+        time: '2026-10-28 17:08:30',
+        stage: '入队',
+        status: 'info',
+        detail: '秘书处管理员发布【初赛评审】专家分配，同批次 4 件作品聚合为 1 封邮件并冻结快照入队。',
+      },
+      {
+        id: 'tr-19-2',
+        time: '2026-10-28 17:08:33',
+        stage: '发送成功',
+        status: 'success',
+        detail: '投递成功（250 OK）。',
+      },
+    ],
+  },
+  {
+    id: 'MQ-20261028-0018',
+    templateCode: 'MAIL_REVIEW_ASSIGN_REMIND',
+    templateName: '作品评审任务提醒',
+    competitionType: '作品赛',
+    category: '评审提醒',
+    recipientName: '赵振宇',
+    recipientEmail: 'zhaozy@buaa.edu.cn',
+    relatedObject: '2026“XX杯”生成式大模型红蓝对抗与内生安全创新赛 · 校内评审（手动增派单件：北航灵盾智护创新队）',
+    status: '待发送',
+    retryCount: 0,
+    maxRetries: 3,
+    createdAt: '2026-10-28 17:02:14',
+    subjectSnapshot: '作品评审任务提醒 - 2026“XX杯”生成式大模型红蓝对抗与内生安全创新赛（校内评审）',
+    bodySnapshot: `尊敬的 赵振宇：
+
+您好！您有新的作品评审任务待处理，具体信息如下：
+
+赛事名称：2026“XX杯”生成式大模型红蓝对抗与内生安全创新赛
+评审阶段：校内评审
+待评作品数：1 件
+评审截止时间：2026-12-31 23:59:59
+
+系统已按专业方向与回避规则完成分配。请您在截止时间前登录后台【作品评审】工作台完成盲评打分；如您尚未配置赛事关键词，请先前往个人中心【专家认证】完成配置，否则将无法进入评审台。
+
+前往评审工作台：https://contest.example.edu.cn/admin?menu=works-review
+
+本邮件由系统自动发送，请勿直接回复。`,
+    traces: [
+      {
+        id: 'tr-18-1',
+        time: '2026-10-28 17:02:14',
+        stage: '入队',
+        status: 'info',
+        detail: '管理员在【分配详情】手动增派 1 件作品，已生成单件评审提醒邮件并冻结快照入队。',
+      },
+    ],
+  },
+  {
+    id: 'MQ-20261028-0017',
+    templateCode: 'MAIL_REVIEW_ASSIGN_REMIND',
+    templateName: '作品评审任务提醒',
+    competitionType: '作品赛',
+    category: '评审提醒',
+    recipientName: '李明哲',
+    recipientEmail: '',
+    relatedObject: '2026“XX杯”开源操作系统内核与机密计算作品赛 · 校内评审（聚合 2 件作品）',
+    status: '已跳过',
+    retryCount: 0,
+    maxRetries: 0,
+    errorReason: '跳过原因：无邮箱',
+    skipReason: '跳过原因：无邮箱',
+    createdAt: '2026-10-28 16:56:40',
+    subjectSnapshot: '作品评审任务提醒 - 2026“XX杯”开源操作系统内核与机密计算作品赛（校内评审）',
+    bodySnapshot: '该专家账号未绑定有效邮箱，已跳过邮件投递；站内评审任务通知已正常发送。',
+    traces: [
+      {
+        id: 'tr-17-1',
+        time: '2026-10-28 16:56:40',
+        stage: '跳过发送',
+        status: 'warning',
+        detail: '跳过原因：无邮箱（专家账号未绑定邮箱地址，未执行 SMTP 投递，站内消息已照常生成）。',
+      },
+    ],
+  },
+  {
+    id: 'MQ-20261028-0016',
+    templateCode: 'MAIL_REVIEW_ASSIGN_REMIND',
+    templateName: '作品评审任务提醒',
+    competitionType: '作品赛',
+    category: '评审提醒',
+    recipientName: '林晓峰',
+    recipientEmail: 'linxf@zju.edu.cn',
+    relatedObject: '2026“XX杯”云原生零信任与软件供应链治理作品赛 · 初赛评审（聚合 2 件作品）',
+    status: '发送失败',
+    retryCount: 3,
+    maxRetries: 3,
+    errorReason: '451 4.7.1 SMTP 网关连接超时（已达最大自动重试次数）',
+    createdAt: '2026-10-28 16:50:12',
+    lastSentAt: '2026-10-28 16:55:20',
+    subjectSnapshot: '作品评审任务提醒 - 2026“XX杯”云原生零信任与软件供应链治理作品赛（初赛评审）',
+    bodySnapshot: `尊敬的 林晓峰：
+
+您好！您有新的作品评审任务待处理，具体信息如下：
+
+赛事名称：2026“XX杯”云原生零信任与软件供应链治理作品赛
+评审阶段：初赛评审
+待评作品数：2 件
+评审截止时间：2026-12-20 23:59:59
+
+系统已按专业方向与回避规则完成分配。请您在截止时间前登录后台【作品评审】工作台完成盲评打分；如您尚未配置赛事关键词，请先前往个人中心【专家认证】完成配置，否则将无法进入评审台。
+
+前往评审工作台：https://contest.example.edu.cn/admin?menu=works-review
+
+本邮件由系统自动发送，请勿直接回复。`,
+    traces: [
+      {
+        id: 'tr-16-1',
+        time: '2026-10-28 16:50:12',
+        stage: '入队',
+        status: 'info',
+        detail: '秘书处发布【初赛评审】专家分配，同批次 2 件作品聚合为 1 封邮件入队。',
+      },
+      {
+        id: 'tr-16-2',
+        time: '2026-10-28 16:55:20',
+        stage: '发送失败',
+        status: 'error',
+        detail: '第 3 次重试失败：451 4.7.1 SMTP 网关连接超时。',
+      },
+    ],
+  },
+  {
+    id: 'MQ-20261028-0015',
+    templateCode: 'MAIL_REVIEW_ASSIGN_REMIND',
+    templateName: '作品评审任务提醒',
+    competitionType: '作品赛',
+    category: '评审提醒',
+    recipientName: '周文渊',
+    recipientEmail: 'zhouwy@sjtu.edu.cn',
+    relatedObject: '2026“XX杯”开源操作系统内核与机密计算作品赛 · 初赛评审（聚合 3 件作品）',
+    status: '已退信',
+    retryCount: 0,
+    maxRetries: 3,
+    errorReason: '550 5.1.1 收件人邮箱暂时拒收（建议核实后手动重试）',
+    bounceTime: '2026-10-28 16:48:03',
+    createdAt: '2026-10-28 16:45:10',
+    lastSentAt: '2026-10-28 16:45:15',
+    subjectSnapshot: '作品评审任务提醒 - 2026“XX杯”开源操作系统内核与机密计算作品赛（初赛评审）',
+    bodySnapshot: `尊敬的 周文渊：
+
+您好！您有新的作品评审任务待处理，具体信息如下：
+
+赛事名称：2026“XX杯”开源操作系统内核与机密计算作品赛
+评审阶段：初赛评审
+待评作品数：3 件
+评审截止时间：2026-12-25 23:59:59
+
+系统已按专业方向与回避规则完成分配。请您在截止时间前登录后台【作品评审】工作台完成盲评打分；如您尚未配置赛事关键词，请先前往个人中心【专家认证】完成配置，否则将无法进入评审台。
+
+前往评审工作台：https://contest.example.edu.cn/admin?menu=works-review
+
+本邮件由系统自动发送，请勿直接回复。`,
+    traces: [
+      {
+        id: 'tr-15-1',
+        time: '2026-10-28 16:45:10',
+        stage: '入队',
+        status: 'info',
+        detail: '秘书处发布【初赛评审】专家分配，同批次 3 件作品聚合为 1 封邮件入队。',
+      },
+      {
+        id: 'tr-15-2',
+        time: '2026-10-28 16:45:15',
+        stage: '发送成功',
+        status: 'success',
+        detail: '已移交邮件服务商发信通道。',
+      },
+      {
+        id: 'tr-15-3',
+        time: '2026-10-28 16:48:03',
+        stage: '退信回调',
+        status: 'error',
+        detail: '收到退信回调：550 5.1.1 收件人邮箱暂时拒收。',
+      },
+    ],
+  },
   {
     id: 'MQ-20261028-0014',
     templateCode: 'MAIL_WRK_SUBMIT_CONFIRM',
@@ -1466,7 +1891,7 @@ export function formatNowDateTime(): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
-/** 根据站内通知内容精准匹配 14 套独立邮件模板编码 */
+/** 根据站内通知内容精准匹配 15 套独立邮件模板编码 */
 export function matchMailTemplateCodeFromNotification(
   title: string,
   desc: string
@@ -1552,6 +1977,106 @@ export function createAutoEnqueuedMailRecord(params: {
         detail:
           params.reasonDetail ||
           `站内消息自动触发，检测到模板 ${params.template.code} 已启用，已冻结主题与正文快照并写入待发送队列。`,
+      },
+    ],
+  };
+}
+
+/** 构造作品评审任务聚合邮件入队记录（邮箱缺失时生成“已跳过”审计记录） */
+export function createReviewAssignMailRecord(params: {
+  template: MailTemplateItem;
+  expertName: string;
+  expertEmail?: string;
+  competitionTitle: string;
+  reviewStageLabel: '校内评审' | '初赛评审';
+  workCount: number;
+  deadlineText: string;
+  isExtraAdd?: boolean;
+  extraTeamName?: string;
+  seqNo: number;
+}): MailQueueRecord | null {
+  if (!params.template.enabled) return null;
+  const now = formatNowDateTime();
+  const datePart = now.slice(0, 10).replace(/-/g, '');
+  const id = `MQ-${datePart}-${String(params.seqNo).padStart(4, '0')}`;
+  const cleanEmail = (params.expertEmail || '').trim();
+  const deadlineFormatted = params.deadlineText
+    ? params.deadlineText.length === 10
+      ? `${params.deadlineText} 23:59:59`
+      : params.deadlineText.length === 16
+      ? `${params.deadlineText}:00`
+      : params.deadlineText
+    : '2026-12-31 23:59:59';
+  const variables: Record<string, string> = {
+    专家姓名: params.expertName,
+    赛事名称: params.competitionTitle,
+    评审阶段: params.reviewStageLabel,
+    待评作品数: String(params.workCount),
+    评审截止时间: deadlineFormatted,
+    跳转链接: 'https://contest.example.edu.cn/admin?menu=works-review',
+  };
+  const relatedObject = params.isExtraAdd
+    ? `${params.competitionTitle} · ${params.reviewStageLabel}（手动增派单件${
+        params.extraTeamName ? `：${params.extraTeamName}` : ''
+      }）`
+    : `${params.competitionTitle} · ${params.reviewStageLabel}（聚合 ${params.workCount} 件作品）`;
+  const subjectSnapshot = renderMailContent(params.template.subject, variables);
+
+  if (!cleanEmail || !isValidEmailAddress(cleanEmail)) {
+    return {
+      id,
+      templateCode: params.template.code,
+      templateName: params.template.name,
+      competitionType: params.template.competitionType,
+      category: params.template.category,
+      recipientName: params.expertName,
+      recipientEmail: '',
+      relatedObject,
+      status: '已跳过',
+      retryCount: 0,
+      maxRetries: 0,
+      errorReason: '跳过原因：无邮箱',
+      skipReason: '跳过原因：无邮箱',
+      createdAt: now,
+      subjectSnapshot,
+      bodySnapshot: '该专家账号未绑定有效邮箱，已跳过邮件投递；站内评审任务通知已正常发送。',
+      traces: [
+        {
+          id: `tr-skip-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          time: now,
+          stage: '跳过发送',
+          status: 'warning',
+          detail: '跳过原因：无邮箱（专家账号未绑定有效邮箱地址，站内消息已照常生成）。',
+        },
+      ],
+    };
+  }
+
+  const bodySnapshot = renderMailContent(params.template.body, variables);
+  return {
+    id,
+    templateCode: params.template.code,
+    templateName: params.template.name,
+    competitionType: params.template.competitionType,
+    category: params.template.category,
+    recipientName: params.expertName,
+    recipientEmail: cleanEmail,
+    relatedObject,
+    status: '待发送',
+    retryCount: 0,
+    maxRetries: 3,
+    createdAt: now,
+    subjectSnapshot,
+    bodySnapshot,
+    traces: [
+      {
+        id: `tr-rev-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        time: now,
+        stage: '入队',
+        status: 'info',
+        detail: params.isExtraAdd
+          ? `管理员在【分配详情】手动增派 1 件作品，已生成单件评审提醒邮件并冻结快照入队（模板 ${params.template.code}）。`
+          : `发布【${params.reviewStageLabel}】专家分配，同批次 ${params.workCount} 件作品已聚合为 1 封邮件并冻结快照入队（模板 ${params.template.code}）。`,
       },
     ],
   };

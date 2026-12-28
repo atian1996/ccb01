@@ -1702,7 +1702,7 @@ export const INITIAL_PLATFORM_MESSAGES: PlatformMessageItem[] = [
     id: 'msg-wrk-sys-attach-rule',
     title: '作品赛作品附件上传规范更新提醒',
     shortTitle: '作品附件上传规范提醒',
-    desc: '本届作品赛作品附件总体容量上限为 6 GB（单赛事最高可配至 10 GB），其中技术方案文档（PDF/DOC/DOCX/PPT/PPTX/MD）、演示视频（MP4/MOV/MKV/AVI）、代码包（ZIP/RAR/7Z/TAR.GZ）及其他补充材料（默认不限格式）均默认上限 5 个附件，请参赛队伍按规范提前打包准备。',
+    desc: '本届作品赛作品附件总体容量上限为 6 GB（单赛事最高可配至 12 GB），其中技术方案文档（PDF/DOC/DOCX/PPT/PPTX/MD）、演示视频（MP4/MOV/MKV/AVI）、代码包（ZIP/RAR/7Z/TAR.GZ）及其他补充材料（默认不限格式）均默认上限 5 个附件，请参赛队伍按规范提前打包准备。',
     time: '6天前',
     unread: false,
     category: 'system',

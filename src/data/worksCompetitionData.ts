@@ -471,7 +471,7 @@ export const WORKS_ATTACHMENT_SUGGESTED_EXTS: Record<
   supplement: ['pdf', 'doc', 'docx', 'ppt', 'pptx', 'xls', 'xlsx', 'jpg', 'jpeg', 'png', 'zip', 'rar', '7z', 'mp4', 'txt'],
 };
 
-export const WORKS_ATTACHMENT_MAX_TOTAL_GB_LIMIT = 10;
+export const WORKS_ATTACHMENT_MAX_TOTAL_GB_LIMIT = 12;
 
 export function createDefaultWorksAttachmentConfig(): WorksAttachmentConfig {
   return {

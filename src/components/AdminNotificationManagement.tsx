@@ -33,6 +33,7 @@ import {
   MAIL_QUEUE_STATUS_OPTIONS,
   getVariablesForCompetitionType,
   validateMailTemplateVariables,
+  findMissingRequiredMailVariables,
   renderMailContent,
   buildSampleMailVariables,
   maskEmailAddress,
@@ -78,7 +79,7 @@ const IndeterminateCheckbox: React.FC<{
 };
 
 // ============================================================================
-// 一、邮件模板管理（预置 14 个独立模板，按防护赛/作品赛彻底拆分；不可删除；
+// 一、邮件模板管理（预置 15 个独立模板，按防护赛/作品赛彻底拆分并含评审提醒；不可删除；
 //     模板编码/名称/业务类别/赛事类别/触发节点只读；预览与测试发送无赛制切换）
 // ============================================================================
 
@@ -229,16 +230,18 @@ export const AdminMailTemplatesManagement: React.FC<
     }, 0);
   };
 
-  // 仅校验当前模板所属赛制允许的占位符
+  // 仅校验当前模板所属赛制（及特定模板）允许的占位符
   const liveVarValidation = useMemo(() => {
     if (!editingTemplate) return { valid: true, invalidVars: [] as string[] };
     const subj = validateMailTemplateVariables(
       editingTemplate.subject,
-      editingTemplate.competitionType
+      editingTemplate.competitionType,
+      editingTemplate.code
     );
     const body = validateMailTemplateVariables(
       editingTemplate.body,
-      editingTemplate.competitionType
+      editingTemplate.competitionType,
+      editingTemplate.code
     );
     const combinedInvalid = Array.from(
       new Set([...subj.invalidVars, ...body.invalidVars])
@@ -258,9 +261,21 @@ export const AdminMailTemplatesManagement: React.FC<
     }
     if (!liveVarValidation.valid) {
       setEditError(
-        `检测到不适用于【${editingTemplate.competitionType}】或未注册的占位符变量：${liveVarValidation.invalidVars.join(
+        `检测到不适用于当前模板或未注册的占位符变量：${liveVarValidation.invalidVars.join(
           '、'
         )}。请仅使用右侧列出的统一占位符。`
+      );
+      return;
+    }
+    const missingRequired = findMissingRequiredMailVariables(
+      editingTemplate.subject,
+      editingTemplate.body,
+      editingTemplate.competitionType,
+      editingTemplate.code
+    );
+    if (missingRequired.length > 0) {
+      setEditError(
+        `当前模板缺少以下必填变量占位符，请补充后再保存：${missingRequired.join('、')}`
       );
       return;
     }
@@ -469,15 +484,18 @@ export const AdminMailTemplatesManagement: React.FC<
   // ==================== 渲染：模板编辑页 ====================
   if (editingTemplate) {
     const scopedVariables = getVariablesForCompetitionType(
-      editingTemplate.competitionType
+      editingTemplate.competitionType,
+      editingTemplate.code
     );
     const subjectInvalid = !validateMailTemplateVariables(
       editingTemplate.subject,
-      editingTemplate.competitionType
+      editingTemplate.competitionType,
+      editingTemplate.code
     ).valid;
     const bodyInvalid = !validateMailTemplateVariables(
       editingTemplate.body,
-      editingTemplate.competitionType
+      editingTemplate.competitionType,
+      editingTemplate.code
     ).valid;
 
     return (
@@ -728,8 +746,9 @@ export const AdminMailTemplatesManagement: React.FC<
               </span>
             </div>
             <p className="text-[11px] text-slate-500">
-              仅展示【{editingTemplate.competitionType}】支持的统一占位符（共{' '}
-              {scopedVariables.length} 项），点击标签即可插入光标处：
+              {editingTemplate.code === 'MAIL_REVIEW_ASSIGN_REMIND'
+                ? `当前模板仅支持以下 ${scopedVariables.length} 项评审提醒专属变量（全部必填），点击标签即可插入光标处：`
+                : `仅展示【${editingTemplate.competitionType}】支持的统一占位符（共 ${scopedVariables.length} 项），点击标签即可插入光标处：`}
             </p>
             <div className="space-y-2 max-h-[540px] overflow-y-auto pr-1">
               {scopedVariables.map((v) => {
@@ -743,15 +762,22 @@ export const AdminMailTemplatesManagement: React.FC<
                     className="p-2.5 rounded-xl border border-slate-200/80 bg-slate-50/60 hover:bg-sky-50/50 hover:border-sky-200 transition-colors space-y-1"
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <button
-                        type="button"
-                        onClick={() => handleInsertVariable(v.placeholder)}
-                        className="px-2 py-0.5 rounded-md bg-sky-100 hover:bg-[#0284C7] text-[#0284C7] hover:text-white font-mono text-[11px] font-bold cursor-pointer transition-colors"
-                        title={`点击插入 ${v.placeholder}`}
-                      >
-                        {v.placeholder}
-                      </button>
-                      <span className="text-[11px] font-bold text-slate-600">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <button
+                          type="button"
+                          onClick={() => handleInsertVariable(v.placeholder)}
+                          className="px-2 py-0.5 rounded-md bg-sky-100 hover:bg-[#0284C7] text-[#0284C7] hover:text-white font-mono text-[11px] font-bold cursor-pointer transition-colors"
+                          title={`点击插入 ${v.placeholder}`}
+                        >
+                          {v.placeholder}
+                        </button>
+                        {v.required && (
+                          <span className="px-1.5 py-0.5 rounded bg-red-50 text-red-600 border border-red-200 text-[10px] font-bold shrink-0">
+                            必填
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-[11px] font-bold text-slate-600 shrink-0">
                         {v.label}
                       </span>
                     </div>
@@ -879,8 +905,10 @@ export const AdminMailTemplatesManagement: React.FC<
                         <div className="flex gap-2">
                           <span className="text-slate-400 w-14 shrink-0">收件人：</span>
                           <span className="text-slate-700">
-                            {vars['姓名']} &lt;
-                            {previewTarget.competitionType === '作品赛'
+                            {vars['专家姓名'] || vars['姓名']} &lt;
+                            {previewTarget.code === 'MAIL_REVIEW_ASSIGN_REMIND'
+                              ? 'zh***@tsinghua.edu.cn'
+                              : previewTarget.competitionType === '作品赛'
                               ? 'zh***@buaa.edu.cn'
                               : 'li***@buaa.edu.cn'}
                             &gt;
@@ -1346,6 +1374,10 @@ const QUEUE_STATUS_BADGE: Record<
     className: 'bg-amber-50 text-amber-700 border-amber-200',
     icon: <AlertTriangle className="w-3 h-3" />,
   },
+  已跳过: {
+    className: 'bg-slate-100 text-slate-600 border-slate-300',
+    icon: <Info className="w-3 h-3" />,
+  },
 };
 
 export const AdminMailQueueManagement: React.FC<
@@ -1379,6 +1411,7 @@ export const AdminMailQueueManagement: React.FC<
   >({
     报名提交确认: true,
     资格审核结果: true,
+    评审提醒: true,
     赛前提醒: true,
     结果告知: true,
   });
@@ -1664,11 +1697,13 @@ export const AdminMailQueueManagement: React.FC<
       模板编码: r.templateCode,
       模板名称: r.templateName,
       收件人姓名: r.recipientName,
-      收件人邮箱_脱敏: maskEmailAddress(r.recipientEmail),
+      收件人邮箱_脱敏: r.recipientEmail
+        ? maskEmailAddress(r.recipientEmail)
+        : '未绑定邮箱',
       关联业务对象: r.relatedObject,
       状态: r.status,
       重试次数: `${r.retryCount}/${r.maxRetries}`,
-      失败或退信原因: r.errorReason || '-',
+      '跳过/失败/退信原因': r.skipReason || r.errorReason || '-',
       创建时间: r.createdAt,
       最后发送时间: r.lastSentAt || '-',
       邮件主题快照: r.subjectSnapshot,
@@ -2131,7 +2166,7 @@ export const AdminMailQueueManagement: React.FC<
                 <th className="px-3 py-3">关联业务对象</th>
                 <th className="px-3 py-3 whitespace-nowrap">状态</th>
                 <th className="px-3 py-3 whitespace-nowrap text-center">重试次数</th>
-                <th className="px-3 py-3 max-w-[200px]">失败/退信原因</th>
+                <th className="px-3 py-3 max-w-[200px]">跳过/失败/退信原因</th>
                 <th className="px-3 py-3 whitespace-nowrap">创建时间</th>
                 <th className="px-3 py-3 whitespace-nowrap">最后发送时间</th>
                 <th className="px-3 py-3 whitespace-nowrap text-right">操作</th>
@@ -2193,7 +2228,9 @@ export const AdminMailQueueManagement: React.FC<
                           {row.recipientName}
                         </div>
                         <div className="text-[11px] font-mono text-slate-400">
-                          {maskEmailAddress(row.recipientEmail)}
+                          {row.recipientEmail
+                            ? maskEmailAddress(row.recipientEmail)
+                            : '未绑定邮箱'}
                         </div>
                       </td>
                       <td className="px-3 py-3 text-slate-600 max-w-[240px]">
@@ -2213,9 +2250,16 @@ export const AdminMailQueueManagement: React.FC<
                         {row.retryCount}/{row.maxRetries}
                       </td>
                       <td className="px-3 py-3 text-[11px] text-slate-500 max-w-[200px]">
-                        {row.errorReason ? (
-                          <span className="text-red-600 line-clamp-2" title={row.errorReason}>
-                            {row.errorReason}
+                        {row.skipReason || row.errorReason ? (
+                          <span
+                            className={`line-clamp-2 ${
+                              row.status === '已跳过'
+                                ? 'text-amber-700 font-medium'
+                                : 'text-red-600'
+                            }`}
+                            title={row.skipReason || row.errorReason}
+                          >
+                            {row.skipReason || row.errorReason}
                           </span>
                         ) : (
                           <span className="text-slate-300">-</span>
@@ -2377,7 +2421,10 @@ export const AdminMailQueueManagement: React.FC<
                     <span className="text-slate-400">收件人：</span>
                     <span className="font-semibold text-slate-800">
                       {detailTarget.recipientName}（
-                      {maskEmailAddress(detailTarget.recipientEmail)}）
+                      {detailTarget.recipientEmail
+                        ? maskEmailAddress(detailTarget.recipientEmail)
+                        : '未绑定邮箱'}
+                      ）
                     </span>
                   </div>
                   <div>
@@ -2410,10 +2457,20 @@ export const AdminMailQueueManagement: React.FC<
                       <span className="font-mono-num">{detailTarget.bounceTime}</span>
                     </div>
                   )}
-                  {detailTarget.errorReason && (
-                    <div className="sm:col-span-2 p-2.5 rounded-lg bg-red-50 border border-red-200 text-red-700">
-                      <strong>失败 / 退信原因：</strong>
-                      {detailTarget.errorReason}
+                  {(detailTarget.skipReason || detailTarget.errorReason) && (
+                    <div
+                      className={`sm:col-span-2 p-2.5 rounded-lg border ${
+                        detailTarget.status === '已跳过'
+                          ? 'bg-amber-50 border-amber-200 text-amber-800'
+                          : 'bg-red-50 border-red-200 text-red-700'
+                      }`}
+                    >
+                      <strong>
+                        {detailTarget.status === '已跳过'
+                          ? '跳过说明：'
+                          : '失败 / 退信原因：'}
+                      </strong>
+                      {detailTarget.skipReason || detailTarget.errorReason}
                     </div>
                   )}
                 </div>

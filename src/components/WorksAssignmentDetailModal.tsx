@@ -52,6 +52,14 @@ interface WorksAssignmentDetailModalProps {
   onSimulateScore?: (teamId: string, stage: 'school' | 'prelim') => void;
   onAddAuditLog?: (entry: Omit<AuditLogEntry, 'id' | 'time'>) => void;
   onSendSystemNotification?: (title: string, desc: string) => void;
+  onEnqueueReviewAssignEmails?: (params: {
+    stage: 'school' | 'prelim';
+    competitionTitle: string;
+    experts: { id: string; name: string; university: string; workCount: number }[];
+    deadline?: string;
+    isExtraAdd?: boolean;
+    extraTeamName?: string;
+  }) => void;
 }
 
 type SubActionState =
@@ -75,6 +83,7 @@ export const WorksAssignmentDetailModal: React.FC<WorksAssignmentDetailModalProp
   onSimulateScore,
   onAddAuditLog,
   onSendSystemNotification,
+  onEnqueueReviewAssignEmails,
 }) => {
   const [expandedCommentExpertId, setExpandedCommentExpertId] = useState<string | null>(null);
   const [subAction, setSubAction] = useState<SubActionState>(null);
@@ -248,6 +257,25 @@ export const WorksAssignmentDetailModal: React.FC<WorksAssignmentDetailModalProp
       '您有新的作品评审任务（增派复核），请及时处理',
       `管理员【${adminName}】已将作品《${team.workTitle}》（${team.teamName}）增派给专家【${chosen.name}】进行${stageLabel}复核，请及时处理。`
     );
+    onEnqueueReviewAssignEmails?.({
+      stage,
+      competitionTitle: activeConfig.eventId,
+      experts: [
+        {
+          id: chosen.id,
+          name: chosen.name,
+          university: chosen.university,
+          workCount: 1,
+        },
+      ],
+      deadline:
+        stage === 'school'
+          ? activeConfig.schoolReviewDeadlinesByUni?.[team.university] ||
+            activeConfig.schoolReviewDeadline
+          : activeConfig.prelimReviewDeadline,
+      isExtraAdd: true,
+      extraTeamName: team.teamName,
+    });
     writeAudit(
       '作品评审-增派专家',
       `赛事阶段：${stageLabel}｜作品：${team.teamName}《${team.workTitle}》｜原专家ID：无（新增增派）｜新专家ID：${chosen.id}(${chosen.name})｜操作原因：${reason}`
