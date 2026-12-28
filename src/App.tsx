@@ -2312,28 +2312,13 @@ export default function App() {
                           <span className="text-xs font-extrabold text-slate-900">
                             消息提醒
                           </span>
-                          <div className="flex items-center gap-2.5">
-                            <span
-                              className={`text-xs font-bold font-mono-num ${
-                                unreadCount > 0 ? 'text-[#F53F3F]' : 'text-slate-400'
-                              }`}
-                            >
-                              未读 ({unreadCount > 99 ? '99+' : unreadCount})
-                            </span>
-                            {unreadCount > 0 && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setNotifications((prev) =>
-                                    prev.map((n) => ({ ...n, unread: false }))
-                                  )
-                                }
-                                className="text-[11px] text-[#1664FF] hover:underline font-medium cursor-pointer"
-                              >
-                                全部已读
-                              </button>
-                            )}
-                          </div>
+                          <span
+                            className={`text-xs font-bold font-mono-num ${
+                              unreadCount > 0 ? 'text-[#F53F3F]' : 'text-slate-400'
+                            }`}
+                          >
+                            未读 ({unreadCount > 99 ? '99+' : unreadCount})
+                          </span>
                         </div>
 
                         {/* 列表区：展示最新 4 条未读消息（如果没有未读，展示最近 4 条已读消息，标灰） */}
@@ -2354,10 +2339,6 @@ export default function App() {
                             }
 
                             return displayItems.map((item) => {
-                              const isInvitePending =
-                                (item.actionType === 'invite_actions' ||
-                                  item.scenarioType === 'team_invite') &&
-                                (!item.inviteStatus || item.inviteStatus === 'pending');
                               const isAvatar =
                                 item.iconStyle === 'avatar' || Boolean(item.senderName);
                               const compactText = item.shortTitle || item.title;
@@ -2458,28 +2439,45 @@ export default function App() {
                                     </div>
                                   </div>
 
-                                  {/* 面板内的快捷交互：若为入队邀请类消息，右侧只保留一个【去处理】按钮，点击后跳转至我的报名的我参与的页面 */}
-                                  {isInvitePending && (
-                                    <button
-                                      type="button"
-                                      title="去处理入队邀请"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        setNotifications((prev) =>
-                                          prev.map((n) =>
-                                            n.id === item.id ? { ...n, unread: false } : n
-                                          )
-                                        );
-                                        setBellDropdownOpen(false);
+                                  {/* 面板内的快捷交互：每条消息右侧统一展示与个人中心【我的消息】一致的【去查看】按钮 */}
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setNotifications((prev) =>
+                                        prev.map((n) =>
+                                          n.id === item.id ? { ...n, unread: false } : n
+                                        )
+                                      );
+                                      setBellDropdownOpen(false);
+                                      if (
+                                        item.messageTypeLabel === '系统公告' ||
+                                        item.actionType === 'none'
+                                      ) {
+                                        setUserCenterInitialTab('messages');
+                                        setCurrentView('user-center');
+                                      } else if (
+                                        item.actionType === 'go_admin' ||
+                                        item.scenarioType === 'univ_todo' ||
+                                        item.scenarioType === 'univ_channel_open'
+                                      ) {
+                                        handleEnterBackendFromFrontend();
+                                      } else if (
+                                        item.scenarioType === 'cert_result' ||
+                                        item.actionType === 'go_cert'
+                                      ) {
+                                        setUserCenterInitialTab('certification');
+                                        setCurrentView('user-center');
+                                      } else {
                                         setUserCenterInitialTab('registrations');
                                         setCurrentView('user-center');
-                                        window.scrollTo({ top: 0, behavior: 'smooth' });
-                                      }}
-                                      className="px-2 py-1 rounded bg-[#0284C7] hover:bg-[#0369A1] text-white text-[11px] font-bold cursor-pointer transition-colors shrink-0"
-                                    >
-                                      去处理
-                                    </button>
-                                  )}
+                                      }
+                                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                                    }}
+                                    className="px-2.5 py-1 rounded-lg bg-white hover:bg-sky-50 text-[#0284C7] border border-sky-300 text-[11px] font-bold cursor-pointer transition-colors whitespace-nowrap shrink-0"
+                                  >
+                                    去查看
+                                  </button>
                                 </div>
                               );
                             });
