@@ -30,6 +30,7 @@ import {
   calcWorksExpertMatchDetail,
   type UnifiedPoolExpert,
 } from './WorksExpertAssignDrawer';
+import { WorksVersionHistoryView } from './WorksVersionHistoryView';
 
 interface WorksAssignmentDetailModalProps {
   isOpen: boolean;
@@ -1111,81 +1112,11 @@ export const WorksAssignmentDetailModal: React.FC<WorksAssignmentDetailModalProp
               </button>
             </div>
             <div className="p-6 overflow-y-auto space-y-3 text-xs">
-              {team.versions.length === 0 ? (
-                <div className="py-10 text-center text-slate-400">暂无正式提交或修改记录</div>
-              ) : (
-                [...team.versions].reverse().map((v, idx) => (
-                  <div
-                    key={`${v.version}-${v.submittedAt}-${idx}`}
-                    className={`rounded-xl border p-4 space-y-2 ${
-                      idx === 0
-                        ? 'bg-sky-50/70 border-sky-200'
-                        : 'bg-slate-50/70 border-slate-200'
-                    }`}
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <span className="px-2 py-0.5 rounded bg-[#0284C7] text-white font-mono-num font-bold text-[11px]">
-                          {v.version}
-                        </span>
-                        {idx === 0 && (
-                          <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-700 font-bold text-[10px]">
-                            最新版本
-                          </span>
-                        )}
-                        <span className="font-bold text-slate-900">
-                          {v.actionLabel || '作品提交'}
-                        </span>
-                      </div>
-                      <span className="font-mono-num text-[11px] text-slate-500">
-                        {v.submittedAt}
-                      </span>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px] bg-white rounded-lg border border-slate-200/80 px-3 py-2">
-                      <div>
-                        <span className="text-slate-400">提交编号：</span>
-                        <span className="font-mono-num font-bold text-slate-800 break-all">
-                          {v.submissionCode || '—'}
-                        </span>
-                      </div>
-                      <div>
-                        <span className="text-slate-400">电子回执：</span>
-                        <span className="font-mono-num font-bold text-emerald-700 break-all">
-                          {v.receiptNo || '—'}
-                        </span>
-                      </div>
-                      <div>
-                        <span className="text-slate-400">操作人：</span>
-                        <span className="font-semibold text-slate-800">
-                          {v.operatorName || team.captainName}
-                        </span>
-                      </div>
-                    </div>
-
-                    {v.workTitle && (
-                      <div className="text-[11px] text-slate-700">
-                        <span className="text-slate-400">版本作品名称：</span>
-                        <span className="font-semibold text-slate-900">{v.workTitle}</span>
-                      </div>
-                    )}
-
-                    {v.attachmentNames && v.attachmentNames.length > 0 && (
-                      <div className="text-[11px] text-slate-500 flex flex-wrap gap-1.5 pt-0.5">
-                        <span className="text-slate-400">版本附件：</span>
-                        {v.attachmentNames.map((name, aIdx) => (
-                          <span
-                            key={aIdx}
-                            className="px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-700 font-medium"
-                          >
-                            {name}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                ))
-              )}
+              <WorksVersionHistoryView
+                versions={team.versions || []}
+                fallbackRejectReason={team.rejectReason || team.secretariatRejectReason}
+                emptyText="暂无正式提交或修改记录"
+              />
             </div>
             <div className="px-6 py-3.5 bg-slate-50 border-t border-slate-200 flex justify-end shrink-0">
               <button

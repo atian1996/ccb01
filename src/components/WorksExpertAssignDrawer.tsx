@@ -5,7 +5,10 @@ import {
   ArrowRight,
   Bell,
   CheckCircle2,
+  FlaskConical,
+  History,
   Plus,
+  RefreshCw,
   Search,
   ShieldAlert,
   Sparkles,
@@ -23,10 +26,17 @@ import {
   INITIAL_WORKS_EXPERTS,
   DEFAULT_DIRECTION_KEYWORD_MAP,
   createFallbackDirectionKeywordTuple,
+  type WorksAssignOperationLog,
   type WorksExpertScoreRecord,
   type WorksRegistrationConfig,
   type WorksTeamRecord,
 } from '../data/worksCompetitionData';
+import {
+  WorksReviewDryRunPanel,
+  buildDryRunSnapshot,
+  computeAssignInputVersions,
+  type DryRunSnapshot,
+} from './WorksReviewDryRunPanel';
 
 export interface UnifiedPoolExpert {
   id: string;
@@ -51,12 +61,16 @@ interface WorksExpertAssignDrawerProps {
   adminRole: BackendAdminRoleType;
   adminName: string;
   adminInstitutionName: string;
+  operationLogs?: WorksAssignOperationLog[];
+  scopeUniversityLabel?: string;
   onClose: () => void;
   onCommitAssignments: (payload: {
     assignmentsByTeamId: Record<string, UnifiedPoolExpert[]>;
     deadline?: string;
     avoidSameSchool: boolean;
     expertsPerWork: number;
+    dryRunRuleVersion?: string;
+    dryRunRosterVersion?: string;
   }) => void;
   onAddAuditLog?: (entry: Omit<AuditLogEntry, 'id' | 'time'>) => void;
   onSendSystemNotification?: (title: string, desc: string) => void;
@@ -305,10 +319,15 @@ export const WorksExpertAssignDrawer: React.FC<WorksExpertAssignDrawerProps> = (
   expertCertRecords,
   adminRole,
   adminInstitutionName,
+  operationLogs = [],
+  scopeUniversityLabel,
   onClose,
   onCommitAssignments,
 }) => {
-  const [step, setStep] = useState<1 | 2>(1);
+  const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [showOpLogsModal, setShowOpLogsModal] = useState(false);
+  const [dryRunSnapshot, setDryRunSnapshot] = useState<DryRunSnapshot | null>(null);
+  const [publishVersionError, setPublishVersionError] = useState<string | null>(null);
 
   // 回避规则为系统内置刚性约束（不再提供前台可取消开关）
   const avoidSameSchool = stage === 'prelim';
@@ -389,6 +408,9 @@ export const WorksExpertAssignDrawer: React.FC<WorksExpertAssignDrawerProps> = (
     setStep2Page(1);
     setShowManualAddModal(false);
     setManualAddError(null);
+    setShowOpLogsModal(false);
+    setDryRunSnapshot(null);
+    setPublishVersionError(null);
     setDeadlineInput(formatStdToDatetimeLocal(resolvedStageDeadline));
   }, [
     isOpen,
@@ -550,6 +572,37 @@ export const WorksExpertAssignDrawer: React.FC<WorksExpertAssignDrawerProps> = (
     manualSearch,
   ]);
 
+  // 实时计算当前输入版本指纹（规则 + 名单 + 拟分配结果），用于确认发布前核对
+  const liveVersions = useMemo(
+    () =>
+      computeAssignInputVersions({
+        stage,
+        activeConfig,
+        targetTeams,
+        selectedPoolIds,
+        allPoolExperts,
+        draftAssignments,
+        deadlineStd: formatDatetimeLocalToStd(deadlineInput),
+        expertsPerWork,
+        avoidSameSchool,
+      }),
+    [
+      stage,
+      activeConfig,
+      targetTeams,
+      selectedPoolIds,
+      allPoolExperts,
+      draftAssignments,
+      deadlineInput,
+      expertsPerWork,
+      avoidSameSchool,
+    ]
+  );
+
+  const isDryRunStale = Boolean(
+    dryRunSnapshot && dryRunSnapshot.fingerprint !== liveVersions.fingerprint
+  );
+
   if (!isOpen) return null;
 
   // Step 1 -> Step 2：执行智能分配算法（方向匹配 + 负载均衡 + 内置同校回避规则）
@@ -707,7 +760,59 @@ export const WorksExpertAssignDrawer: React.FC<WorksExpertAssignDrawerProps> = (
     }));
   };
 
+  const runDryRunSimulation = () => {
+    const snap = buildDryRunSnapshot({
+      stage,
+      activeConfig,
+      targetTeams,
+      selectedPoolIds,
+      allPoolExperts,
+      draftAssignments,
+      deadlineStd: formatDatetimeLocalToStd(deadlineInput),
+      expertsPerWork,
+      avoidSameSchool,
+    });
+    setDryRunSnapshot(snap);
+    setPublishVersionError(null);
+    return snap;
+  };
+
+  const handleEnterDryRun = () => {
+    runDryRunSimulation();
+    setStep(3);
+  };
+
   const handleFinalConfirm = () => {
+    // 确认发布前重新核对输入版本：名单或规则任一变化即拦截并要求重新试算
+    const latestVersions = computeAssignInputVersions({
+      stage,
+      activeConfig,
+      targetTeams,
+      selectedPoolIds,
+      allPoolExperts,
+      draftAssignments,
+      deadlineStd: formatDatetimeLocalToStd(deadlineInput),
+      expertsPerWork,
+      avoidSameSchool,
+    });
+
+    if (!dryRunSnapshot || dryRunSnapshot.fingerprint !== latestVersions.fingerprint) {
+      setPublishVersionError(
+        '检测到名单、拟分配结果或评审规则版本在试算后发生变化，已拦截发布。请先点击【重新试算】核验最新版本后再确认发布！'
+      );
+      setStep(3);
+      return;
+    }
+
+    const blockingRuleErrors = dryRunSnapshot.ruleIssues.filter((r) => r.level === 'error');
+    if (blockingRuleErrors.length > 0) {
+      setPublishVersionError(
+        `存在 ${blockingRuleErrors.length} 项阻塞级评分规则问题（如评分维度缺失或分值异常），请先修正规则并重新试算后再发布！`
+      );
+      setStep(3);
+      return;
+    }
+
     const assignmentsByTeamId: Record<string, UnifiedPoolExpert[]> = {};
     targetTeams.forEach((team) => {
       const ids = draftAssignments[team.id] || [];
@@ -721,6 +826,8 @@ export const WorksExpertAssignDrawer: React.FC<WorksExpertAssignDrawerProps> = (
       deadline: formatDatetimeLocalToStd(deadlineInput),
       avoidSameSchool,
       expertsPerWork,
+      dryRunRuleVersion: dryRunSnapshot.ruleVersion,
+      dryRunRosterVersion: dryRunSnapshot.rosterVersion,
     });
   };
 
@@ -753,22 +860,36 @@ export const WorksExpertAssignDrawer: React.FC<WorksExpertAssignDrawerProps> = (
               </h2>
             </div>
 
-            <button
-              type="button"
-              onClick={onClose}
-              className="p-2 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
-              aria-label="关闭分配弹窗"
-            >
-              <X className="w-5 h-5" />
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setShowOpLogsModal(true)}
+                className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+              >
+                <History className="w-3.5 h-3.5 text-[#0284C7]" />
+                <span>操作记录</span>
+                <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-mono-num">
+                  {operationLogs.length}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                className="p-2 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+                aria-label="关闭分配弹窗"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
           </div>
 
-          {/* 简洁水平 2 步导航条 */}
+          {/* 水平 3 步导航条：基础规则与专家池 -> 智能分配结果与调整 -> 评审试算 */}
           <div className="px-6 py-3 bg-slate-50 border-b border-slate-200 shrink-0">
-            <div className="max-w-xl flex items-center gap-3 text-xs">
+            <div className="max-w-3xl flex items-center gap-3 text-xs">
               {[
                 { n: 1 as const, label: '基础规则与专家池' },
                 { n: 2 as const, label: '智能分配结果与调整' },
+                { n: 3 as const, label: '评审试算' },
               ].map((s, idx) => {
                 const isCurrent = step === s.n;
                 const isDone = step > s.n;
@@ -800,7 +921,7 @@ export const WorksExpertAssignDrawer: React.FC<WorksExpertAssignDrawerProps> = (
                         {s.label}
                       </span>
                     </div>
-                    {idx < 1 && (
+                    {idx < 2 && (
                       <div
                         className={`flex-1 h-px ${
                           step > s.n ? 'bg-emerald-300' : 'bg-slate-200'
@@ -1378,19 +1499,42 @@ export const WorksExpertAssignDrawer: React.FC<WorksExpertAssignDrawerProps> = (
                 </div>
               </div>
             )}
+
+            {/* ===================== STEP 3：发布前评审试算（隔离沙箱） ===================== */}
+            {step === 3 && dryRunSnapshot && (
+              <div className="space-y-4">
+                {publishVersionError && (
+                  <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs font-bold text-red-700 flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0 text-red-600" />
+                    <span>{publishVersionError}</span>
+                  </div>
+                )}
+                <WorksReviewDryRunPanel
+                  snapshot={dryRunSnapshot}
+                  isStale={isDryRunStale}
+                  liveRuleVersion={liveVersions.ruleVersion}
+                  liveRosterVersion={liveVersions.rosterVersion}
+                  onRerun={runDryRunSimulation}
+                />
+              </div>
+            )}
           </div>
 
           {/* 底部操作栏 */}
-          <div className="px-6 py-3.5 bg-white border-t border-slate-200 flex items-center justify-between gap-4 shrink-0">
+          <div className="px-6 py-3.5 bg-white border-t border-slate-200 flex flex-wrap items-center justify-between gap-4 shrink-0">
             <div className="text-xs text-slate-500">
               {step === 1 ? (
                 <span>
                   已选专家池 <strong className="text-[#0284C7]">{selectedPoolIds.length}</strong> 位 ·
                   待分配作品 <strong className="text-slate-900">{targetTeams.length}</strong> 件
                 </span>
+              ) : step === 2 ? (
+                <span>
+                  可点击专家卡片右上角移除按钮或【手动添加】进行微调，完成后请进入【评审试算】核验再发布
+                </span>
               ) : (
                 <span>
-                  可点击专家卡片右上角移除按钮或【手动添加】进行微调，确认后将立即发布并通知涉及专家
+                  试算数据与正式任务及成绩完全隔离；确认发布时将自动重新核对规则与名单版本
                 </span>
               )}
             </div>
@@ -1429,8 +1573,40 @@ export const WorksExpertAssignDrawer: React.FC<WorksExpertAssignDrawerProps> = (
                   </button>
                   <button
                     type="button"
+                    onClick={handleEnterDryRun}
+                    className="px-5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <FlaskConical className="w-3.5 h-3.5" />
+                    <span>进入评审试算</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </>
+              )}
+
+              {step === 3 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setStep(2)}
+                    className="px-4 py-2 rounded-lg border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    <span>返回调整分配</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={runDryRunSimulation}
+                    className="px-4 py-2 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>重新试算</span>
+                  </button>
+                  <button
+                    type="button"
                     onClick={handleFinalConfirm}
-                    className="px-5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                    disabled={isDryRunStale}
+                    title={isDryRunStale ? '输入版本已变更，请先点击重新试算' : undefined}
+                    className="px-5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     <Bell className="w-3.5 h-3.5" />
                     <span>确认发布并通知专家</span>
@@ -1441,6 +1617,90 @@ export const WorksExpertAssignDrawer: React.FC<WorksExpertAssignDrawerProps> = (
           </div>
         </div>
       </div>
+
+      {/* 顶部按钮二次弹窗：简洁分配操作记录 */}
+      {showOpLogsModal && (
+        <div className="fixed inset-0 z-[75] bg-slate-950/55 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white w-full max-w-3xl max-h-[80vh] rounded-2xl border border-slate-200 shadow-2xl flex flex-col overflow-hidden">
+            <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-4 shrink-0">
+              <div className="min-w-0">
+                <h3 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
+                  <History className="w-4 h-4 text-[#0284C7]" />
+                  <span>专家分配操作记录</span>
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5 truncate">
+                  {stage === 'school' ? '校内选拔' : '初赛选拔'} ·{' '}
+                  <strong className="text-slate-700">
+                    {scopeUniversityLabel || (stage === 'school' ? adminInstitutionName : '全部高校')}
+                  </strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowOpLogsModal(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 cursor-pointer"
+                aria-label="关闭操作记录弹窗"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto">
+              {operationLogs.length === 0 ? (
+                <div className="py-14 text-center text-xs text-slate-400">
+                  当前{stage === 'school' ? '院校校内选拔' : '赛事初赛选拔'}暂无专家分配操作记录
+                </div>
+              ) : (
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold sticky top-0">
+                    <tr>
+                      <th className="py-2.5 px-4 whitespace-nowrap">操作时间</th>
+                      <th className="py-2.5 px-3 whitespace-nowrap">操作类型</th>
+                      {stage === 'prelim' && (
+                        <th className="py-2.5 px-3 whitespace-nowrap">高校范围</th>
+                      )}
+                      <th className="py-2.5 px-3 whitespace-nowrap">操作人</th>
+                      <th className="py-2.5 px-4">操作摘要</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {operationLogs.map((log) => (
+                      <tr key={log.id} className="hover:bg-slate-50/70">
+                        <td className="py-2.5 px-4 font-mono-num text-slate-600 whitespace-nowrap">
+                          {log.operatedAt}
+                        </td>
+                        <td className="py-2.5 px-3 font-bold text-[#0369A1] whitespace-nowrap">
+                          {log.action}
+                        </td>
+                        {stage === 'prelim' && (
+                          <td className="py-2.5 px-3 text-slate-700 whitespace-nowrap">
+                            {log.university}
+                          </td>
+                        )}
+                        <td className="py-2.5 px-3 text-slate-700 whitespace-nowrap">
+                          {log.operator}
+                        </td>
+                        <td className="py-2.5 px-4 text-slate-600">{log.summary}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+
+            <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-between text-xs shrink-0">
+              <span className="text-slate-400">共 {operationLogs.length} 条记录（仅保留精简摘要）</span>
+              <button
+                type="button"
+                onClick={() => setShowOpLogsModal(false)}
+                className="px-4 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white font-bold cursor-pointer"
+              >
+                关闭
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Step 2 二次弹窗：手动添加专家 */}
       {showManualAddModal && activeTeam && (

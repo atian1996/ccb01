@@ -39,6 +39,10 @@ import {
   resolveUniversityLocationAndDivision,
 } from '../data/competitionData';
 import {
+  FinalRosterImportModal,
+  downloadFinalRosterTemplate,
+} from './FinalRosterImportModal';
+import {
   type CaptainTeamRecord,
   type InvitedTeamPerson,
   type TwoStageAuditStatus,
@@ -598,6 +602,7 @@ export const AdminRegistrationManagement: React.FC<AdminRegistrationManagementPr
     'school' | 'secretariat' | 'final_roster'
   >('school');
   const [defenseStatsWindowOpen, setDefenseStatsWindowOpen] = useState(false);
+  const [finalRosterImportOpen, setFinalRosterImportOpen] = useState(false);
 
   // 高校晋级名单提报聚合表（秘书处以“高校维度”审核）
   const [universitySubmissions, setUniversitySubmissions] = useState<
@@ -4894,6 +4899,31 @@ export const AdminRegistrationManagement: React.FC<AdminRegistrationManagementPr
                     <span>导出最终参赛队伍清单 (Excel)</span>
                   </button>
 
+                  <button
+                    type="button"
+                    onClick={() => {
+                      downloadFinalRosterTemplate({
+                        mode: 'defense',
+                        competitionTitle: activeEventForTeams.title,
+                        defaultUniversity: adminInstitutionName || '北京航空航天大学',
+                      });
+                      onToast('已开始下载防护赛最终参赛队伍 Excel 导入模板。');
+                    }}
+                    className="px-4 py-2 rounded-xl border border-sky-300 bg-sky-50 hover:bg-sky-100 text-[#0369A1] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <FileSpreadsheet className="w-4 h-4" />
+                    <span>下载模板</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setFinalRosterImportOpen(true)}
+                    className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
+                  >
+                    <Upload className="w-4 h-4" />
+                    <span>导入历史数据</span>
+                  </button>
+
                   {(adminRole === 'super_admin' || adminRole === 'secretariat_admin') && (
                     <button
                       type="button"
@@ -7033,6 +7063,35 @@ export const AdminRegistrationManagement: React.FC<AdminRegistrationManagementPr
           </div>
         </div>
       )}
+
+      <FinalRosterImportModal
+        open={finalRosterImportOpen}
+        mode="defense"
+        competitionId={activeEventForTeams.id}
+        competitionTitle={activeEventForTeams.title}
+        existingTeamNames={captainTeams
+          .filter((t) => t.competitionId === activeEventForTeams.id)
+          .map((t) => t.teamName)}
+        adminName={adminName}
+        defaultUniversity={adminInstitutionName || '北京航空航天大学'}
+        onClose={() => setFinalRosterImportOpen(false)}
+        onConfirmImportDefense={(importedTeams, fileName) => {
+          onUpdateCaptainTeams([...importedTeams, ...captainTeams]);
+          onAddAuditLog({
+            operator: adminName,
+            ip: '202.112.128.45',
+            location: '北京市海淀区',
+            device: 'Admin Console',
+            action: `导入防护赛最终参赛队伍历史数据（共 ${importedTeams.length} 支）`,
+            result: '成功',
+            detail: `赛事：${activeEventForTeams.title}；文件：${fileName}；导入队伍：${importedTeams
+              .map((t) => t.teamName)
+              .slice(0, 8)
+              .join('、')}`,
+          });
+          onToast(`成功导入 ${importedTeams.length} 支历史最终参赛队伍！`);
+        }}
+      />
     </div>
   );
 };

@@ -58,6 +58,7 @@ export function formatGlobalFilterSummaryText(
   if (filter.region.cities.length > 0)
     regParts.push(`市:${filter.region.cities.join('/')}`);
   const regionLabel = regParts.length > 0 ? regParts.join('；') : '全国全部地区';
+  const universityLabel = filter.university || '全部院校';
   const regTimeLabel =
     filter.regStartDate || filter.regEndDate
       ? `${filter.regStartDate || '不限'} ~ ${filter.regEndDate || '不限'}`
@@ -72,7 +73,7 @@ export function formatGlobalFilterSummaryText(
       : filter.statusScope === 'school_passed'
       ? '校审已通过队伍'
       : '全部提交队伍';
-  return `赛事类别：${catLabel} | 具体赛事：${compLabel} | 赛道：${trackLabel} | 地区：${regionLabel} | 报名时间：${regTimeLabel} | 比赛时间：${compTimeLabel} | 状态口径：${statusLabel}`;
+  return `赛事类别：${catLabel} | 具体赛事：${compLabel} | 赛道：${trackLabel} | 地区：${regionLabel} | 所属院校：${universityLabel} | 报名时间：${regTimeLabel} | 比赛时间：${compTimeLabel} | 状态口径：${statusLabel}`;
 }
 
 export function exportRegistrationStatsExcel(params: {

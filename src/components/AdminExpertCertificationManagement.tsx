@@ -31,11 +31,14 @@ import {
   Sparkles,
   CheckSquare,
   Square,
+  History,
 } from 'lucide-react';
 import {
   EXPERT_KEYWORD_TAXONOMY,
   EMPTY_KEYWORD_ROWS,
   formatExpertAffiliation,
+  resolveExpertProfileSnapshots,
+  resolveExpertAuditRecords,
   type ExpertCertCategory,
   type ExpertCertApplicationRecord,
   type AdminExpertCertTabStatus,
@@ -144,6 +147,7 @@ export const AdminExpertCertificationManagement: React.FC<
   const [dateStart, setDateStart] = useState('');
   const [dateEnd, setDateEnd] = useState('');
   const [selectedApprovedIds, setSelectedApprovedIds] = useState<string[]>([]);
+  const [selectedSnapshotVersion, setSelectedSnapshotVersion] = useState<string | null>(null);
 
   useEffect(() => {
     setSearchKeyword('');
@@ -434,6 +438,7 @@ export const AdminExpertCertificationManagement: React.FC<
   const handleOpenModal = (rec: ExpertCertApplicationRecord, mode: 'detail' | 'review') => {
     setInspectingRecord(rec);
     setModalMode(mode);
+    setSelectedSnapshotVersion(null);
     setPreviewModalState(null);
     setReviewOpinion(rec.reviewComment || '');
     setOpinionError(null);
@@ -511,10 +516,44 @@ export const AdminExpertCertificationManagement: React.FC<
   const applyApproveRecord = (target: ExpertCertApplicationRecord, opinionText?: string) => {
     const nowTime = formatLocalTimestamp();
     const hasPendingChange = Boolean(target.pendingChangeData);
+    const comment =
+      (opinionText || '').trim() ||
+      (hasPendingChange ? '资料变更核验通过并正式生效' : '资质核验通过，纳入评审专家库');
+    const prevSnapshots = resolveExpertProfileSnapshots(target);
+    const prevAudits = resolveExpertAuditRecords(target);
 
     let updatedRecord: ExpertCertApplicationRecord;
     if (hasPendingChange && target.pendingChangeData) {
       const nextData = target.pendingChangeData;
+      const pendingSnap = prevSnapshots.find((s) => s.status === 'pending_review');
+      const targetVerCode = pendingSnap?.versionCode || `V${prevSnapshots.length + 1}.0`;
+      const nextSnapshots = prevSnapshots.map((s) => {
+        if (s.status === 'active') {
+          return { ...s, status: 'history' as const };
+        }
+        if (s.status === 'pending_review') {
+          return {
+            ...s,
+            status: 'active' as const,
+            reviewedAt: nowTime,
+            reviewer: reviewerName,
+            reviewComment: comment,
+          };
+        }
+        return s;
+      });
+      const nextAudits = [
+        ...prevAudits,
+        {
+          id: `${target.id}-aud-app-${Date.now()}`,
+          time: nowTime,
+          operator: reviewerName,
+          action: '资料变更审核通过',
+          result: 'approved' as const,
+          comment,
+          versionCode: targetVerCode,
+        },
+      ];
       updatedRecord = {
         ...target,
         status: 'approved',
@@ -531,16 +570,43 @@ export const AdminExpertCertificationManagement: React.FC<
         pendingChangeData: undefined,
         reviewedAt: nowTime,
         reviewer: reviewerName,
-        reviewComment: (opinionText || '').trim() || '资质核验通过并正式生效',
+        reviewComment: comment,
+        profileSnapshots: nextSnapshots,
+        auditRecords: nextAudits,
       };
     } else {
+      const nextSnapshots = prevSnapshots.map((s, idx) =>
+        idx === prevSnapshots.length - 1
+          ? {
+              ...s,
+              status: 'active' as const,
+              reviewedAt: nowTime,
+              reviewer: reviewerName,
+              reviewComment: comment,
+            }
+          : s
+      );
+      const nextAudits = [
+        ...prevAudits,
+        {
+          id: `${target.id}-aud-app-${Date.now()}`,
+          time: nowTime,
+          operator: reviewerName,
+          action: '专家认证审核通过',
+          result: 'approved' as const,
+          comment,
+          versionCode: nextSnapshots[nextSnapshots.length - 1]?.versionCode || 'V1.0',
+        },
+      ];
       updatedRecord = {
         ...target,
         status: 'approved',
         usageStatus: target.usageStatus || 'active',
         reviewedAt: nowTime,
         reviewer: reviewerName,
-        reviewComment: (opinionText || '').trim() || '资质核验通过，纳入评审专家库',
+        reviewComment: comment,
+        profileSnapshots: nextSnapshots,
+        auditRecords: nextAudits,
       };
     }
 
@@ -570,6 +636,33 @@ export const AdminExpertCertificationManagement: React.FC<
     const nowTime = formatLocalTimestamp();
     const reason = reasonText.trim();
     const hasPendingChange = Boolean(target.pendingChangeData);
+    const prevSnapshots = resolveExpertProfileSnapshots(target);
+    const prevAudits = resolveExpertAuditRecords(target);
+    const pendingSnap = prevSnapshots.find((s) => s.status === 'pending_review');
+    const targetVerCode = pendingSnap?.versionCode || prevSnapshots[prevSnapshots.length - 1]?.versionCode || 'V1.0';
+    const nextSnapshots = prevSnapshots.map((s) =>
+      s.status === 'pending_review' || (!hasPendingChange && s.versionCode === targetVerCode)
+        ? {
+            ...s,
+            status: 'rejected' as const,
+            reviewedAt: nowTime,
+            reviewer: reviewerName,
+            reviewComment: reason,
+          }
+        : s
+    );
+    const nextAudits = [
+      ...prevAudits,
+      {
+        id: `${target.id}-aud-rej-${Date.now()}`,
+        time: nowTime,
+        operator: reviewerName,
+        action: hasPendingChange ? '资料变更审核驳回' : '专家认证审核驳回',
+        result: 'rejected' as const,
+        comment: reason,
+        versionCode: targetVerCode,
+      },
+    ];
 
     const updatedRecord: ExpertCertApplicationRecord = hasPendingChange
       ? {
@@ -579,6 +672,8 @@ export const AdminExpertCertificationManagement: React.FC<
           reviewedAt: nowTime,
           reviewer: reviewerName,
           reviewComment: `资料变更已驳回：${reason}`,
+          profileSnapshots: nextSnapshots,
+          auditRecords: nextAudits,
         }
       : {
           ...target,
@@ -587,6 +682,8 @@ export const AdminExpertCertificationManagement: React.FC<
           reviewedAt: nowTime,
           reviewer: reviewerName,
           reviewComment: reason,
+          profileSnapshots: nextSnapshots,
+          auditRecords: nextAudits,
         };
 
     onChangeRecords((prev) =>
@@ -1768,6 +1865,11 @@ export const AdminExpertCertificationManagement: React.FC<
                       <td className="py-3 px-3 whitespace-nowrap">
                         <div className="font-bold text-slate-900 inline-flex items-center gap-1.5 whitespace-nowrap">
                           <span>{rec.realName || '-'}</span>
+                          {rec.status === 'pending' && Boolean(rec.pendingChangeData) && (
+                            <span className="px-1.5 py-0.5 rounded bg-orange-50 text-orange-700 border border-orange-200 text-[10px] font-bold">
+                              变更待审
+                            </span>
+                          )}
                         </div>
                         <div
                           className="text-[11px] text-slate-400 mt-0.5 truncate max-w-[160px]"
@@ -1775,6 +1877,31 @@ export const AdminExpertCertificationManagement: React.FC<
                         >
                           {rec.position}
                         </div>
+                        {(() => {
+                          const rowTasks = resolveActiveTasksForExpert(rec);
+                          if (rowTasks.length === 0) return null;
+                          const totalRemaining = rowTasks.reduce(
+                            (sum, t) => sum + (t.remainingCount || 0),
+                            0
+                          );
+                          const tip = rowTasks
+                            .map(
+                              (t) =>
+                                `${t.competitionName}（${t.reviewRound}）剩余 ${t.remainingCount} 份，截止 ${t.deadline}`
+                            )
+                            .join('；');
+                          return (
+                            <div
+                              title={tip}
+                              className="mt-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-red-50 border border-red-200 text-red-700 text-[10px] font-bold"
+                            >
+                              <AlertTriangle className="w-3 h-3 shrink-0" />
+                              <span>
+                                未结束评审 {rowTasks.length} 项（待评 {totalRemaining} 份）
+                              </span>
+                            </div>
+                          );
+                        })()}
                       </td>
                       <td className="py-3 px-3 font-mono text-slate-700 whitespace-nowrap">
                         {rec.phone || '-'}
@@ -2257,7 +2384,7 @@ export const AdminExpertCertificationManagement: React.FC<
                     }`}
                   >
                     <div className="font-bold">
-                      审核记录：{inspectingRecord.reviewer || '—'} ·{' '}
+                      最新审核结论：{inspectingRecord.reviewer || '—'} ·{' '}
                       {inspectingRecord.reviewedAt || '—'}
                     </div>
                     {inspectingRecord.reviewComment && (
@@ -2265,6 +2392,155 @@ export const AdminExpertCertificationManagement: React.FC<
                     )}
                   </div>
                 )}
+
+                {/* 专家资料版本快照（查看原已入库版本与变更待审/历史归档版本） */}
+                {(() => {
+                  const snapshots = resolveExpertProfileSnapshots(inspectingRecord);
+                  const activeSnap =
+                    snapshots.find((s) => s.versionCode === selectedSnapshotVersion) ||
+                    snapshots[snapshots.length - 1];
+                  if (!activeSnap) return null;
+                  const statusBadgeMap: Record<string, { label: string; cls: string }> = {
+                    active: { label: '当前生效', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
+                    pending_review: { label: '变更待审', cls: 'bg-orange-50 text-orange-700 border-orange-200' },
+                    history: { label: '历史归档', cls: 'bg-slate-100 text-slate-600 border-slate-200' },
+                    rejected: { label: '已驳回', cls: 'bg-red-50 text-red-700 border-red-200' },
+                  };
+                  return (
+                    <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+                      <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-extrabold text-slate-800 inline-flex items-center gap-1.5">
+                          <span className="w-1.5 h-4 rounded-full bg-indigo-500" />
+                          <span>专家资料版本快照（共 {snapshots.length} 个版本）</span>
+                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {snapshots.map((snap) => {
+                            const badge = statusBadgeMap[snap.status] || statusBadgeMap.history;
+                            const isSelected = activeSnap.versionCode === snap.versionCode;
+                            return (
+                              <button
+                                key={snap.id}
+                                type="button"
+                                onClick={() => setSelectedSnapshotVersion(snap.versionCode)}
+                                className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                                  isSelected
+                                    ? 'bg-[#0284C7] text-white border-[#0284C7]'
+                                    : 'bg-white text-slate-700 border-slate-200 hover:bg-sky-50'
+                                }`}
+                              >
+                                <span className="font-mono-num">{snap.versionCode}</span>
+                                <span
+                                  className={`px-1 rounded text-[10px] border ${
+                                    isSelected
+                                      ? 'bg-white/20 text-white border-white/30'
+                                      : badge.cls
+                                  }`}
+                                >
+                                  {badge.label}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                      <div className="p-4 space-y-3 text-xs">
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500">
+                          <span>
+                            版本提交时间：<strong className="font-mono text-slate-700">{activeSnap.submittedAt}</strong>
+                          </span>
+                          {activeSnap.reviewedAt && (
+                            <span>
+                              审核时间：<strong className="font-mono text-slate-700">{activeSnap.reviewedAt}</strong>
+                            </span>
+                          )}
+                          {activeSnap.reviewer && (
+                            <span>
+                              审核人：<strong className="text-slate-700">{activeSnap.reviewer}</strong>
+                            </span>
+                          )}
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-lg bg-slate-50 border border-slate-200/80">
+                          <div>
+                            <span className="text-slate-400">所属院校：</span>
+                            <span className="font-bold text-slate-800">{activeSnap.data.schoolOption || '—'}</span>
+                          </div>
+                          <div>
+                            <span className="text-slate-400">所在单位：</span>
+                            <span className="font-bold text-slate-800">{activeSnap.data.organization || '—'}</span>
+                          </div>
+                          <div>
+                            <span className="text-slate-400">职位：</span>
+                            <span className="font-semibold text-slate-800">{activeSnap.data.position || '—'}</span>
+                          </div>
+                          <div>
+                            <span className="text-slate-400">专业领域：</span>
+                            <span className="font-bold text-[#0284C7]">{activeSnap.data.specialty || '—'}</span>
+                          </div>
+                          <div className="sm:col-span-2 text-slate-700 leading-relaxed">
+                            <span className="text-slate-400">专家简介：</span>
+                            {activeSnap.data.bio || '—'}
+                          </div>
+                          <div className="sm:col-span-2 text-[11px] text-slate-500">
+                            该版本证明材料：共 <strong className="font-mono-num text-slate-800">{activeSnap.data.attachments.length}</strong> 份
+                            {activeSnap.data.attachments.length > 0 && (
+                              <span>（{activeSnap.data.attachments.map((a) => a.name).join('、')}）</span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                {/* 审核记录时间线（申请 / 变更 / 通过 / 驳回全流程留痕） */}
+                {(() => {
+                  const audits = [...resolveExpertAuditRecords(inspectingRecord)].reverse();
+                  const resultMap: Record<string, { label: string; cls: string }> = {
+                    approved: { label: '审核通过', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
+                    rejected: { label: '审核驳回', cls: 'bg-red-50 text-red-700 border-red-200' },
+                    submitted: { label: '提交申请', cls: 'bg-sky-50 text-[#0369A1] border-sky-200' },
+                    updated: { label: '资料更新', cls: 'bg-amber-50 text-amber-800 border-amber-200' },
+                  };
+                  return (
+                    <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+                      <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 text-xs font-extrabold text-slate-800 inline-flex items-center gap-1.5 w-full">
+                        <History className="w-4 h-4 text-[#0284C7]" />
+                        <span>审核记录（共 {audits.length} 条）</span>
+                      </div>
+                      <div className="divide-y divide-slate-100 text-xs">
+                        {audits.map((item) => {
+                          const rMeta = resultMap[item.result] || resultMap.submitted;
+                          return (
+                            <div key={item.id} className="px-4 py-3 space-y-1">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  {item.versionCode && (
+                                    <span className="px-1.5 py-0.5 rounded bg-slate-800 text-white font-mono-num text-[10px] font-bold">
+                                      {item.versionCode}
+                                    </span>
+                                  )}
+                                  <span className="font-bold text-slate-900">{item.action}</span>
+                                  <span className={`px-1.5 py-0.5 rounded border text-[10px] font-bold ${rMeta.cls}`}>
+                                    {rMeta.label}
+                                  </span>
+                                  <span className="text-[11px] text-slate-500">
+                                    操作人：<strong className="text-slate-700">{item.operator}</strong>
+                                  </span>
+                                </div>
+                                <span className="font-mono text-[11px] text-slate-400">{item.time}</span>
+                              </div>
+                              {item.comment && (
+                                <div className="text-[11px] text-slate-600 leading-relaxed pl-0.5">
+                                  {item.comment}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
             </div>
 

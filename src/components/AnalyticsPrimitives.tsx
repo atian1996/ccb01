@@ -413,6 +413,144 @@ export const SearchableMultiSelect: React.FC<{
 };
 
 // ============================================================================
+// 2b. 通用带搜索的单选下拉器（用于所属院校筛选）
+// ============================================================================
+
+export const SearchableSingleSelect: React.FC<{
+  options: string[];
+  value: string;
+  onChange: (next: string) => void;
+  allLabel?: string;
+  searchPlaceholder?: string;
+}> = ({
+  options,
+  value,
+  onChange,
+  allLabel = '全部院校',
+  searchPlaceholder = '输入院校名称关键字...',
+}) => {
+  const [open, setOpen] = useState(false);
+  const [kw, setKw] = useState('');
+  const ref = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const onDocClick = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, []);
+
+  const filtered = options.filter(
+    (opt) => !kw.trim() || opt.toLowerCase().includes(kw.trim().toLowerCase())
+  );
+
+  return (
+    <div ref={ref} className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="w-full px-3 py-2 text-xs bg-slate-50 hover:bg-white border border-slate-200 rounded-lg text-left flex items-center justify-between gap-2 focus:border-[#0284C7] focus:outline-none cursor-pointer"
+      >
+        <span className={`truncate font-semibold ${value ? 'text-slate-800' : 'text-slate-700'}`}>
+          {value || allLabel}
+        </span>
+        <span className="inline-flex items-center gap-1 shrink-0">
+          {value && (
+            <span
+              onClick={(e) => {
+                e.stopPropagation();
+                onChange('');
+              }}
+              className="p-0.5 rounded hover:bg-slate-200 text-slate-400 hover:text-slate-700"
+              title="清空并恢复全部"
+            >
+              <X className="w-3 h-3" />
+            </span>
+          )}
+          <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+        </span>
+      </button>
+
+      {open && (
+        <div className="absolute left-0 mt-1.5 w-[min(90vw,320px)] bg-white border border-slate-200 rounded-xl shadow-lg z-40 overflow-hidden">
+          <div className="p-2 border-b border-slate-100 bg-slate-50/70">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={kw}
+                onChange={(e) => setKw(e.target.value)}
+                placeholder={searchPlaceholder}
+                className="w-full pl-8 pr-7 py-1.5 text-xs bg-white border border-slate-200 rounded-lg focus:border-[#0284C7] focus:outline-none"
+                autoFocus
+              />
+              {kw && (
+                <button
+                  type="button"
+                  onClick={() => setKw('')}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="max-h-56 overflow-y-auto p-1.5 space-y-0.5">
+            <button
+              type="button"
+              onClick={() => {
+                onChange('');
+                setKw('');
+                setOpen(false);
+              }}
+              className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs cursor-pointer flex items-center justify-between ${
+                !value
+                  ? 'bg-sky-50 text-[#0369A1] font-bold'
+                  : 'hover:bg-slate-50 text-slate-700'
+              }`}
+            >
+              <span>{allLabel}</span>
+              <span className="text-[10px] text-slate-400 font-mono-num">{options.length} 所</span>
+            </button>
+            {filtered.length === 0 ? (
+              <div className="py-5 text-center text-xs text-slate-400">
+                无匹配院校
+              </div>
+            ) : (
+              filtered.map((opt) => {
+                const selected = value === opt;
+                return (
+                  <button
+                    key={opt}
+                    type="button"
+                    onClick={() => {
+                      onChange(opt);
+                      setKw('');
+                      setOpen(false);
+                    }}
+                    className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs cursor-pointer truncate ${
+                      selected
+                        ? 'bg-sky-50 text-[#0369A1] font-bold'
+                        : 'hover:bg-slate-50 text-slate-700'
+                    }`}
+                  >
+                    {opt}
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+// ============================================================================
 // 3. 所属高校带搜索下拉 / 模糊输入组合框
 // ============================================================================
 

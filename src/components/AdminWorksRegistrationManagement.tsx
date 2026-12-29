@@ -36,10 +36,7 @@ import {
   GripVertical,
   UserMinus,
   ExternalLink,
-  ZoomIn,
-  ZoomOut,
   RotateCcw,
-  Image as ImageIcon,
   CalendarClock,
   FileCheck2,
   BarChart3,
@@ -50,6 +47,7 @@ import {
   type CompetitionCatalogItem,
   type DivisionRecord,
 } from '../data/competitionData';
+import { WorksVersionHistoryView } from './WorksVersionHistoryView';
 import {
   INITIAL_INSTITUTIONS,
   type InstitutionRecord,
@@ -100,6 +98,10 @@ import {
   isBeforeFinalistModifyDeadline,
   createWorksSubmissionVersionRecord,
   getLatestWorksVersion,
+  getWorksWorkCode,
+  loadWorksAssignLogs,
+  saveWorksAssignLogs,
+  type WorksAssignOperationLog,
   type ConfigurableWorksAttachmentSlot,
   type WorksAttachmentConfig,
   type WorksDirectionKeywordTuple,
@@ -127,6 +129,7 @@ import {
   resolveAttachmentExt,
   type PreviewableAttachmentMeta,
 } from '../utils/attachmentPreview';
+import { WorksAdminAttachmentPreviewModal } from './WorksPreviewWatermark';
 import { RegistrationStatsPage } from './RegistrationStatsPage';
 
 interface AdminWorksRegistrationManagementProps {
@@ -139,6 +142,7 @@ interface AdminWorksRegistrationManagementProps {
   onUpdatePromotionBatches: (next: WorksSchoolPromotionBatch[]) => void;
   adminRole: BackendAdminRoleType;
   adminName: string;
+  adminUsername?: string;
   adminInstitutionName: string;
   expertCertRecords?: ExpertCertApplicationRecord[];
   platformUsers?: PlatformDirectoryUser[];
@@ -167,6 +171,7 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
   onUpdatePromotionBatches,
   adminRole,
   adminName,
+  adminUsername,
   adminInstitutionName,
   expertCertRecords = INITIAL_EXPERT_CERT_RECORDS,
   platformUsers = PLATFORM_DIRECTORY_USERS,
@@ -177,6 +182,17 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
   onEnqueueReviewAssignEmails,
   onToast,
 }) => {
+  const effectiveAdminAccount = useMemo(() => {
+    if (adminUsername && adminUsername.trim()) return adminUsername.trim();
+    const matched = platformUsers.find(
+      (u) => !u.isDeleted && (u.realName === adminName || u.name === adminName)
+    );
+    if (matched?.username) return matched.username;
+    if (adminRole === 'school_admin') return 'school_admin';
+    if (adminRole === 'secretariat_admin') return 'secretariat_admin';
+    return 'admin';
+  }, [adminUsername, platformUsers, adminName, adminRole]);
+
   const notify = (msg: string) => {
     if (onToast) onToast(msg);
   };
@@ -293,6 +309,23 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
 
   // 统一【分配评审专家】居中大弹窗 & 【作品评审分配详情】弹窗
   const [assignDrawerStage, setAssignDrawerStage] = useState<'school' | 'prelim' | null>(null);
+  const [assignOperationLogs, setAssignOperationLogs] = useState<WorksAssignOperationLog[]>(() =>
+    loadWorksAssignLogs()
+  );
+  const appendAssignOperationLog = (
+    entry: Omit<WorksAssignOperationLog, 'id' | 'operatedAt'>
+  ) => {
+    const newLog: WorksAssignOperationLog = {
+      ...entry,
+      id: `wassign-log-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      operatedAt: getWorksCurrentDateTimeString(),
+    };
+    setAssignOperationLogs((prev) => {
+      const next = [newLog, ...prev];
+      saveWorksAssignLogs(next);
+      return next;
+    });
+  };
   const [detailModalState, setDetailModalState] = useState<{
     teamId: string;
     stage: 'school' | 'prelim';
@@ -344,11 +377,10 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
   } | null>(null);
   const promoFileInputRef = useRef<HTMLInputElement | null>(null);
   const [previewModalState, setPreviewModalState] = useState<{
-    kind: 'image' | 'video';
+    kind: 'image' | 'video' | 'document';
     mediaUrl?: string;
     meta: PreviewableAttachmentMeta;
   } | null>(null);
-  const [previewZoom, setPreviewZoom] = useState<75 | 100 | 125 | 150>(100);
 
   // 秘书处 Tab 3：晋级名单复核（对齐防护赛统一审核弹窗，支持多高校批量审核）
   const [selectedTab3BatchIds, setSelectedTab3BatchIds] = useState<string[]>([]);
@@ -1077,11 +1109,10 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
     });
   };
 
-  // 统一附件预览入口：图片弹窗预览 / PDF与文档新窗口预览 / 视频弹窗预览
+  // 统一附件预览入口：图片弹窗预览（作品附件带水印） / PDF与文档弹窗分页水印预览（证明材料走新窗口） / 视频弹窗预览
   const handlePreviewAttachment = (meta: PreviewableAttachmentMeta) => {
     const category = getAttachmentPreviewCategory(meta.name, meta.ext);
     if (category === 'image') {
-      setPreviewZoom(100);
       setPreviewModalState({
         kind: 'image',
         mediaUrl: meta.fileUrl || buildMockPreviewImageDataUrl(meta),
@@ -1090,6 +1121,14 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
       return;
     }
     if (category === 'document') {
+      if (meta.kind === 'work_attachment') {
+        setPreviewModalState({
+          kind: 'document',
+          mediaUrl: meta.fileUrl,
+          meta,
+        });
+        return;
+      }
       openDocumentPreviewInNewWindow(meta);
       notify(`已在新窗口打开预览：${meta.name}`);
       return;
@@ -1846,6 +1885,8 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
     deadline?: string;
     avoidSameSchool: boolean;
     expertsPerWork: number;
+    dryRunRuleVersion?: string;
+    dryRunRosterVersion?: string;
   }) => {
     if (!assignDrawerStage || !activeConfig) return;
     const stage = assignDrawerStage;
@@ -1968,6 +2009,23 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
       detail: `赛事：${activeCompetition?.title || activeConfig.eventId}｜作品数：${assignedTeamCount}｜每作品目标专家数：${payload.expertsPerWork}｜同校回避：${payload.avoidSameSchool ? '开启' : '关闭'}｜截止时间：${payload.deadline || '不限时'}｜新通知专家数：${notifiedExpertNames.size}`,
     });
 
+    // 同步记录简洁的分配操作记录（校内选拔按高校归档，初赛选拔按赛事汇总）
+    const schoolCountInBatch = new Set(
+      assignDrawerTargetTeams
+        .filter((t) => Boolean(payload.assignmentsByTeamId[t.id]))
+        .map((t) => t.university)
+    ).size;
+    appendAssignOperationLog({
+      eventId: activeConfig.eventId,
+      stage,
+      university: stage === 'school' ? targetSchoolName || adminInstitutionName : '全部高校',
+      operator: adminName,
+      action: '批量分配发布',
+      summary: `${
+        payload.dryRunRuleVersion ? `试算核验通过(${payload.dryRunRuleVersion}/${payload.dryRunRosterVersion})后发布：` : ''
+      }${stage === 'prelim' ? `覆盖 ${schoolCountInBatch} 所高校 ` : ''}涉及 ${assignedTeamCount} 件作品，每件 ${payload.expertsPerWork} 位专家，新增通知 ${notifiedExpertNames.size} 位专家。`,
+    });
+
     notify(
       `${stageLabel}分配已发布并通知专家（涉及 ${assignedTeamCount} 件作品，已推送站内通知“您有新的作品评审任务，请及时处理”）！`
     );
@@ -2001,6 +2059,22 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
           : { ...t, prelimAssignedExperts: nextRecords };
       })
     );
+    const targetTeam = worksTeams.find((t) => t.id === teamId);
+    if (targetTeam) {
+      const actionType: WorksAssignOperationLog['action'] = toastMessage.includes('更换')
+        ? '更换专家'
+        : toastMessage.includes('作废') || toastMessage.includes('移除')
+        ? '作废/移除专家'
+        : '单件调整/增派';
+      appendAssignOperationLog({
+        eventId: targetTeam.competitionId || activeConfig?.eventId || '',
+        stage,
+        university: targetTeam.university,
+        operator: adminName,
+        action: actionType,
+        summary: `队伍「${targetTeam.teamName}」${toastMessage}`,
+      });
+    }
     notify(toastMessage);
   };
 
@@ -3612,159 +3686,17 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
 
     const renderAttachmentPreviewModal = () => {
       if (!previewModalState) return null;
-      const { kind, mediaUrl, meta } = previewModalState;
-      const extUpper = (resolveAttachmentExt(meta.name, meta.ext) || 'FILE').toUpperCase();
-      const imageSizeClass =
-        previewZoom === 75
-          ? 'max-w-[70%] max-h-[54vh]'
-          : previewZoom === 125
-          ? 'w-[115%] max-w-none max-h-none'
-          : previewZoom === 150
-          ? 'w-[140%] max-w-none max-h-none'
-          : 'max-w-full max-h-[70vh]';
-
       return (
-        <div
-          onClick={() => setPreviewModalState(null)}
-          className="fixed inset-0 z-[80] bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-2xl border border-slate-200 max-w-4xl w-full max-h-[92vh] flex flex-col overflow-hidden shadow-2xl"
-          >
-            <div className="px-5 py-3.5 bg-slate-900 text-white flex flex-wrap items-center justify-between gap-3 shrink-0">
-              <div className="flex items-center gap-2.5 min-w-0">
-                {kind === 'image' ? (
-                  <ImageIcon className="w-4 h-4 text-sky-400 shrink-0" />
-                ) : (
-                  <Video className="w-4 h-4 text-sky-400 shrink-0" />
-                )}
-                <span className="px-2 py-0.5 rounded bg-[#0284C7] text-[10px] font-extrabold tracking-wide shrink-0">
-                  {extUpper}
-                </span>
-                <span className="text-xs sm:text-sm font-bold truncate">{meta.name}</span>
-                {meta.sizeLabel && (
-                  <span className="text-[11px] text-slate-400 font-mono-num shrink-0">
-                    ({meta.sizeLabel})
-                  </span>
-                )}
-              </div>
-
-              <div className="flex items-center gap-2 shrink-0">
-                {kind === 'image' && (
-                  <div className="inline-flex items-center gap-1 bg-slate-800 rounded-lg p-1 border border-slate-700">
-                    <button
-                      type="button"
-                      disabled={previewZoom <= 75}
-                      onClick={() =>
-                        setPreviewZoom((z) =>
-                          z === 150 ? 125 : z === 125 ? 100 : 75
-                        )
-                      }
-                      className="p-1 rounded hover:bg-slate-700 disabled:opacity-35 text-slate-200 cursor-pointer"
-                      title="缩小"
-                    >
-                      <ZoomOut className="w-3.5 h-3.5" />
-                    </button>
-                    <span className="px-1.5 text-[11px] font-mono-num font-bold text-slate-200">
-                      {previewZoom}%
-                    </span>
-                    <button
-                      type="button"
-                      disabled={previewZoom >= 150}
-                      onClick={() =>
-                        setPreviewZoom((z) =>
-                          z === 75 ? 100 : z === 100 ? 125 : 150
-                        )
-                      }
-                      className="p-1 rounded hover:bg-slate-700 disabled:opacity-35 text-slate-200 cursor-pointer"
-                      title="放大"
-                    >
-                      <ZoomIn className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setPreviewZoom(100)}
-                      className="p-1 rounded hover:bg-slate-700 text-slate-200 cursor-pointer"
-                      title="重置比例"
-                    >
-                      <RotateCcw className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => handleDownloadPreviewMeta(meta)}
-                  className="px-3 py-1.5 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>下载</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPreviewModalState(null)}
-                  className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-
-            <div className="flex-1 overflow-auto bg-slate-100 p-4 sm:p-6 flex items-center justify-center min-h-[340px]">
-              {kind === 'image' ? (
-                <img
-                  src={mediaUrl}
-                  alt={meta.name}
-                  className={`${imageSizeClass} object-contain rounded-xl shadow-lg bg-white border border-slate-200 transition-all`}
-                />
-              ) : mediaUrl ? (
-                <video
-                  src={mediaUrl}
-                  controls
-                  autoPlay
-                  className="w-full max-h-[68vh] rounded-xl bg-black shadow-lg"
-                />
-              ) : (
-                <div className="w-full max-w-2xl rounded-2xl bg-slate-900 text-white p-8 text-center space-y-4 border border-slate-700 shadow-xl">
-                  <div className="w-14 h-14 rounded-full bg-sky-500/20 border border-sky-400/40 flex items-center justify-center mx-auto">
-                    <Video className="w-7 h-7 text-sky-400" />
-                  </div>
-                  <div className="space-y-1">
-                    <div className="text-sm font-extrabold">{meta.name}</div>
-                    <div className="text-xs text-slate-400">
-                      {meta.teamName ? `${meta.teamName} · ` : ''}
-                      {meta.workTitle || '作品演示视频'}
-                    </div>
-                  </div>
-                  <p className="text-xs text-slate-300 leading-relaxed max-w-lg mx-auto">
-                    当前为平台示例视频条目，完整实机演示视频包（{meta.sizeLabel || '—'}）支持点击下方按钮下载查看；管理员在编辑弹窗中上传本地视频文件后即可在此直接播放。
-                  </p>
-                  <div className="pt-2">
-                    <button
-                      type="button"
-                      onClick={() => handleDownloadPreviewMeta(meta)}
-                      className="px-4 py-2 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <Download className="w-3.5 h-3.5" />
-                      <span>下载演示视频</span>
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 shrink-0">
-              <span>
-                {meta.university ? `所属院校：${meta.university} · ` : ''}
-                {meta.teamName ? `队伍：${meta.teamName}` : '附件预览弹窗'}
-              </span>
-              <span className="font-mono-num">
-                {meta.uploadedAt ? `上传时间：${meta.uploadedAt}` : '支持点击空白处或右上角关闭'}
-              </span>
-            </div>
-          </div>
-        </div>
+        <WorksAdminAttachmentPreviewModal
+          kind={previewModalState.kind}
+          mediaUrl={previewModalState.mediaUrl}
+          meta={previewModalState.meta}
+          userAccount={effectiveAdminAccount}
+          userName={adminName}
+          stageLabel="作品报名管理"
+          onClose={() => setPreviewModalState(null)}
+          onDownload={handleDownloadPreviewMeta}
+        />
       );
     };
 
@@ -3796,78 +3728,11 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
             </div>
 
             <div className="p-6 space-y-4 overflow-y-auto flex-1 text-xs">
-              {orderedVersions.length === 0 ? (
-                <div className="py-10 text-center rounded-xl bg-slate-50 border border-dashed border-slate-200 text-slate-400">
-                  该队伍尚未正式提交作品审核，暂未生成提交编号与版本记录。
-                </div>
-              ) : (
-                <div className="space-y-3">
-                  {orderedVersions.map((ver, idx) => {
-                    const isLatest = idx === 0;
-                    return (
-                      <div
-                        key={`${ver.version}-${ver.submittedAt}`}
-                        className={`p-4 rounded-xl border space-y-2.5 ${
-                          isLatest
-                            ? 'bg-sky-50/60 border-sky-200'
-                            : 'bg-slate-50/70 border-slate-200'
-                        }`}
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="px-2 py-0.5 rounded bg-[#0284C7] text-white font-mono-num font-extrabold text-[11px]">
-                              {ver.version}
-                            </span>
-                            {isLatest && (
-                              <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold text-[10px]">
-                                最新版本
-                              </span>
-                            )}
-                            <span className="px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-700 font-bold text-[11px]">
-                              {ver.actionLabel || '作品提交'}
-                            </span>
-                            {ver.operatorName && (
-                              <span className="text-slate-500">
-                                操作人：<strong className="text-slate-800">{ver.operatorName}</strong>
-                              </span>
-                            )}
-                          </div>
-                          <span className="font-mono-num text-slate-500">{ver.submittedAt}</span>
-                        </div>
-
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 p-2.5 rounded-lg bg-white border border-slate-200/80">
-                          <div>
-                            <span className="text-slate-400">作品提交编号：</span>
-                            <strong className="font-mono-num text-slate-900">
-                              {ver.submissionCode || '—'}
-                            </strong>
-                          </div>
-                          <div>
-                            <span className="text-slate-400">电子回执编号：</span>
-                            <strong className="font-mono-num text-[#0369A1]">
-                              {ver.receiptNo || '—'}
-                            </strong>
-                          </div>
-                        </div>
-
-                        {ver.workTitle && (
-                          <div className="text-slate-700">
-                            <span className="text-slate-500 font-semibold">作品名称：</span>
-                            <strong className="text-slate-900">{ver.workTitle}</strong>
-                          </div>
-                        )}
-
-                        <div className="text-[11px] text-slate-500">
-                          附件（{ver.fileCount} 份）
-                          {ver.attachmentNames && ver.attachmentNames.length > 0 && (
-                            <span>：{ver.attachmentNames.join('、')}</span>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
+              <WorksVersionHistoryView
+                versions={liveTeam.versions || []}
+                fallbackRejectReason={liveTeam.rejectReason || liveTeam.secretariatRejectReason}
+                emptyText="该队伍尚未正式提交作品审核，暂未生成提交编号与版本记录。"
+              />
             </div>
 
             <div className="px-6 py-3.5 bg-slate-50 border-t border-slate-200 flex justify-end shrink-0">
@@ -4260,7 +4125,7 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                           {files.map((f) => {
                             const previewCategory = getAttachmentPreviewCategory(f.name, f.ext);
                             const canPreview = previewCategory !== 'unsupported';
-                            const isDocNewWin = previewCategory === 'document';
+                            const latestVerForPreview = getLatestWorksVersion(activeViewingWorkTeam);
                             const previewMeta: PreviewableAttachmentMeta = {
                               name: f.name,
                               ext: f.ext,
@@ -4275,6 +4140,8 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                               workInnovation: activeViewingWorkTeam.workInnovation,
                               propositionDirection: activeViewingWorkTeam.propositionDirection,
                               kind: 'work_attachment',
+                              workCode: getWorksWorkCode(activeViewingWorkTeam),
+                              workVersion: latestVerForPreview?.version || 'V1.0',
                             };
                             return (
                               <div
@@ -4285,7 +4152,7 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                                   <button
                                     type="button"
                                     onClick={() => handlePreviewAttachment(previewMeta)}
-                                    title={isDocNewWin ? '点击在新窗口预览文档' : '点击打开弹窗预览'}
+                                    title="点击打开受控水印在线预览"
                                     className="font-semibold text-slate-800 hover:text-[#0284C7] hover:underline truncate text-left cursor-pointer"
                                   >
                                     {f.name}
@@ -4303,14 +4170,10 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                                     <button
                                       type="button"
                                       onClick={() => handlePreviewAttachment(previewMeta)}
-                                      title={isDocNewWin ? '新窗口打开预览' : '打开弹窗预览'}
+                                      title="打开受控水印在线预览"
                                       className="px-2 py-0.5 rounded bg-slate-100 hover:bg-[#0284C7] text-slate-700 hover:text-white border border-slate-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors"
                                     >
-                                      {isDocNewWin ? (
-                                        <ExternalLink className="w-3 h-3" />
-                                      ) : (
-                                        <Eye className="w-3 h-3" />
-                                      )}
+                                      <Eye className="w-3 h-3" />
                                       <span>预览</span>
                                     </button>
                                   )}
@@ -4382,44 +4245,13 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                       <div className="text-slate-500">尚未正式提交审核，暂无版本记录。</div>
                     )}
                     {activeViewingWorkTeam.versions.length > 0 && (
-                      <div className="space-y-1.5">
-                        {[...activeViewingWorkTeam.versions].reverse().map((ver, idx) => (
-                          <div
-                            key={`${ver.version}-${ver.submittedAt}`}
-                            className="px-3 py-2 rounded-lg bg-white border border-slate-200 flex flex-wrap items-center justify-between gap-2"
-                          >
-                            <div className="flex flex-wrap items-center gap-2 min-w-0">
-                              <span className="px-1.5 py-0.5 rounded bg-sky-50 text-[#0284C7] font-mono-num font-extrabold">
-                                {ver.version}
-                              </span>
-                              {idx === 0 && (
-                                <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">
-                                  最新
-                                </span>
-                              )}
-                              <span className="font-bold text-slate-700">
-                                {ver.actionLabel || '作品提交'}
-                              </span>
-                              {ver.submissionCode && (
-                                <span className="font-mono-num text-slate-500">
-                                  [{ver.submissionCode}]
-                                </span>
-                              )}
-                              {ver.workTitle && (
-                                <span className="text-slate-700 font-medium truncate">
-                                  《{ver.workTitle}》
-                                </span>
-                              )}
-                              <span className="text-slate-500">
-                                附件 {ver.fileCount} 份
-                              </span>
-                            </div>
-                            <span className="text-slate-400 font-mono-num shrink-0">
-                              {ver.submittedAt} · 回执 {ver.receiptNo || '—'}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
+                      <WorksVersionHistoryView
+                        versions={activeViewingWorkTeam.versions}
+                        fallbackRejectReason={
+                          activeViewingWorkTeam.rejectReason ||
+                          activeViewingWorkTeam.secretariatRejectReason
+                        }
+                      />
                     )}
                   </div>
                 );
@@ -7089,7 +6921,7 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                       </div>
                     )}
                     <div className="text-[11px] text-slate-500">
-                      前台晋级决赛队伍的队长可在该截止时间前通过【我的报名 → 补充修改】重新上传或调整 4 类作品附件（作品名称、作品简介及核心创新点已锁定不可修改）；截止后将自动锁定。
+                      前台晋级决赛队伍的队长可在该截止时间前通过【我的报名 → 补充修改】修改作品名称、作品简介、核心创新点并重新上传或调整 4 类作品附件；系统将自动记录相邻版本的结构化字段变化、附件替换明细及历史驳回说明，截止后自动锁定。
                     </div>
                   </div>
                 );
@@ -8689,6 +8521,25 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
             adminRole={adminRole}
             adminName={adminName}
             adminInstitutionName={adminInstitutionName}
+            scopeUniversityLabel={
+              assignDrawerStage === 'school'
+                ? adminRole === 'school_admin'
+                  ? adminInstitutionName
+                  : selectedTab2Univ || assignDrawerTargetTeams[0]?.university || adminInstitutionName
+                : '全部高校'
+            }
+            operationLogs={assignOperationLogs.filter((log) => {
+              if (log.eventId !== activeConfig.eventId) return false;
+              if (log.stage !== assignDrawerStage) return false;
+              if (assignDrawerStage === 'school') {
+                const targetUniv =
+                  adminRole === 'school_admin'
+                    ? adminInstitutionName
+                    : selectedTab2Univ || assignDrawerTargetTeams[0]?.university || '';
+                return !targetUniv || log.university === targetUniv;
+              }
+              return true;
+            })}
             onClose={() => setAssignDrawerStage(null)}
             onCommitAssignments={handleCommitSmartAssignments}
             onAddAuditLog={onAddAuditLog}
@@ -10111,7 +9962,7 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                       {editingWorkTeam.attachments.map((att, idx) => {
                         const previewCategory = getAttachmentPreviewCategory(att.name, att.ext);
                         const canPreview = previewCategory !== 'unsupported';
-                        const isDocNewWin = previewCategory === 'document';
+                        const latestVerForEditPreview = getLatestWorksVersion(editingWorkTeam);
                         const previewMeta: PreviewableAttachmentMeta = {
                           name: att.name,
                           ext: att.ext,
@@ -10125,6 +9976,8 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                           workInnovation: editingWorkTeam.workInnovation,
                           propositionDirection: editingWorkTeam.propositionDirection,
                           kind: 'work_attachment',
+                          workCode: getWorksWorkCode(editingWorkTeam),
+                          workVersion: latestVerForEditPreview?.version || 'V1.0',
                         };
                         return (
                           <div
@@ -10155,14 +10008,10 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                                 <button
                                   type="button"
                                   onClick={() => handlePreviewAttachment(previewMeta)}
-                                  title={isDocNewWin ? '新窗口打开预览' : '打开弹窗预览'}
+                                  title="打开受控水印在线预览"
                                   className="px-2 py-0.5 rounded bg-sky-50 hover:bg-[#0284C7] text-[#0284C7] hover:text-white border border-sky-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors"
                                 >
-                                  {isDocNewWin ? (
-                                    <ExternalLink className="w-3 h-3" />
-                                  ) : (
-                                    <Eye className="w-3 h-3" />
-                                  )}
+                                  <Eye className="w-3 h-3" />
                                   <span>预览</span>
                                 </button>
                               )}

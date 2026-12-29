@@ -15,6 +15,18 @@ export interface PreviewableAttachmentMeta {
   propositionDirection?: string;
   kind?: 'work_attachment' | 'proof_document';
   extraLines?: string[];
+  workCode?: string;
+  workVersion?: string;
+}
+
+export interface DocumentWatermarkContext {
+  userAccount: string;
+  userName: string;
+  stageLabel: string;
+  workCode: string;
+  openedAt: string;
+  watermarkText: string;
+  watermarkParts?: { label: string; value: string }[];
 }
 
 const IMAGE_EXTS = new Set(['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'svg']);
@@ -171,10 +183,51 @@ export function buildMockPreviewImageDataUrl(meta: PreviewableAttachmentMeta): s
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }
 
+function buildWatermarkNoticeHtml(watermarkCtx?: DocumentWatermarkContext): string {
+  if (!watermarkCtx) return '';
+  const parts = watermarkCtx.watermarkParts || [];
+  const textHtml =
+    parts.length > 0
+      ? `已启用动态防泄密水印：${parts
+          .map((p) => `${escapeHtml(p.label)} <strong>${escapeHtml(p.value)}</strong>`)
+          .join(' · ')}`
+      : watermarkCtx.watermarkText
+      ? `已启用动态防泄密水印：<strong>${escapeHtml(watermarkCtx.watermarkText)}</strong>`
+      : '当前安全策略未勾选水印展示字段，已按策略关闭预览水印叠加';
+  return `<div class="wm-notice"><span>🛡️ ${textHtml}</span><span class="wm-hint">请勿截屏、外传评审材料</span></div>`;
+}
+
+function buildWatermarkOverlayHtml(watermarkCtx?: DocumentWatermarkContext): string {
+  if (!watermarkCtx || !watermarkCtx.watermarkText) return '';
+  const primary = escapeHtml(watermarkCtx.watermarkText);
+  const secondary = escapeHtml(`${watermarkCtx.userName} · ${watermarkCtx.stageLabel}专用预览水印`);
+  const tiles = Array.from({ length: 12 })
+    .map(
+      () =>
+        `<div class="wm-tile"><span class="wm-primary">${primary}</span><span class="wm-secondary">${secondary}</span></div>`
+    )
+    .join('');
+  return `<div class="wm-overlay" aria-hidden="true"><div class="wm-grid">${tiles}</div></div>`;
+}
+
+const WATERMARK_SHARED_CSS = `
+    .wm-notice { background: #f0f9ff; border-bottom: 1px solid #bae6fd; color: #0369a1; padding: 8px 24px; font-size: 11px; font-weight: 600; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+    .wm-notice strong { font-family: ui-monospace, monospace; }
+    .wm-hint { color: #64748b; font-weight: 500; }
+    .wm-overlay { position: fixed; inset: 0; z-index: 9999; pointer-events: none; user-select: none; overflow: hidden; }
+    .wm-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 56px 32px; width: 135%; height: 135%; margin-left: -12%; margin-top: -8%; transform: rotate(-22deg); align-items: center; justify-items: center; }
+    .wm-tile { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
+    .wm-primary { font-family: ui-monospace, monospace; font-size: 12px; font-weight: 700; color: rgba(30, 41, 59, 0.18); white-space: nowrap; letter-spacing: 0.4px; }
+    .wm-secondary { font-size: 11px; font-weight: 600; color: rgba(51, 65, 85, 0.14); margin-top: 3px; white-space: nowrap; }
+`;
+
 /**
  * 构建 PDF / 文档类型（PDF、Word、PPT、Excel、Markdown、TXT）的新窗口预览 HTML 文档
  */
-function buildDocumentPreviewHtml(meta: PreviewableAttachmentMeta): string {
+function buildDocumentPreviewHtml(
+  meta: PreviewableAttachmentMeta,
+  watermarkCtx?: DocumentWatermarkContext
+): string {
   const ext = resolveAttachmentExt(meta.name, meta.ext);
   const extUpper = escapeHtml((ext || 'DOC').toUpperCase());
   const safeName = escapeHtml(meta.name);
@@ -364,6 +417,7 @@ function buildDocumentPreviewHtml(meta: PreviewableAttachmentMeta): string {
     .slide-meta { font-size: 12px; opacity: 0.78; }
     .slide-badge { display: inline-block; font-size: 11px; font-weight: 800; padding: 4px 10px; border-radius: 6px; background: #e0f2fe; color: #0369a1; margin-bottom: 12px; }
     @media print { .topbar { display: none; } body { background: #fff; } .container { margin: 0; padding: 0; } .doc-sheet, .slide { box-shadow: none; border-color: #e2e8f0; page-break-inside: avoid; } }
+    ${WATERMARK_SHARED_CSS}
   </style>
 </head>
 <body>
@@ -378,7 +432,61 @@ function buildDocumentPreviewHtml(meta: PreviewableAttachmentMeta): string {
       <button type="button" class="btn" onclick="window.close()">关闭窗口</button>
     </div>
   </div>
+  ${buildWatermarkNoticeHtml(watermarkCtx)}
   <div class="container">${bodySection}</div>
+  ${buildWatermarkOverlayHtml(watermarkCtx)}
+</body>
+</html>`;
+}
+
+function buildEmbeddedFileWatermarkHtml(
+  meta: PreviewableAttachmentMeta,
+  watermarkCtx: DocumentWatermarkContext
+): string {
+  const ext = resolveAttachmentExt(meta.name, meta.ext);
+  const extUpper = escapeHtml((ext || 'PDF').toUpperCase());
+  const safeName = escapeHtml(meta.name);
+  const safeSize = escapeHtml(meta.sizeLabel || '—');
+  const safeUrl = escapeHtml(meta.fileUrl || '');
+
+  return `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${safeName} - 受控水印预览</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; background: #0f172a; color: #f8fafc; overflow: hidden; display: flex; flex-direction: column; }
+    .topbar { position: relative; z-index: 10000; background: #0f172a; color: #f8fafc; padding: 10px 20px; display: flex; align-items: center; justify-content: space-between; gap: 16px; border-bottom: 1px solid #1e293b; flex-shrink: 0; }
+    .topbar-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .ext-pill { background: #0284c7; color: #fff; font-size: 11px; font-weight: 800; padding: 3px 8px; border-radius: 6px; }
+    .fname { font-size: 14px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .fsize { font-size: 12px; color: #94a3b8; font-family: ui-monospace, monospace; white-space: nowrap; }
+    .btn { border: 1px solid #334155; background: #1e293b; color: #f8fafc; padding: 6px 14px; border-radius: 8px; font-size: 12px; font-weight: 700; cursor: pointer; }
+    .btn:hover { background: #334155; }
+    .frame-wrap { position: relative; flex: 1; width: 100%; background: #ffffff; }
+    iframe { width: 100%; height: 100%; border: none; display: block; background: #ffffff; }
+    ${WATERMARK_SHARED_CSS}
+    .wm-notice { position: relative; z-index: 10000; flex-shrink: 0; }
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <div class="topbar-left">
+      <span class="ext-pill">${extUpper}</span>
+      <span class="fname">${safeName}</span>
+      <span class="fsize">(${safeSize})</span>
+    </div>
+    <div>
+      <button type="button" class="btn" onclick="window.close()">关闭窗口</button>
+    </div>
+  </div>
+  ${buildWatermarkNoticeHtml(watermarkCtx)}
+  <div class="frame-wrap">
+    <iframe src="${safeUrl}" title="${safeName}"></iframe>
+    ${buildWatermarkOverlayHtml(watermarkCtx)}
+  </div>
 </body>
 </html>`;
 }
@@ -386,15 +494,25 @@ function buildDocumentPreviewHtml(meta: PreviewableAttachmentMeta): string {
 /**
  * 新打开窗口预览 PDF / 文档类型附件（避免直接调用 window.open，通过同步 <a target="_blank"> 打开）
  */
-export function openDocumentPreviewInNewWindow(meta: PreviewableAttachmentMeta): void {
+export function openDocumentPreviewInNewWindow(
+  meta: PreviewableAttachmentMeta,
+  watermarkCtx?: DocumentWatermarkContext
+): void {
   const ext = resolveAttachmentExt(meta.name, meta.ext);
   let targetUrl = '';
   let shouldRevoke = false;
 
   if (meta.fileUrl && (ext === 'pdf' || ext === 'txt' || ext === 'md')) {
-    targetUrl = meta.fileUrl;
+    if (watermarkCtx) {
+      const html = buildEmbeddedFileWatermarkHtml(meta, watermarkCtx);
+      const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+      targetUrl = URL.createObjectURL(blob);
+      shouldRevoke = true;
+    } else {
+      targetUrl = meta.fileUrl;
+    }
   } else {
-    const html = buildDocumentPreviewHtml(meta);
+    const html = buildDocumentPreviewHtml(meta, watermarkCtx);
     const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
     targetUrl = URL.createObjectURL(blob);
     shouldRevoke = true;

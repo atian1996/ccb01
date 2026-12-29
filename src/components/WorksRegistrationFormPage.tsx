@@ -68,18 +68,16 @@ import {
   resolveAttachmentExt,
   type PreviewableAttachmentMeta,
 } from '../utils/attachmentPreview';
-
-interface UploadTaskState {
-  id: string;
-  slot: Exclude<WorksAttachmentSlot, 'finalSupplement'>;
-  name: string;
-  sizeBytes: number;
-  ext: string;
-  progress: number; // 0..100
-  paused: boolean;
-  speedLabel: string;
-  fileUrl?: string;
-}
+import {
+  AttachmentSecurityStatusStrip,
+  AttachmentVerificationSummaryBanner,
+  ChunkedUploadQueuePanel,
+  MAX_SINGLE_LARGE_FILE_BYTES,
+  resolveAttachmentSecurityState,
+  runAttachmentSecurityVerification,
+  summarizeAttachmentsSecurity,
+  useChunkedUploadEngine,
+} from './ChunkedAttachmentUploader';
 
 interface WorksRegistrationFormPageProps {
   competition: CompetitionCatalogItem;
@@ -94,8 +92,6 @@ interface WorksRegistrationFormPageProps {
   onDisbandTeam?: (team: WorksTeamRecord) => void;
   onSubmitOfficial: (team: WorksTeamRecord) => void;
 }
-
-const MAX_SINGLE_RESUMABLE_BYTES = 10 * 1024 * 1024 * 1024; // 10GB 分片断点续传引擎上限
 
 export const WorksRegistrationFormPage: React.FC<WorksRegistrationFormPageProps> = ({
   competition,
@@ -185,11 +181,10 @@ export const WorksRegistrationFormPage: React.FC<WorksRegistrationFormPageProps>
   const [workSummary, setWorkSummary] = useState(existingTeam?.workSummary || '');
   const [workInnovation, setWorkInnovation] = useState(existingTeam?.workInnovation || '');
 
-  // --- 四、作品附件上传（4个槽位，6GB总量限制 + 10GB断点续传模拟 + 强格式校验 + 在线预览） ---
+  // --- 四、作品附件上传（4个槽位，支持 10GB+ 大附件分片断点续传 + 实时进度/速率/ETA + 强格式校验 + 在线预览） ---
   const [attachments, setAttachments] = useState<WorksAttachmentItem[]>(
     existingTeam?.attachments ? existingTeam.attachments.map((a) => ({ ...a })) : []
   );
-  const [uploadTasks, setUploadTasks] = useState<UploadTaskState[]>([]);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [previewModalState, setPreviewModalState] = useState<{
     kind: 'image' | 'video';
@@ -207,49 +202,33 @@ export const WorksRegistrationFormPage: React.FC<WorksRegistrationFormPageProps>
 
   const fileInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
 
-  // 模拟分片断点续传上传进度推进
-  useEffect(() => {
-    if (uploadTasks.length === 0) return;
-    const timer = window.setInterval(() => {
-      setUploadTasks((prev) => {
-        const next: UploadTaskState[] = [];
-        const completed: WorksAttachmentItem[] = [];
-        const now = new Date();
-        const ts = `2026-10-28 ${String(now.getHours()).padStart(2, '0')}:${String(
-          now.getMinutes()
-        ).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
+  const patchAttachmentSecurity = (
+    itemId: string,
+    patch: Partial<WorksAttachmentItem>
+  ) => {
+    setAttachments((prev) =>
+      prev.map((a) => (a.id === itemId ? { ...a, ...patch } : a))
+    );
+  };
 
-        prev.forEach((task) => {
-          if (task.paused) {
-            next.push(task);
-            return;
-          }
-          const step = task.sizeBytes > 100 * 1024 * 1024 ? 14 : 28;
-          const nextProg = Math.min(100, task.progress + step);
-          if (nextProg >= 100) {
-            completed.push({
-              id: task.id,
-              slot: task.slot,
-              name: task.name,
-              sizeBytes: task.sizeBytes,
-              sizeLabel: formatBytesReadable(task.sizeBytes),
-              ext: task.ext,
-              uploadedAt: ts,
-              fileUrl: task.fileUrl,
-            });
-          } else {
-            next.push({ ...task, progress: nextProg });
-          }
-        });
-
-        if (completed.length > 0) {
-          setAttachments((curr) => [...curr, ...completed]);
-        }
-        return next;
+  const chunkUpload = useChunkedUploadEngine({
+    scopeKey: `works_form_${existingTeam?.id || competition.id}`,
+    onTaskCompleted: (item, _task, rawFile) => {
+      setAttachments((curr) => [...curr, item]);
+      setUploadError(null);
+      setFormFeedback({
+        type: 'success',
+        text: `附件【${item.name}】（${item.sizeLabel}）分片上传完成，正在执行完整性校验与病毒扫描。`,
       });
-    }, 280);
-    return () => window.clearInterval(timer);
-  }, [uploadTasks.length]);
+      runAttachmentSecurityVerification({
+        itemId: item.id,
+        name: item.name,
+        sizeBytes: item.sizeBytes,
+        file: rawFile,
+        onPatch: patchAttachmentSecurity,
+      });
+    },
+  });
 
   const studentMembers = members.filter((m) => m.role === 'member');
   const advisorMembers = members.filter((m) => m.role === 'advisor');
@@ -419,12 +398,10 @@ export const WorksRegistrationFormPage: React.FC<WorksRegistrationFormPageProps>
 
     const slotMeta = WORKS_ATTACHMENT_SLOTS_META.find((m) => m.slot === slot)!;
     const slotRule = attachmentConfig.slots[slot];
-    const queued: UploadTaskState[] = [];
     let slotCount =
       attachments.filter((a) => a.slot === slot).length +
-      uploadTasks.filter((t) => t.slot === slot).length;
-    let pendingBytes =
-      totalUploadedBytes + uploadTasks.reduce((acc, t) => acc + t.sizeBytes, 0);
+      chunkUpload.tasks.filter((t) => t.slot === slot).length;
+    let pendingBytes = totalUploadedBytes + chunkUpload.pendingBytes;
 
     for (const file of Array.from(files)) {
       if (slotCount >= slotRule.maxCount) {
@@ -445,9 +422,9 @@ export const WorksRegistrationFormPage: React.FC<WorksRegistrationFormPageProps>
         );
         continue;
       }
-      if (file.size > MAX_SINGLE_RESUMABLE_BYTES) {
+      if (file.size > MAX_SINGLE_LARGE_FILE_BYTES) {
         setUploadError(
-          `文件过大：「${file.name}」超出 10GB 断点续传单文件极限，无法上传。`
+          `文件过大：「${file.name}」超出 12GB 分片断点续传单文件极限，无法上传。`
         );
         continue;
       }
@@ -459,24 +436,7 @@ export const WorksRegistrationFormPage: React.FC<WorksRegistrationFormPageProps>
       }
       slotCount += 1;
       pendingBytes += file.size;
-      queued.push({
-        id: `watt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        slot,
-        name: file.name,
-        sizeBytes: Math.max(file.size, 1024 * 512),
-        ext,
-        progress: 6,
-        paused: false,
-        speedLabel:
-          file.size > 50 * 1024 * 1024
-            ? '42.6 MB/s · 分片断点续传中'
-            : '18.4 MB/s · 上传中',
-        fileUrl: URL.createObjectURL(file),
-      });
-    }
-
-    if (queued.length > 0) {
-      setUploadTasks((prev) => [...prev, ...queued]);
+      chunkUpload.enqueueFile(slot, file, ext);
     }
     e.target.value = '';
   };
@@ -543,34 +503,45 @@ export const WorksRegistrationFormPage: React.FC<WorksRegistrationFormPageProps>
         ext: codeExt,
       },
     ];
-    const tasks: UploadTaskState[] = [];
-    let pendingBytes =
-      totalUploadedBytes + uploadTasks.reduce((acc, t) => acc + t.sizeBytes, 0);
+    let pendingBytes = totalUploadedBytes + chunkUpload.pendingBytes;
+    const ts = getWorksCurrentDateTimeString();
+    const added: WorksAttachmentItem[] = [];
     demoSpecs.forEach((spec) => {
       const slotRule = attachmentConfig.slots[spec.slot];
       const currentSlotCount =
         attachments.filter((a) => a.slot === spec.slot).length +
-        uploadTasks.filter((t) => t.slot === spec.slot).length;
+        chunkUpload.tasks.filter((t) => t.slot === spec.slot).length;
       if (
         currentSlotCount === 0 &&
         slotRule.maxCount >= 1 &&
         pendingBytes + spec.sizeBytes <= maxTotalAttachmentBytes
       ) {
         pendingBytes += spec.sizeBytes;
-        tasks.push({
+        added.push({
           id: `watt-demo-${Date.now()}-${spec.slot}`,
           slot: spec.slot,
           name: spec.name,
           sizeBytes: spec.sizeBytes,
+          sizeLabel: formatBytesReadable(spec.sizeBytes),
           ext: spec.ext,
-          progress: 12,
-          paused: false,
-          speedLabel: '54.2 MB/s · 断点续传通道',
+          uploadedAt: ts,
+          integrityStatus: 'checking',
+          integrityMessage: '正在校验分片完整性...',
+          virusScanStatus: 'pending',
+          virusScanMessage: '等待完整性校验完成后扫描',
         });
       }
     });
-    if (tasks.length > 0) {
-      setUploadTasks((prev) => [...prev, ...tasks]);
+    if (added.length > 0) {
+      setAttachments((prev) => [...prev, ...added]);
+      added.forEach((item) => {
+        runAttachmentSecurityVerification({
+          itemId: item.id,
+          name: item.name,
+          sizeBytes: item.sizeBytes,
+          onPatch: patchAttachmentSecurity,
+        });
+      });
     }
   };
 
@@ -621,7 +592,17 @@ export const WorksRegistrationFormPage: React.FC<WorksRegistrationFormPageProps>
       );
     }
   });
-  if (uploadTasks.length > 0) submitBlockReasons.push('仍有附件正在分片上传中');
+  if (chunkUpload.tasks.length > 0) submitBlockReasons.push('仍有附件正在分片上传中');
+  const attSecuritySummary = summarizeAttachmentsSecurity(attachments);
+  if (attSecuritySummary.busyCount > 0) {
+    submitBlockReasons.push('仍有附件正在执行完整性校验或病毒扫描，请稍候');
+  }
+  if (attSecuritySummary.failedIntegrityCount > 0) {
+    submitBlockReasons.push('存在完整性校验未通过的附件，请删除后重新上传');
+  }
+  if (attSecuritySummary.infectedCount > 0) {
+    submitBlockReasons.push('存在病毒扫描发现风险的附件，请删除后重新上传');
+  }
 
   const canOfficialSubmit = submitBlockReasons.length === 0;
 
@@ -633,6 +614,17 @@ export const WorksRegistrationFormPage: React.FC<WorksRegistrationFormPageProps>
     const resolvedId = existingTeam?.id || `wteam-${Date.now()}`;
     const resolvedCaptainName = existingTeam?.captainName || currentUser.name;
     const prevVersions = existingTeam?.versions || [];
+    const currentTrackLabel =
+      trackType === '命题挑战赛'
+        ? `命题挑战赛 · ${propositionDirection || '综合安全'}`
+        : `自由作品赛${freeTrackKeyword.primary ? ` · ${freeTrackKeyword.primary}/${freeTrackKeyword.secondary}` : ''}`;
+    const prevTrackLabel = existingTeam
+      ? existingTeam.trackType === '命题挑战赛'
+        ? `命题挑战赛 · ${existingTeam.propositionDirection || '综合安全'}`
+        : `自由作品赛${existingTeam.freeTrackKeyword?.primary ? ` · ${existingTeam.freeTrackKeyword.primary}/${existingTeam.freeTrackKeyword.secondary}` : ''}`
+      : undefined;
+    const isResubmitAfterReject = prevVersions.length > 0;
+    const prevRejectReasonText = existingTeam?.secretariatRejectReason || existingTeam?.rejectReason;
     const versions = generateVersion
       ? [
           ...prevVersions,
@@ -640,12 +632,12 @@ export const WorksRegistrationFormPage: React.FC<WorksRegistrationFormPageProps>
             teamId: resolvedId,
             prevVersions,
             submittedAt: ts,
-            actionType:
-              prevVersions.length === 0 ? 'initial_submit' : 'resubmit_after_reject',
+            actionType: isResubmitAfterReject ? 'resubmit_after_reject' : 'initial_submit',
             operatorName: resolvedCaptainName,
             workTitle: workTitle.trim(),
             workSummary: workSummary.trim(),
             workInnovation: workInnovation.trim(),
+            trackLabel: currentTrackLabel,
             attachments,
             previousSnapshot:
               existingTeam && prevVersions.length > 0
@@ -653,7 +645,16 @@ export const WorksRegistrationFormPage: React.FC<WorksRegistrationFormPageProps>
                     workTitle: existingTeam.workTitle,
                     workSummary: existingTeam.workSummary,
                     workInnovation: existingTeam.workInnovation,
+                    trackLabel: prevTrackLabel,
                     attachments: existingTeam.attachments,
+                  }
+                : undefined,
+            previousRejectInfo:
+              isResubmitAfterReject && prevRejectReasonText
+                ? {
+                    stage: existingTeam?.secretariatRejectReason ? '秘书处初审' : '高校审核',
+                    rejectedAt: existingTeam?.secretariatAuditedAt || existingTeam?.schoolAuditedAt,
+                    reason: prevRejectReasonText,
                   }
                 : undefined,
           }),
@@ -1741,72 +1742,30 @@ export const WorksRegistrationFormPage: React.FC<WorksRegistrationFormPageProps>
               </div>
             )}
 
-            {/* 正在分片上传的任务进度条 */}
-            {uploadTasks.length > 0 && (
-              <div className="space-y-2.5 p-4 rounded-xl bg-sky-50/70 border border-sky-200">
-                <div className="text-xs font-extrabold text-[#0369A1]">
-                  正在传输队列（支持 10GB 大文件分片断点续传 · {uploadTasks.length} 个任务）
-                </div>
-                {uploadTasks.map((task) => (
-                  <div
-                    key={task.id}
-                    className="bg-white rounded-lg border border-sky-200/80 p-3 space-y-2"
-                  >
-                    <div className="flex items-center justify-between gap-3 text-xs">
-                      <div className="font-bold text-slate-800 truncate">
-                        {task.name}{' '}
-                        <span className="text-slate-400 font-normal font-mono-num">
-                          ({formatBytesReadable(task.sizeBytes)})
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-2 shrink-0">
-                        <span className="text-[11px] font-mono-num text-[#0284C7] font-bold">
-                          {task.paused
-                            ? '已暂停（已保留断点）'
-                            : `${task.progress}% · ${task.speedLabel}`}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setUploadTasks((prev) =>
-                              prev.map((t) =>
-                                t.id === task.id ? { ...t, paused: !t.paused } : t
-                              )
-                            )
-                          }
-                          className="p-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
-                          title={task.paused ? '继续断点续传' : '暂停传输'}
-                        >
-                          {task.paused ? (
-                            <Play className="w-3.5 h-3.5" />
-                          ) : (
-                            <Pause className="w-3.5 h-3.5" />
-                          )}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setUploadTasks((prev) => prev.filter((t) => t.id !== task.id))
-                          }
-                          className="p-1 rounded bg-red-50 hover:bg-red-100 text-red-600 cursor-pointer"
-                          title="取消上传"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                    <div className="w-full h-2 rounded-full bg-slate-100 overflow-hidden">
-                      <div
-                        className={`h-full transition-all duration-200 ${
-                          task.paused ? 'bg-amber-400' : 'bg-[#0284C7]'
-                        }`}
-                        style={{ width: `${task.progress}%` }}
-                      />
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
+            {/* 10GB+ 大附件分片断点续传队列与断点恢复提示 */}
+            <ChunkedUploadQueuePanel
+              tasks={chunkUpload.tasks}
+              resumableDrafts={chunkUpload.resumableDrafts}
+              maxTotalGb={attachmentConfig.maxTotalSizeGb}
+              onTogglePause={chunkUpload.togglePause}
+              onRetry={chunkUpload.retryTask}
+              onCancel={chunkUpload.cancelTask}
+              onResumeDraft={chunkUpload.resumeDraft}
+              onDiscardDraft={chunkUpload.discardDraft}
+              onTriggerDemo10Gb={() => {
+                const demoBytes = Math.round(10.5 * 1024 * 1024 * 1024);
+                if (totalUploadedBytes + chunkUpload.pendingBytes + demoBytes > maxTotalAttachmentBytes) {
+                  setUploadError(
+                    `总容量超限：当前剩余可用容量不足 10.5GB（总上限 ${attachmentConfig.maxTotalSizeGb} GB）。`
+                  );
+                  return;
+                }
+                setUploadError(null);
+                chunkUpload.enqueueSimulated10Gb('codePackage', 10.5);
+              }}
+            />
+
+            <AttachmentVerificationSummaryBanner attachments={attachments} />
 
             {/* 4个附件槽位卡片 */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -1901,61 +1860,89 @@ export const WorksRegistrationFormPage: React.FC<WorksRegistrationFormPageProps>
                               trackType === '命题挑战赛' ? propositionDirection : undefined,
                             kind: 'work_attachment',
                           };
+                          const secState = resolveAttachmentSecurityState(f);
                           return (
                             <div
                               key={f.id}
-                              className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-white border border-slate-200 text-xs"
+                              className={`px-3 py-2 rounded-lg bg-white border text-xs ${
+                                secState.isBlocked
+                                  ? 'border-red-300 bg-red-50/30'
+                                  : secState.isBusy
+                                  ? 'border-sky-200'
+                                  : 'border-slate-200'
+                              }`}
                             >
-                              <div className="min-w-0 flex items-center gap-2">
-                                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                                {canPreview ? (
-                                  <button
-                                    type="button"
-                                    onClick={() => handlePreviewAttachment(previewMeta)}
-                                    title={isDocNewWin ? '点击在新窗口预览文档' : '点击打开弹窗预览'}
-                                    className="font-semibold text-slate-800 hover:text-[#0284C7] hover:underline truncate text-left cursor-pointer"
-                                  >
-                                    {f.name}
-                                  </button>
-                                ) : (
-                                  <span
-                                    className="font-semibold text-slate-800 truncate"
-                                    title={f.name}
-                                  >
-                                    {f.name}
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="min-w-0 flex items-center gap-2">
+                                  <CheckCircle2
+                                    className={`w-3.5 h-3.5 shrink-0 ${
+                                      secState.isBlocked
+                                        ? 'text-red-500'
+                                        : secState.isBusy
+                                        ? 'text-[#0284C7]'
+                                        : 'text-emerald-500'
+                                    }`}
+                                  />
+                                  {canPreview && !secState.isBlocked ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => handlePreviewAttachment(previewMeta)}
+                                      title={isDocNewWin ? '点击在新窗口预览文档' : '点击打开弹窗预览'}
+                                      className="font-semibold text-slate-800 hover:text-[#0284C7] hover:underline truncate text-left cursor-pointer"
+                                    >
+                                      {f.name}
+                                    </button>
+                                  ) : (
+                                    <span
+                                      className="font-semibold text-slate-800 truncate"
+                                      title={f.name}
+                                    >
+                                      {f.name}
+                                    </span>
+                                  )}
+                                  <span className="text-[11px] text-slate-400 font-mono-num shrink-0">
+                                    ({f.sizeLabel})
                                   </span>
-                                )}
-                                <span className="text-[11px] text-slate-400 font-mono-num shrink-0">
-                                  ({f.sizeLabel})
-                                </span>
-                              </div>
-                              <div className="flex items-center gap-1.5 shrink-0">
-                                {canPreview && (
+                                </div>
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  {canPreview && !secState.isBlocked && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handlePreviewAttachment(previewMeta)}
+                                      title={isDocNewWin ? '新窗口打开预览' : '打开弹窗预览'}
+                                      className="px-2 py-0.5 rounded bg-slate-100 hover:bg-[#0284C7] text-slate-700 hover:text-white border border-slate-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                                    >
+                                      {isDocNewWin ? (
+                                        <ExternalLink className="w-3 h-3" />
+                                      ) : (
+                                        <Eye className="w-3 h-3" />
+                                      )}
+                                      <span>预览</span>
+                                    </button>
+                                  )}
                                   <button
                                     type="button"
-                                    onClick={() => handlePreviewAttachment(previewMeta)}
-                                    title={isDocNewWin ? '新窗口打开预览' : '打开弹窗预览'}
-                                    className="px-2 py-0.5 rounded bg-slate-100 hover:bg-[#0284C7] text-slate-700 hover:text-white border border-slate-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                                    onClick={() =>
+                                      setAttachments((prev) => prev.filter((item) => item.id !== f.id))
+                                    }
+                                    className="text-slate-400 hover:text-red-600 p-0.5 cursor-pointer shrink-0"
+                                    title="删除附件"
                                   >
-                                    {isDocNewWin ? (
-                                      <ExternalLink className="w-3 h-3" />
-                                    ) : (
-                                      <Eye className="w-3 h-3" />
-                                    )}
-                                    <span>预览</span>
+                                    <Trash2 className="w-3.5 h-3.5" />
                                   </button>
-                                )}
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setAttachments((prev) => prev.filter((item) => item.id !== f.id))
-                                  }
-                                  className="text-slate-400 hover:text-red-600 p-0.5 cursor-pointer shrink-0"
-                                  title="删除附件"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
+                                </div>
                               </div>
+                              <AttachmentSecurityStatusStrip
+                                item={f}
+                                onRetryVerify={(target) =>
+                                  runAttachmentSecurityVerification({
+                                    itemId: target.id,
+                                    name: target.name,
+                                    sizeBytes: target.sizeBytes,
+                                    onPatch: patchAttachmentSecurity,
+                                  })
+                                }
+                              />
                             </div>
                           );
                         })}

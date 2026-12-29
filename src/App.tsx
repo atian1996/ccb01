@@ -163,6 +163,8 @@ import {
   DEFAULT_USER_COMPETITION_EXPERT_STATE,
   formatExpertAffiliation,
   validateExpertPortalAccess,
+  resolveExpertProfileSnapshots,
+  resolveExpertAuditRecords,
   type ExpertCertCategory,
   type ExpertCertApplicationRecord,
   type UserExpertCertState,
@@ -274,7 +276,10 @@ export default function App() {
   const [globalSearchOpen, setGlobalSearchOpen] = useState<boolean>(false);
 
   const sortedPastReviews = useMemo(
-    () => [...pastReviews].sort((a, b) => a.sortOrder - b.sortOrder),
+    () =>
+      pastReviews
+        .filter((item) => item.publishStatus !== 'unpublished')
+        .sort((a, b) => a.sortOrder - b.sortOrder),
     [pastReviews]
   );
 
@@ -2786,6 +2791,46 @@ export default function App() {
                 return prev.map((r, idx) => {
                   if (idx !== existingIdx) return r;
                   if (isChangeModification) {
+                    const existingSnapshots = resolveExpertProfileSnapshots(r).filter(
+                      (s) => s.status !== 'pending_review'
+                    );
+                    const nextVerNum = existingSnapshots.length + 1;
+                    const nextVerCode = `V${nextVerNum}.0`;
+                    const nextSnapshots = [
+                      ...existingSnapshots,
+                      {
+                        id: `${r.id}-snap-${Date.now()}`,
+                        versionCode: nextVerCode,
+                        status: 'pending_review' as const,
+                        submittedAt: nowTime,
+                        data: {
+                          schoolOption: payload.schoolOption,
+                          organization: payload.organization,
+                          position: payload.position,
+                          specialty: payload.specialty,
+                          bio: payload.bio,
+                          attachments:
+                            payload.attachments && payload.attachments.length > 0
+                              ? payload.attachments
+                              : r.attachments || [],
+                          keywordRows: r.keywordRows || [],
+                          customKeywords: r.customKeywords || [],
+                        },
+                      },
+                    ];
+                    const existingAudits = resolveExpertAuditRecords(r);
+                    const nextAudits = [
+                      ...existingAudits,
+                      {
+                        id: `${r.id}-aud-${Date.now()}`,
+                        time: nowTime,
+                        operator: r.realName || currentUser.name || currentUser.username,
+                        action: '提交认证资料变更申请',
+                        result: 'submitted' as const,
+                        comment: `专家申请修改所属单位/专业领域等认证信息（待审快照 ${nextVerCode}）`,
+                        versionCode: nextVerCode,
+                      },
+                    ];
                     return {
                       ...r,
                       expertType,
@@ -2794,6 +2839,8 @@ export default function App() {
                       submittedAt: nowTime,
                       reviewComment: undefined,
                       activeTasks: activeExpertSnapshot.activeTasks,
+                      profileSnapshots: nextSnapshots,
+                      auditRecords: nextAudits,
                     };
                   }
                   return {

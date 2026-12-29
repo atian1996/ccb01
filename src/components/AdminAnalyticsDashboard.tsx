@@ -73,6 +73,7 @@ import {
   HorizontalBarChart,
   RegionCascadeMultiSelect,
   SearchableMultiSelect,
+  SearchableSingleSelect,
 } from './AnalyticsPrimitives';
 
 export interface AdminAnalyticsDashboardProps {
@@ -97,6 +98,7 @@ const DEFAULT_GLOBAL_FILTER: AnalyticsGlobalFilter = {
   competitionIds: [],
   trackFilter: 'all',
   region: { divisions: [], provinces: [], cities: [] },
+  university: '',
   regStartDate: '',
   regEndDate: '',
   compStartDate: '',
@@ -196,6 +198,18 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
     [divisions, institutions, allNormalizedTeams]
   );
 
+  // 2b. 所属院校选项（合并院校主数据与报名队伍中的所属高校，去重排序）
+  const universityOptions = useMemo(() => {
+    const uniSet = new Set<string>();
+    institutions.forEach((inst) => {
+      if (inst.name && inst.name.trim()) uniSet.add(inst.name.trim());
+    });
+    allNormalizedTeams.forEach((t) => {
+      if (t.university && t.university.trim()) uniSet.add(t.university.trim());
+    });
+    return Array.from(uniSet).sort((a, b) => a.localeCompare(b, 'zh-CN'));
+  }, [institutions, allNormalizedTeams]);
+
   // 3. 联动可选赛事清单（根据 draftFilter.category）
   const linkedCompetitionOptions = useMemo(() => {
     return competitions
@@ -266,6 +280,9 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
         }
       }
       if (!matchesRegionSelection(t, appliedFilter.region)) return false;
+      if (appliedFilter.university && t.university !== appliedFilter.university) {
+        return false;
+      }
       if (
         !matchesDateRange(
           t.submittedDate,
@@ -570,7 +587,7 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
           1. 顶部全局筛选 / 导出栏
          ===================================================================== */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-4 sm:p-5 space-y-3.5">
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-3">
           {/* 赛事类别 */}
           <div>
             <label className="block text-[11px] font-bold text-slate-600 mb-1">
@@ -663,6 +680,22 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
               onChange={(nextRegion) =>
                 setDraftFilter((prev) => ({ ...prev, region: nextRegion }))
               }
+            />
+          </div>
+
+          {/* 所属院校（带搜索下拉） */}
+          <div>
+            <label className="block text-[11px] font-bold text-slate-600 mb-1">
+              所属院校
+            </label>
+            <SearchableSingleSelect
+              options={universityOptions}
+              value={draftFilter.university}
+              onChange={(nextUni) =>
+                setDraftFilter((prev) => ({ ...prev, university: nextUni }))
+              }
+              allLabel={`全部院校（${universityOptions.length}）`}
+              searchPlaceholder="搜索院校名称..."
             />
           </div>
         </div>

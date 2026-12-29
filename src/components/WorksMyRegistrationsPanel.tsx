@@ -61,6 +61,17 @@ import {
   resolveAttachmentExt,
   type PreviewableAttachmentMeta,
 } from '../utils/attachmentPreview';
+import { WorksVersionHistoryView } from './WorksVersionHistoryView';
+import {
+  AttachmentSecurityStatusStrip,
+  AttachmentVerificationSummaryBanner,
+  ChunkedUploadQueuePanel,
+  MAX_SINGLE_LARGE_FILE_BYTES,
+  resolveAttachmentSecurityState,
+  runAttachmentSecurityVerification,
+  summarizeAttachmentsSecurity,
+  useChunkedUploadEngine,
+} from './ChunkedAttachmentUploader';
 
 interface WorksMyRegistrationsPanelProps {
   currentUser: UserProfileData;
@@ -100,9 +111,37 @@ export const WorksMyRegistrationsPanel: React.FC<WorksMyRegistrationsPanelProps>
   const [finalSupplementModalTeam, setFinalSupplementModalTeam] =
     useState<WorksTeamRecord | null>(null);
   const [suppAttachments, setSuppAttachments] = useState<WorksAttachmentItem[]>([]);
+  const [suppWorkTitle, setSuppWorkTitle] = useState('');
+  const [suppWorkSummary, setSuppWorkSummary] = useState('');
+  const [suppWorkInnovation, setSuppWorkInnovation] = useState('');
   const [suppError, setSuppError] = useState<string | null>(null);
   const [suppConfirmOpen, setSuppConfirmOpen] = useState(false);
   const [historyModalTeam, setHistoryModalTeam] = useState<WorksTeamRecord | null>(null);
+
+  const patchSuppAttachmentSecurity = (
+    itemId: string,
+    patch: Partial<WorksAttachmentItem>
+  ) => {
+    setSuppAttachments((prev) =>
+      prev.map((a) => (a.id === itemId ? { ...a, ...patch } : a))
+    );
+  };
+
+  const suppChunkUpload = useChunkedUploadEngine({
+    scopeKey: `finalist_${finalSupplementModalTeam?.id || 'none'}`,
+    onTaskCompleted: (item, _task, rawFile) => {
+      setSuppAttachments((prev) => [...prev, item]);
+      setSuppError(null);
+      triggerToast(`大附件【${item.name}】（${item.sizeLabel}）分片上传完成，正在执行完整性校验与病毒扫描。`);
+      runAttachmentSecurityVerification({
+        itemId: item.id,
+        name: item.name,
+        sizeBytes: item.sizeBytes,
+        file: rawFile,
+        onPatch: patchSuppAttachmentSecurity,
+      });
+    },
+  });
   const [declineModalTeam, setDeclineModalTeam] = useState<WorksTeamRecord | null>(null);
   const [declineReason, setDeclineReason] = useState('');
   const [toastMsg, setToastMsg] = useState<string | null>(null);
@@ -268,6 +307,9 @@ export const WorksMyRegistrationsPanel: React.FC<WorksMyRegistrationsPanelProps>
       triggerToast(`已超过作品修改截止时间（${deadline}），当前不可再修改作品附件。`);
       return;
     }
+    setSuppWorkTitle(team.workTitle || '');
+    setSuppWorkSummary(team.workSummary || '');
+    setSuppWorkInnovation(team.workInnovation || '');
     setSuppAttachments((team.attachments || []).map((a) => ({ ...a })));
     setSuppError(null);
     setSuppConfirmOpen(false);
@@ -290,11 +332,12 @@ export const WorksMyRegistrationsPanel: React.FC<WorksMyRegistrationsPanelProps>
     const slotRule = attCfg.slots[slot];
     const maxTotalBytes = Math.round(attCfg.maxTotalSizeGb * 1024 * 1024 * 1024);
 
-    let slotCount = suppAttachments.filter((a) => a.slot === slot).length;
-    let pendingBytes = suppAttachments.reduce((acc, a) => acc + a.sizeBytes, 0);
-
-    const ts = getWorksCurrentDateTimeString();
-    const added: WorksAttachmentItem[] = [];
+    let slotCount =
+      suppAttachments.filter((a) => a.slot === slot).length +
+      suppChunkUpload.tasks.filter((t) => t.slot === slot).length;
+    let pendingBytes =
+      suppAttachments.reduce((acc, a) => acc + a.sizeBytes, 0) +
+      suppChunkUpload.pendingBytes;
 
     for (const file of Array.from(files)) {
       if (slotCount >= slotRule.maxCount) {
@@ -315,7 +358,13 @@ export const WorksMyRegistrationsPanel: React.FC<WorksMyRegistrationsPanelProps>
         );
         continue;
       }
-      const sizeBytes = Math.max(file.size, 1024 * 256);
+      if (file.size > MAX_SINGLE_LARGE_FILE_BYTES) {
+        setSuppError(
+          `文件过大：「${file.name}」超出 12GB 分片断点续传单文件极限，无法上传。`
+        );
+        continue;
+      }
+      const sizeBytes = Math.max(file.size, 1024 * 64);
       if (pendingBytes + sizeBytes > maxTotalBytes) {
         setSuppError(
           `总容量超限：当前作品附件总大小不可超过 ${attCfg.maxTotalSizeGb} GB，添加「${file.name}」后将超出配额。`
@@ -324,20 +373,7 @@ export const WorksMyRegistrationsPanel: React.FC<WorksMyRegistrationsPanelProps>
       }
       slotCount += 1;
       pendingBytes += sizeBytes;
-      added.push({
-        id: `watt-fin-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        slot,
-        name: file.name,
-        sizeBytes,
-        sizeLabel: formatBytesReadable(sizeBytes),
-        ext,
-        uploadedAt: ts,
-        fileUrl: URL.createObjectURL(file),
-      });
-    }
-
-    if (added.length > 0) {
-      setSuppAttachments((prev) => [...prev, ...added]);
+      suppChunkUpload.enqueueFile(slot, file, ext);
     }
     e.target.value = '';
   };
@@ -380,9 +416,19 @@ export const WorksMyRegistrationsPanel: React.FC<WorksMyRegistrationsPanelProps>
       sizeLabel: formatBytesReadable(spec.sizeBytes),
       ext: spec.ext,
       uploadedAt: ts,
+      integrityStatus: 'checking',
+      integrityMessage: '正在校验分片完整性...',
+      virusScanStatus: 'pending',
+      virusScanMessage: '等待完整性校验完成后扫描',
     };
     setSuppAttachments((prev) => [...prev.filter((f) => f.slot !== slot), newFile]);
     setSuppError(null);
+    runAttachmentSecurityVerification({
+      itemId: newFile.id,
+      name: newFile.name,
+      sizeBytes: newFile.sizeBytes,
+      onPatch: patchSuppAttachmentSecurity,
+    });
   };
 
   const handleRequestSubmitFinalModify = () => {
@@ -391,6 +437,35 @@ export const WorksMyRegistrationsPanel: React.FC<WorksMyRegistrationsPanelProps>
     const deadline = resolveFinalistModifyDeadline(cfg);
     if (!isBeforeFinalistModifyDeadline(cfg)) {
       setSuppError(`已超过作品修改截止时间（${deadline}），无法继续提交修改。`);
+      return;
+    }
+    if (!suppWorkTitle.trim()) {
+      setSuppError('作品名称不能为空。');
+      return;
+    }
+    if (!suppWorkSummary.trim()) {
+      setSuppError('作品简介不能为空。');
+      return;
+    }
+    if (!suppWorkInnovation.trim()) {
+      setSuppError('核心创新点不能为空。');
+      return;
+    }
+    if (suppChunkUpload.tasks.length > 0) {
+      setSuppError('当前仍有分片上传中的附件任务，请等待传输完成或取消后再提交。');
+      return;
+    }
+    const secSummary = summarizeAttachmentsSecurity(suppAttachments);
+    if (secSummary.busyCount > 0) {
+      setSuppError('仍有附件正在进行完整性校验或病毒扫描，请等待检测完成后再提交。');
+      return;
+    }
+    if (secSummary.failedIntegrityCount > 0) {
+      setSuppError('存在完整性校验未通过的附件，请删除异常附件并重新上传后再提交。');
+      return;
+    }
+    if (secSummary.infectedCount > 0) {
+      setSuppError('存在病毒扫描发现风险的附件，请删除风险附件并重新上传后再提交。');
       return;
     }
     const missingRequired = WORKS_ATTACHMENT_SLOTS_META.filter(
@@ -437,20 +512,26 @@ export const WorksMyRegistrationsPanel: React.FC<WorksMyRegistrationsPanelProps>
     }
 
     const ts = getWorksCurrentDateTimeString();
+    const trackLabel = formatWorksTrackLabel(currentTeam);
+    const nextTitle = suppWorkTitle.trim();
+    const nextSummary = suppWorkSummary.trim();
+    const nextInnovation = suppWorkInnovation.trim();
     const newVersion = createWorksSubmissionVersionRecord({
       teamId: currentTeam.id,
       prevVersions: currentTeam.versions || [],
       submittedAt: ts,
       actionType: 'finalist_modify',
       operatorName: currentUser.name || currentTeam.captainName,
-      workTitle: currentTeam.workTitle,
-      workSummary: currentTeam.workSummary,
-      workInnovation: currentTeam.workInnovation,
+      workTitle: nextTitle,
+      workSummary: nextSummary,
+      workInnovation: nextInnovation,
+      trackLabel,
       attachments: suppAttachments,
       previousSnapshot: {
         workTitle: currentTeam.workTitle,
         workSummary: currentTeam.workSummary,
         workInnovation: currentTeam.workInnovation,
+        trackLabel,
         attachments: currentTeam.attachments,
       },
     });
@@ -460,6 +541,9 @@ export const WorksMyRegistrationsPanel: React.FC<WorksMyRegistrationsPanelProps>
         t.id === currentTeam.id
           ? {
               ...t,
+              workTitle: nextTitle,
+              workSummary: nextSummary,
+              workInnovation: nextInnovation,
               attachments: suppAttachments.map((a) => ({ ...a })),
               versions: [...(t.versions || []), newVersion],
               submittedAt: ts,
@@ -613,8 +697,8 @@ export const WorksMyRegistrationsPanel: React.FC<WorksMyRegistrationsPanelProps>
                   <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 flex flex-wrap items-center justify-between gap-2">
                     <div className="leading-relaxed">
                       <strong>决赛补充修改说明：</strong>
-                      当前仅支持修改并更新最新一版（{latestVer?.version || 'V1.0'}）的 <strong>4 类作品附件</strong>，作品名称、作品简介及核心创新点已锁定为只读展示不可更改；确认提交后将生成新的{' '}
-                      <strong className="font-mono-num">V{nextVerNumber}.0</strong> 提交编号、时间戳与电子回执，并记入修改记录。
+                      当前支持修改最新一版（{latestVer?.version || 'V1.0'}）的 <strong>作品名称、作品简介、核心创新点</strong> 以及 <strong>4 类作品附件</strong>（支持 10GB+ 大附件分片断点续传）；确认提交后将生成新的{' '}
+                      <strong className="font-mono-num">V{nextVerNumber}.0</strong> 提交编号、时间戳与电子回执，并在修改记录中留存结构化字段变化与附件替换明细。
                     </div>
                   </div>
 
@@ -625,59 +709,71 @@ export const WorksMyRegistrationsPanel: React.FC<WorksMyRegistrationsPanelProps>
                     </div>
                   )}
 
-                  {/* 1. 作品名称（锁定只读） */}
+                  {/* 1. 作品名称（支持修改） */}
                   <div>
                     <div className="flex items-center justify-between mb-1.5">
                       <label className="font-bold text-slate-700 inline-flex items-center gap-1.5">
-                        <span>作品名称</span>
-                        <span className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-[10px] font-semibold text-slate-500">
-                          只读不可修改
+                        <span>
+                          作品名称 <span className="text-red-500">*</span>
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded bg-sky-50 border border-sky-200 text-[10px] font-semibold text-[#0369A1]">
+                          支持修改
                         </span>
                       </label>
+                      <span className="text-[11px] font-mono-num text-slate-400">
+                        {suppWorkTitle.length}/80
+                      </span>
                     </div>
                     <input
                       type="text"
-                      disabled
-                      readOnly
-                      value={activeSuppTeam.workTitle}
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-100 text-xs font-bold text-slate-600 cursor-not-allowed"
+                      maxLength={80}
+                      value={suppWorkTitle}
+                      onChange={(e) => setSuppWorkTitle(e.target.value)}
+                      placeholder="请输入作品名称"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-xs font-bold text-slate-900 focus:border-[#0284C7] focus:outline-none"
                     />
                   </div>
 
-                  {/* 2. 作品简介 & 核心创新点（锁定只读） */}
+                  {/* 2. 作品简介 & 核心创新点（支持修改） */}
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div>
                       <div className="flex items-center justify-between mb-1.5">
                         <label className="font-bold text-slate-700 inline-flex items-center gap-1.5">
-                          <span>作品简介</span>
-                          <span className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-[10px] font-semibold text-slate-500">
-                            只读不可修改
+                          <span>
+                            作品简介 <span className="text-red-500">*</span>
                           </span>
                         </label>
+                        <span className="text-[11px] font-mono-num text-slate-400">
+                          {suppWorkSummary.length}/500
+                        </span>
                       </div>
                       <textarea
                         rows={4}
-                        disabled
-                        readOnly
-                        value={activeSuppTeam.workSummary}
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-100 text-xs leading-relaxed text-slate-600 cursor-not-allowed resize-none"
+                        maxLength={500}
+                        value={suppWorkSummary}
+                        onChange={(e) => setSuppWorkSummary(e.target.value)}
+                        placeholder="请输入作品核心背景、方案框架与落地效果"
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-xs leading-relaxed text-slate-800 focus:border-[#0284C7] focus:outline-none resize-none"
                       />
                     </div>
                     <div>
                       <div className="flex items-center justify-between mb-1.5">
                         <label className="font-bold text-slate-700 inline-flex items-center gap-1.5">
-                          <span>核心创新点</span>
-                          <span className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-[10px] font-semibold text-slate-500">
-                            只读不可修改
+                          <span>
+                            核心创新点 <span className="text-red-500">*</span>
                           </span>
                         </label>
+                        <span className="text-[11px] font-mono-num text-slate-400">
+                          {suppWorkInnovation.length}/500
+                        </span>
                       </div>
                       <textarea
                         rows={4}
-                        disabled
-                        readOnly
-                        value={activeSuppTeam.workInnovation}
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-100 text-xs leading-relaxed text-slate-600 cursor-not-allowed resize-none"
+                        maxLength={500}
+                        value={suppWorkInnovation}
+                        onChange={(e) => setSuppWorkInnovation(e.target.value)}
+                        placeholder="请分点阐述核心技术创新点与优势"
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-xs leading-relaxed text-slate-800 focus:border-[#0284C7] focus:outline-none resize-none"
                       />
                     </div>
                   </div>
@@ -703,6 +799,34 @@ export const WorksMyRegistrationsPanel: React.FC<WorksMyRegistrationsPanelProps>
                         {modalAttCfg.maxTotalSizeGb.toFixed(2)} GB
                       </span>
                     </div>
+
+                    <ChunkedUploadQueuePanel
+                      tasks={suppChunkUpload.tasks}
+                      resumableDrafts={suppChunkUpload.resumableDrafts}
+                      maxTotalGb={modalAttCfg.maxTotalSizeGb}
+                      onTogglePause={suppChunkUpload.togglePause}
+                      onRetry={suppChunkUpload.retryTask}
+                      onCancel={suppChunkUpload.cancelTask}
+                      onResumeDraft={suppChunkUpload.resumeDraft}
+                      onDiscardDraft={suppChunkUpload.discardDraft}
+                      onTriggerDemo10Gb={() => {
+                        const maxTotalBytes = Math.round(
+                          modalAttCfg.maxTotalSizeGb * 1024 * 1024 * 1024
+                        );
+                        const demoBytes = Math.round(10.5 * 1024 * 1024 * 1024);
+                        if (totalSuppBytes + suppChunkUpload.pendingBytes + demoBytes > maxTotalBytes) {
+                          setSuppError(
+                            `总容量超限：当前剩余可用容量不足 10.5GB（总上限 ${modalAttCfg.maxTotalSizeGb} GB）。`
+                          );
+                          return;
+                        }
+                        setSuppError(null);
+                        suppChunkUpload.enqueueSimulated10Gb('codePackage', 10.5);
+                      }}
+                    />
+
+                    <AttachmentVerificationSummaryBanner attachments={suppAttachments} />
+
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
                       {WORKS_ATTACHMENT_SLOTS_META.map((slotMeta) => {
                         const slotFiles = suppAttachments.filter((a) => a.slot === slotMeta.slot);
@@ -806,65 +930,93 @@ export const WorksMyRegistrationsPanel: React.FC<WorksMyRegistrationsPanelProps>
                                     propositionDirection: activeSuppTeam.propositionDirection,
                                     kind: 'work_attachment',
                                   };
+                                  const secState = resolveAttachmentSecurityState(f);
                                   return (
                                     <div
                                       key={f.id}
-                                      className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-white border border-slate-200"
+                                      className={`px-2.5 py-2 rounded-lg bg-white border ${
+                                        secState.isBlocked
+                                          ? 'border-red-300 bg-red-50/30'
+                                          : secState.isBusy
+                                          ? 'border-sky-200'
+                                          : 'border-slate-200'
+                                      }`}
                                     >
-                                      <div className="min-w-0 flex items-center gap-1.5">
-                                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                                        {canPreview ? (
-                                          <button
-                                            type="button"
-                                            onClick={() => handlePreviewAttachment(previewMeta)}
-                                            title={
-                                              isDocNewWin ? '点击在新窗口预览文档' : '点击打开弹窗预览'
-                                            }
-                                            className="font-semibold text-slate-800 hover:text-[#0284C7] hover:underline truncate text-left cursor-pointer"
-                                          >
-                                            {f.name}
-                                          </button>
-                                        ) : (
-                                          <span
-                                            className="font-semibold text-slate-800 truncate"
-                                            title={f.name}
-                                          >
-                                            {f.name}
+                                      <div className="flex items-center justify-between gap-2">
+                                        <div className="min-w-0 flex items-center gap-1.5">
+                                          <CheckCircle2
+                                            className={`w-3.5 h-3.5 shrink-0 ${
+                                              secState.isBlocked
+                                                ? 'text-red-500'
+                                                : secState.isBusy
+                                                ? 'text-[#0284C7]'
+                                                : 'text-emerald-500'
+                                            }`}
+                                          />
+                                          {canPreview && !secState.isBlocked ? (
+                                            <button
+                                              type="button"
+                                              onClick={() => handlePreviewAttachment(previewMeta)}
+                                              title={
+                                                isDocNewWin ? '点击在新窗口预览文档' : '点击打开弹窗预览'
+                                              }
+                                              className="font-semibold text-slate-800 hover:text-[#0284C7] hover:underline truncate text-left cursor-pointer"
+                                            >
+                                              {f.name}
+                                            </button>
+                                          ) : (
+                                            <span
+                                              className="font-semibold text-slate-800 truncate"
+                                              title={f.name}
+                                            >
+                                              {f.name}
+                                            </span>
+                                          )}
+                                          <span className="text-[11px] text-slate-400 font-mono-num shrink-0">
+                                            ({f.sizeLabel})
                                           </span>
-                                        )}
-                                        <span className="text-[11px] text-slate-400 font-mono-num shrink-0">
-                                          ({f.sizeLabel})
-                                        </span>
-                                      </div>
-                                      <div className="flex items-center gap-1.5 shrink-0">
-                                        {canPreview && (
+                                        </div>
+                                        <div className="flex items-center gap-1.5 shrink-0">
+                                          {canPreview && !secState.isBlocked && (
+                                            <button
+                                              type="button"
+                                              onClick={() => handlePreviewAttachment(previewMeta)}
+                                              title={isDocNewWin ? '新窗口打开预览' : '打开弹窗预览'}
+                                              className="px-2 py-0.5 rounded bg-slate-100 hover:bg-[#0284C7] text-slate-700 hover:text-white border border-slate-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                                            >
+                                              {isDocNewWin ? (
+                                                <ExternalLink className="w-3 h-3" />
+                                              ) : (
+                                                <Eye className="w-3 h-3" />
+                                              )}
+                                              <span>预览</span>
+                                            </button>
+                                          )}
                                           <button
                                             type="button"
-                                            onClick={() => handlePreviewAttachment(previewMeta)}
-                                            title={isDocNewWin ? '新窗口打开预览' : '打开弹窗预览'}
-                                            className="px-2 py-0.5 rounded bg-slate-100 hover:bg-[#0284C7] text-slate-700 hover:text-white border border-slate-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                                            onClick={() =>
+                                              setSuppAttachments((prev) =>
+                                                prev.filter((item) => item.id !== f.id)
+                                              )
+                                            }
+                                            className="text-slate-400 hover:text-red-600 p-0.5 cursor-pointer shrink-0"
+                                            title="删除附件"
                                           >
-                                            {isDocNewWin ? (
-                                              <ExternalLink className="w-3 h-3" />
-                                            ) : (
-                                              <Eye className="w-3 h-3" />
-                                            )}
-                                            <span>预览</span>
+                                            <Trash2 className="w-3.5 h-3.5" />
                                           </button>
-                                        )}
-                                        <button
-                                          type="button"
-                                          onClick={() =>
-                                            setSuppAttachments((prev) =>
-                                              prev.filter((item) => item.id !== f.id)
-                                            )
-                                          }
-                                          className="text-slate-400 hover:text-red-600 p-0.5 cursor-pointer shrink-0"
-                                          title="删除附件"
-                                        >
-                                          <Trash2 className="w-3.5 h-3.5" />
-                                        </button>
+                                        </div>
                                       </div>
+                                      <AttachmentSecurityStatusStrip
+                                        item={f}
+                                        onRetryVerify={(target) =>
+                                          runAttachmentSecurityVerification({
+                                            itemId: target.id,
+                                            name: target.name,
+                                            sizeBytes: target.sizeBytes,
+                                            onPatch: patchSuppAttachmentSecurity,
+                                          })
+                                        }
+                                      />
                                     </div>
                                   );
                                 })}
@@ -999,80 +1151,11 @@ export const WorksMyRegistrationsPanel: React.FC<WorksMyRegistrationsPanelProps>
                     <strong>作品提交编号、提交时间戳与电子回执</strong>，全队成员均可在此追溯历次提交记录。
                   </div>
 
-                  {orderedVersions.length === 0 ? (
-                    <div className="py-10 text-center rounded-xl bg-slate-50 border border-dashed border-slate-200 text-slate-400">
-                      当前队伍尚未正式提交作品审核，首次提交后将生成第 1 组提交编号、时间戳与电子回执。
-                    </div>
-                  ) : (
-                    <div className="space-y-3">
-                      {orderedVersions.map((ver, idx) => {
-                        const isLatest = idx === 0;
-                        return (
-                          <div
-                            key={`${ver.version}-${ver.submittedAt}`}
-                            className={`p-4 rounded-xl border space-y-2.5 ${
-                              isLatest
-                                ? 'bg-sky-50/50 border-sky-200'
-                                : 'bg-slate-50/70 border-slate-200'
-                            }`}
-                          >
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <span className="px-2 py-0.5 rounded bg-[#0284C7] text-white font-mono-num font-extrabold text-[11px]">
-                                  {ver.version}
-                                </span>
-                                {isLatest && (
-                                  <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold text-[10px]">
-                                    最新版本
-                                  </span>
-                                )}
-                                <span className="px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-700 font-bold text-[11px]">
-                                  {ver.actionLabel || '作品提交'}
-                                </span>
-                                {ver.operatorName && (
-                                  <span className="text-slate-500">
-                                    提交人：<strong className="text-slate-800">{ver.operatorName}</strong>
-                                  </span>
-                                )}
-                              </div>
-                              <span className="font-mono-num text-slate-500">
-                                {ver.submittedAt}
-                              </span>
-                            </div>
-
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 p-2.5 rounded-lg bg-white border border-slate-200/80">
-                              <div>
-                                <span className="text-slate-400">作品提交编号：</span>
-                                <strong className="font-mono-num text-slate-900">
-                                  {ver.submissionCode || '—'}
-                                </strong>
-                              </div>
-                              <div>
-                                <span className="text-slate-400">电子回执编号：</span>
-                                <strong className="font-mono-num text-[#0369A1]">
-                                  {ver.receiptNo || '—'}
-                                </strong>
-                              </div>
-                            </div>
-
-                            {ver.workTitle && (
-                              <div className="text-slate-700">
-                                <span className="text-slate-500 font-semibold">作品名称：</span>
-                                <strong className="text-slate-900">{ver.workTitle}</strong>
-                              </div>
-                            )}
-
-                            <div className="text-[11px] text-slate-500">
-                              当次提交附件（{ver.fileCount} 份）
-                              {ver.attachmentNames && ver.attachmentNames.length > 0 && (
-                                <span>：{ver.attachmentNames.join('、')}</span>
-                              )}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
+                  <WorksVersionHistoryView
+                    versions={liveTeam.versions || []}
+                    fallbackRejectReason={liveTeam.rejectReason || liveTeam.secretariatRejectReason}
+                    emptyText="当前队伍尚未正式提交作品审核，首次提交后将生成第 1 组提交编号、时间戳与电子回执。"
+                  />
                 </div>
 
                 <div className="px-6 py-3.5 bg-slate-50 border-t border-slate-200 flex justify-end shrink-0">

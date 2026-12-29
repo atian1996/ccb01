@@ -20,19 +20,18 @@ import {
   CheckSquare,
   Square,
   Sparkles,
-  Loader2,
-  Play,
   ClipboardCheck,
   EyeOff,
-  ExternalLink,
   History,
   FileCheck2,
+  FolderDown,
 } from 'lucide-react';
 import {
   computeCompetitionStatus,
   getCompetitionStatusLabel,
   type CompetitionCatalogItem,
 } from '../data/competitionData';
+import { WorksVersionHistoryView } from './WorksVersionHistoryView';
 import {
   WORKS_PROPOSITION_DIRECTIONS,
   DEFAULT_WORKS_SCORING_DIMENSIONS,
@@ -45,10 +44,29 @@ import {
   type WorksExpertScoreRecord,
 } from '../data/worksCompetitionData';
 import {
-  getAttachmentPreviewCategory,
-  buildMockPreviewImageDataUrl,
-  openDocumentPreviewInNewWindow,
-} from '../utils/attachmentPreview';
+  appendDownloadLedgerRecords,
+  buildPreviewManifestRows,
+  buildSignedDownloadLink,
+  computeBatchAggregateStatus,
+  ensureAndLoadReviewDownloadsForAccount,
+  formatDateTimeNow,
+  generateNextBatchId,
+  upsertBatchDownloadBatch,
+  verifyBatchItemRetryPermission,
+  type DownloadLedgerResult,
+  type DownloadLedgerType,
+  type PreviewBatchManifestDraftRow,
+  type WorksBatchDownloadBatch,
+  type WorksBatchDownloadItem,
+  type WorksDownloadLedgerRecord,
+} from '../data/worksReviewDownloadData';
+import { WorksReviewAttachmentViewerModal } from './WorksReviewAttachmentViewerModal';
+import {
+  WorksBatchCreateConfirmModal,
+  WorksBatchDetailModal,
+  WorksBatchHistoryModal,
+  WorksDownloadLedgerModal,
+} from './WorksReviewDownloadModals';
 import type { BackendAdminRoleType } from './AdminRegistrationManagement';
 import type { AuditLogEntry } from './AuthAndUserCenter';
 import { SearchableSchoolSelect } from './SearchableSchoolSelect';
@@ -62,6 +80,7 @@ interface AdminWorksReviewManagementProps {
   institutions?: { id: string; name: string; platformStatus?: string }[];
   adminRole?: BackendAdminRoleType;
   adminName: string;
+  adminUsername?: string;
   adminInstitutionName: string;
   onAddAuditLog?: (entry: Omit<AuditLogEntry, 'id' | 'time'>) => void;
   onToast?: (msg: string) => void;
@@ -191,10 +210,12 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
   institutions = [],
   adminRole = 'school_admin',
   adminName,
+  adminUsername,
   adminInstitutionName,
   onAddAuditLog,
   onToast,
 }) => {
+  const effectiveAccount = (adminUsername || adminName || 'expert').trim();
   const isSchoolStage = reviewStage === 'school';
   const stageLabel = isSchoolStage ? '校内评审' : '初赛评审';
   const showSchoolFilterForManager =
@@ -263,13 +284,20 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
   const [reviewStatusFilter, setReviewStatusFilter] = useState<'all' | 'pending' | 'scored'>('all');
   const [selectedTeamIds, setSelectedTeamIds] = useState<string[]>([]);
 
-  // 异步打包导出任务提示条
-  const [exportJob, setExportJob] = useState<{
-    status: 'packing' | 'done';
-    label: string;
-    progress: number;
-    count: number;
+  // 批量下载清单与个人下载台账状态
+  const [batches, setBatches] = useState<WorksBatchDownloadBatch[]>([]);
+  const [ledgerRecords, setLedgerRecords] = useState<WorksDownloadLedgerRecord[]>([]);
+  const [batchConfirmDraft, setBatchConfirmDraft] = useState<{
+    workCount: number;
+    attachmentCount: number;
+    totalSizeBytes: number;
+    totalSizeLabel: string;
+    rows: PreviewBatchManifestDraftRow[];
   } | null>(null);
+  const [activeBatchId, setActiveBatchId] = useState<string | null>(null);
+  const [batchHistoryModalOpen, setBatchHistoryModalOpen] = useState(false);
+  const [ledgerModalOpen, setLedgerModalOpen] = useState(false);
+  const [ledgerBatchIdFilter, setLedgerBatchIdFilter] = useState('');
 
   // 查看作品详情（只读弹窗，隐藏全部队伍信息）
   const [detailTeam, setDetailTeam] = useState<WorksTeamRecord | null>(null);
@@ -441,6 +469,47 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
     reviewStatusFilter,
   ]);
 
+  // 初始化/切换账号或评审阶段时加载该专家账号下的批量下载清单与个人下载台账
+  useEffect(() => {
+    const firstCfg = worksConfigs[0];
+    const firstComp = competitions.find((c) => c.id === firstCfg?.eventId) || competitions[0];
+    const seedEventId = activeEventRow?.config.eventId || firstCfg?.eventId || 'comp-works-2026';
+    const seedCompTitle =
+      activeEventRow?.competition.title || firstComp?.title || '2026年“长城杯”高校网络安全创新作品赛';
+    const seedTeams = activeEventRow?.teams || getStageTeamsForEvent(seedEventId);
+    const loaded = ensureAndLoadReviewDownloadsForAccount({
+      userAccount: effectiveAccount,
+      userName: adminName,
+      eventId: seedEventId,
+      competitionTitle: seedCompTitle,
+      reviewStage,
+      stageTeams: seedTeams,
+    });
+    setBatches(loaded.batches);
+    setLedgerRecords(loaded.ledger);
+  }, [effectiveAccount, adminName, reviewStage, activeEventRow?.config.eventId]);
+
+  const activeBatchDetail = useMemo(
+    () => batches.find((b) => b.batchId === activeBatchId) || null,
+    [batches, activeBatchId]
+  );
+
+  // 写入个人下载台账记录并持久化
+  const appendLedgerEntries = (entries: Omit<WorksDownloadLedgerRecord, 'id' | 'downloadedAt' | 'operatorName' | 'operatorAccount' | 'clientIp'>[]) => {
+    if (entries.length === 0) return;
+    const nowStr = formatDateTimeNow(new Date());
+    const created: WorksDownloadLedgerRecord[] = entries.map((e, idx) => ({
+      ...e,
+      id: `dl-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+      downloadedAt: nowStr,
+      operatorName: adminName,
+      operatorAccount: effectiveAccount,
+      clientIp: '114.247.50.18',
+    }));
+    appendDownloadLedgerRecords(created);
+    setLedgerRecords((prev) => [...created, ...prev]);
+  };
+
   // 触发下载辅助函数（生成打包清单/文件下载）
   const triggerTextFileDownload = (filename: string, content: string) => {
     const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
@@ -454,86 +523,553 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
-  // 【导出作品】：异步打包下载（未勾选 -> 下载当前筛选条件全部；已勾选 -> 下载所选队伍附件）
-  const handleAsyncExportWorks = () => {
-    if (!activeEventRow) return;
-    const targets =
-      selectedTeamIds.length > 0
-        ? filteredStageWorks.filter((item) => selectedTeamIds.includes(item.team.id))
-        : filteredStageWorks;
+  // 校验当前阶段下载权限（开关开启 & 未超过评审截止时间）
+  const checkStageDownloadPermission = (): { ok: boolean; reason?: string } => {
+    if (!activeEventRow) return { ok: false, reason: '未定位到当前评审赛事上下文' };
+    if (!activeEventRow.isStageReviewOpen) {
+      return { ok: false, reason: `当前【${stageLabel}】开关已关闭，受控下载已被系统拦截` };
+    }
+    if (activeEventRow.isDeadlinePassed) {
+      return {
+        ok: false,
+        reason: `已超过评审截止时间（${activeEventRow.deadline}），受控下载已被系统拦截`,
+      };
+    }
+    return { ok: true };
+  };
 
-    if (targets.length === 0) {
-      notify('当前筛选条件下没有可导出的作品。');
+  // 【批量下载】：未勾选时提示请先勾选作品；已勾选时弹出「生成批量下载清单」确认弹窗
+  const handleOpenBatchConfirmModal = () => {
+    if (!activeEventRow) return;
+    if (selectedTeamIds.length === 0) {
+      notify('请先勾选作品');
+      return;
+    }
+    const selectedTeams = filteredStageWorks
+      .filter((item) => selectedTeamIds.includes(item.team.id))
+      .map((item) => item.team);
+    if (selectedTeams.length === 0) {
+      notify('请先勾选作品');
+      return;
+    }
+    const draft = buildPreviewManifestRows(selectedTeams);
+    setBatchConfirmDraft(draft);
+  };
+
+  // 确认生成批量下载清单并自动打开批次详情大弹窗
+  const handleConfirmGenerateBatch = () => {
+    if (!activeEventRow || !batchConfirmDraft) return;
+    const now = new Date();
+    const nowStr = formatDateTimeNow(now);
+    const batchId = generateNextBatchId(batches, now);
+    const items: WorksBatchDownloadItem[] = batchConfirmDraft.rows.map((r, idx) => {
+      const itemId = `${batchId}-item-${idx + 1}`;
+      const signed = buildSignedDownloadLink(batchId, itemId, now);
+      return {
+        id: itemId,
+        teamId: r.teamId,
+        workCode: r.workCode,
+        workTitle: r.workTitle,
+        attachmentId: r.attachmentId,
+        attachmentName: r.attachmentName,
+        attachmentVersion: r.attachmentVersion,
+        ext: r.ext,
+        sizeBytes: r.sizeBytes,
+        sizeLabel: r.sizeLabel,
+        checksumHash: r.checksumHash,
+        checksumSummary: r.checksumSummary,
+        packNote: r.packNote,
+        transferStatus: 'pending',
+        retryCount: 0,
+        signedUrl: signed.signedUrl,
+        signedExpiresAt: signed.signedExpiresAt,
+        lastUpdatedAt: nowStr,
+      };
+    });
+
+    const newBatch: WorksBatchDownloadBatch = {
+      batchId,
+      eventId: activeEventRow.config.eventId,
+      competitionTitle: activeEventRow.competition.title,
+      reviewStage,
+      createdAt: nowStr,
+      creatorName: adminName,
+      creatorAccount: effectiveAccount,
+      workCount: batchConfirmDraft.workCount,
+      fileCount: items.length,
+      totalSizeBytes: batchConfirmDraft.totalSizeBytes,
+      totalSizeLabel: batchConfirmDraft.totalSizeLabel,
+      status: computeBatchAggregateStatus(items),
+      items,
+    };
+
+    upsertBatchDownloadBatch(newBatch);
+    setBatches((prev) => [newBatch, ...prev]);
+    setBatchConfirmDraft(null);
+    setActiveBatchId(batchId);
+    setSelectedTeamIds([]);
+    notify(`已生成批量下载清单批次 ${batchId}，正在签发短时效下载链接...`);
+
+    // 模拟后端完成摘要签名后流转为「可下载」
+    setTimeout(() => {
+      const readyItems: WorksBatchDownloadItem[] = items.map((it) => ({
+        ...it,
+        transferStatus: 'downloadable',
+        lastUpdatedAt: formatDateTimeNow(new Date()),
+      }));
+      const readyBatch: WorksBatchDownloadBatch = {
+        ...newBatch,
+        status: computeBatchAggregateStatus(readyItems),
+        items: readyItems,
+      };
+      upsertBatchDownloadBatch(readyBatch);
+      setBatches((prev) => prev.map((b) => (b.batchId === batchId ? readyBatch : b)));
+    }, 700);
+  };
+
+  // 更新批次并在本地持久化
+  const updateBatchRecord = (
+    batchId: string,
+    updater: (prev: WorksBatchDownloadBatch) => WorksBatchDownloadBatch
+  ) => {
+    setBatches((prev) =>
+      prev.map((b) => {
+        if (b.batchId !== batchId) return b;
+        const updated = updater(b);
+        const withStatus: WorksBatchDownloadBatch = {
+          ...updated,
+          status: computeBatchAggregateStatus(updated.items),
+        };
+        upsertBatchDownloadBatch(withStatus);
+        return withStatus;
+      })
+    );
+  };
+
+  // 批次内单行下载（触发短时效签名下载 -> 流转为「未完成待确认」并记台账）
+  const handleBatchItemDownload = (batchId: string, item: WorksBatchDownloadItem) => {
+    const targetBatch = batches.find((b) => b.batchId === batchId);
+    if (!targetBatch) return;
+    const perm = checkStageDownloadPermission();
+    if (!perm.ok) {
+      updateBatchRecord(batchId, (b) => ({
+        ...b,
+        items: b.items.map((it) =>
+          it.id === item.id
+            ? {
+                ...it,
+                permissionRevoked: true,
+                revokedReason: perm.reason,
+                lastUpdatedAt: formatDateTimeNow(new Date()),
+              }
+            : it
+        ),
+      }));
+      appendLedgerEntries([
+        {
+          eventId: targetBatch.eventId,
+          taskLabel: `${targetBatch.competitionTitle} · ${stageLabel}`,
+          reviewStage: targetBatch.reviewStage,
+          workCode: item.workCode,
+          workTitle: item.workTitle,
+          attachmentName: item.attachmentName,
+          attachmentVersion: item.attachmentVersion,
+          result: '拦截',
+          detailMessage: perm.reason || '当前评审权限已失效',
+          batchId,
+          downloadType: '批量清单下载',
+        },
+      ]);
+      notify(perm.reason || '当前无权下载该附件');
       return;
     }
 
-    const modeDesc =
-      selectedTeamIds.length > 0
-        ? `已勾选的 ${targets.length} 件作品附件包`
-        : `当前筛选条件下的全部 ${targets.length} 件作品附件包`;
+    triggerTextFileDownload(
+      `${item.workCode}_${item.attachmentVersion}_${item.attachmentName}.txt`,
+      `长城杯受控批量下载凭据回执\n批次号：${batchId}\n作品编号：${item.workCode}\n作品名称：${item.workTitle}\n附件名称：${item.attachmentName} (${item.packNote})\n版本：${item.attachmentVersion}\n大小：${item.sizeLabel}\nSHA256：${item.checksumHash}\n短时效签名链接：${item.signedUrl}\n链接有效期至：${item.signedExpiresAt}\n下载账号：${effectiveAccount}`
+    );
 
-    setExportJob({
-      status: 'packing',
-      label: `正在异步打包：${modeDesc}...`,
-      progress: 25,
-      count: targets.length,
-    });
+    const nowStr = formatDateTimeNow(new Date());
+    updateBatchRecord(batchId, (b) => ({
+      ...b,
+      items: b.items.map((it) =>
+        it.id === item.id
+          ? {
+              ...it,
+              transferStatus: 'unconfirmed',
+              failureReason: '无法确认本地是否保存成功，请确认',
+              lastUpdatedAt: nowStr,
+            }
+          : it
+      ),
+    }));
 
-    setTimeout(() => {
-      setExportJob((prev) => (prev ? { ...prev, progress: 70 } : null));
-    }, 450);
-
-    setTimeout(() => {
-      const manifestLines = [
-        `赛事名称：${activeEventRow.competition.title}`,
-        `评审阶段：${stageLabel}`,
-        `隐私保护：评审端已屏蔽全部参赛队伍信息`,
-        `导出范围：${modeDesc}`,
-        `导出时间：2026-10-28 16:10:00`,
-        '------------------------------------------------------------',
-        ...targets.map(({ team, review }, i) => {
-          const files = team.attachments.map((a) => `${a.name} [${a.sizeLabel}]`).join('；');
-          return `${i + 1}. 作品名称：${team.workTitle}\n   赛道方向：${formatWorksTrackLabel(team)}\n   评审状态：${
-            review.isScored ? `已评（${review.displayScore} 分）` : '未评'
-          }\n   包含附件：${files || '无'}`;
-        }),
-      ];
-      triggerTextFileDownload(
-        `${stageLabel}_作品导出打包清单_${targets.length}件作品.txt`,
-        manifestLines.join('\n')
-      );
-      setExportJob({
-        status: 'done',
-        label: `打包完成！已开始下载 ${modeDesc}`,
-        progress: 100,
-        count: targets.length,
-      });
-      notify(`已完成异步打包下载：${modeDesc}`);
-      setTimeout(() => setExportJob(null), 3500);
-    }, 1000);
+    appendLedgerEntries([
+      {
+        eventId: targetBatch.eventId,
+        taskLabel: `${targetBatch.competitionTitle} · ${stageLabel}`,
+        reviewStage: targetBatch.reviewStage,
+        workCode: item.workCode,
+        workTitle: item.workTitle,
+        attachmentName: item.attachmentName,
+        attachmentVersion: item.attachmentVersion,
+        result: '成功',
+        detailMessage: `已通过短时效签名链接下载（${item.packNote}，待确认本地保存）`,
+        batchId,
+        downloadType: '批量清单下载',
+      },
+    ]);
+    notify(`已触发《${item.attachmentName}》短时效下载，请在清单中确认本地是否保存成功`);
   };
 
-  // 单件作品【打包下载】
+  // 批量下载全部可下载项
+  const handleDownloadAllInBatch = (batchId: string) => {
+    const targetBatch = batches.find((b) => b.batchId === batchId);
+    if (!targetBatch) return;
+    const perm = checkStageDownloadPermission();
+    if (!perm.ok) {
+      appendLedgerEntries([
+        {
+          eventId: targetBatch.eventId,
+          taskLabel: `${targetBatch.competitionTitle} · ${stageLabel}`,
+          reviewStage: targetBatch.reviewStage,
+          workCode: targetBatch.items[0]?.workCode || '—',
+          workTitle: `批次 ${batchId} 全部可下载项`,
+          attachmentName: `共 ${targetBatch.fileCount} 个附件`,
+          attachmentVersion: '—',
+          result: '拦截',
+          detailMessage: perm.reason || '当前评审权限已失效',
+          batchId,
+          downloadType: '批量清单下载',
+        },
+      ]);
+      notify(perm.reason || '当前无权执行批量下载');
+      return;
+    }
+
+    const targets = targetBatch.items.filter(
+      (it) => !it.permissionRevoked && it.transferStatus === 'downloadable'
+    );
+    if (targets.length === 0) {
+      notify('当前批次中没有处于「可下载」状态的附件');
+      return;
+    }
+
+    const summaryLines = [
+      `长城杯批量下载合集包凭据（批次号：${batchId}）`,
+      `赛事：${targetBatch.competitionTitle}（${stageLabel}）`,
+      `下载账号：${effectiveAccount}（${adminName}）`,
+      `本次触发下载文件数：${targets.length} 个`,
+      '------------------------------------------------------------',
+      ...targets.map(
+        (it, i) =>
+          `${i + 1}. [${it.workCode}] ${it.attachmentName} (${it.attachmentVersion} / ${it.sizeLabel} / ${it.packNote})\n   SHA256: ${it.checksumHash}\n   短时效链接: ${it.signedUrl}`
+      ),
+    ];
+    triggerTextFileDownload(`${batchId}_批量可下载项_${targets.length}个文件.txt`, summaryLines.join('\n'));
+
+    const nowStr = formatDateTimeNow(new Date());
+    const targetIds = new Set(targets.map((t) => t.id));
+    updateBatchRecord(batchId, (b) => ({
+      ...b,
+      items: b.items.map((it) =>
+        targetIds.has(it.id)
+          ? {
+              ...it,
+              transferStatus: 'unconfirmed',
+              failureReason: '无法确认本地是否保存成功，请确认',
+              lastUpdatedAt: nowStr,
+            }
+          : it
+      ),
+    }));
+
+    appendLedgerEntries(
+      targets.map((it) => ({
+        eventId: targetBatch.eventId,
+        taskLabel: `${targetBatch.competitionTitle} · ${stageLabel}`,
+        reviewStage: targetBatch.reviewStage,
+        workCode: it.workCode,
+        workTitle: it.workTitle,
+        attachmentName: it.attachmentName,
+        attachmentVersion: it.attachmentVersion,
+        result: '成功' as DownloadLedgerResult,
+        detailMessage: `批量下载全部可下载项已签发短时效链接（${it.packNote}，待确认本地保存）`,
+        batchId,
+        downloadType: '批量清单下载' as DownloadLedgerType,
+      }))
+    );
+    notify(`已触发 ${targets.length} 个可下载附件接收，请核对本地保存情况并确认`);
+  };
+
+  // 确认本地已保存 -> 终态 confirmed_saved
+  const handleConfirmBatchItemSaved = (batchId: string, itemId: string) => {
+    const nowStr = formatDateTimeNow(new Date());
+    updateBatchRecord(batchId, (b) => ({
+      ...b,
+      items: b.items.map((it) =>
+        it.id === itemId
+          ? {
+              ...it,
+              transferStatus: 'confirmed_saved',
+              failureReason: undefined,
+              lastUpdatedAt: nowStr,
+            }
+          : it
+      ),
+    }));
+    notify('已确认该附件本地保存成功');
+  };
+
+  // 标记未保存 -> 流转为 failed
+  const handleMarkBatchItemNotSaved = (batchId: string, itemId: string) => {
+    const targetBatch = batches.find((b) => b.batchId === batchId);
+    const targetItem = targetBatch?.items.find((it) => it.id === itemId);
+    const nowStr = formatDateTimeNow(new Date());
+    updateBatchRecord(batchId, (b) => ({
+      ...b,
+      items: b.items.map((it) =>
+        it.id === itemId
+          ? {
+              ...it,
+              transferStatus: 'failed',
+              failureReason: '用户标记本地未保存成功，请重新申请下载',
+              lastUpdatedAt: nowStr,
+            }
+          : it
+      ),
+    }));
+    if (targetBatch && targetItem) {
+      appendLedgerEntries([
+        {
+          eventId: targetBatch.eventId,
+          taskLabel: `${targetBatch.competitionTitle} · ${stageLabel}`,
+          reviewStage: targetBatch.reviewStage,
+          workCode: targetItem.workCode,
+          workTitle: targetItem.workTitle,
+          attachmentName: targetItem.attachmentName,
+          attachmentVersion: targetItem.attachmentVersion,
+          result: '失败',
+          detailMessage: '专家在清单中标记本地未保存成功',
+          batchId,
+          downloadType: '批量清单下载',
+        },
+      ]);
+    }
+    notify('已标记为「失败」，可点击【重新申请下载】重新鉴权获取凭据');
+  };
+
+  // 选择性重试与实时重新鉴权（仅重测目标行，互不阻断）
+  const handleExecuteRetryBatchItems = (batchId: string, itemIds: string[]) => {
+    const targetBatch = batches.find((b) => b.batchId === batchId);
+    if (!targetBatch) return;
+    const now = new Date();
+    const nowStr = formatDateTimeNow(now);
+    const idSet = new Set(itemIds);
+
+    const compCfg = worksConfigs.find((c) => c.eventId === targetBatch.eventId);
+    const isOpen = compCfg
+      ? targetBatch.reviewStage === 'school'
+        ? Boolean(compCfg.enableSchoolReview)
+        : compCfg.enablePrelimReview ?? true
+      : activeEventRow?.isStageReviewOpen ?? true;
+    const deadlineStr = compCfg
+      ? targetBatch.reviewStage === 'school'
+        ? (effectiveSchoolName && compCfg.schoolReviewDeadlinesByUni?.[effectiveSchoolName]) ||
+          compCfg.schoolReviewDeadline ||
+          compCfg.regEndTime
+        : compCfg.prelimReviewDeadline || compCfg.regEndTime
+      : activeEventRow?.deadline || '2099-12-31 23:59:59';
+    const deadlinePassed = deadlineStr < PLATFORM_REF_TIME;
+
+    let okCount = 0;
+    let revokedCount = 0;
+    const logsToAppend: Omit<
+      WorksDownloadLedgerRecord,
+      'id' | 'downloadedAt' | 'operatorName' | 'operatorAccount' | 'clientIp'
+    >[] = [];
+
+    updateBatchRecord(batchId, (b) => ({
+      ...b,
+      items: b.items.map((it) => {
+        if (!idSet.has(it.id)) return it;
+        const team = worksTeams.find((t) => t.id === it.teamId);
+        const check = verifyBatchItemRetryPermission({
+          item: it,
+          team,
+          reviewStage: b.reviewStage,
+          isStageReviewOpen: isOpen,
+          isDeadlinePassed: deadlinePassed,
+          reviewerName: adminName,
+          adminRole,
+        });
+
+        if (check.ok) {
+          okCount += 1;
+          const nextSigned = buildSignedDownloadLink(batchId, it.id, now);
+          logsToAppend.push({
+            eventId: b.eventId,
+            taskLabel: `${b.competitionTitle} · ${stageLabel}`,
+            reviewStage: b.reviewStage,
+            workCode: it.workCode,
+            workTitle: it.workTitle,
+            attachmentName: it.attachmentName,
+            attachmentVersion: it.attachmentVersion,
+            result: '成功',
+            detailMessage: `重新核验权限通过，已更新短时效签名凭据（第 ${it.retryCount + 1} 次重申）`,
+            batchId,
+            downloadType: '重新申请凭据',
+          });
+          return {
+            ...it,
+            transferStatus: 'downloadable',
+            retryCount: it.retryCount + 1,
+            signedUrl: nextSigned.signedUrl,
+            signedExpiresAt: nextSigned.signedExpiresAt,
+            failureReason: undefined,
+            permissionRevoked: false,
+            revokedReason: undefined,
+            lastUpdatedAt: nowStr,
+          };
+        } else {
+          revokedCount += 1;
+          logsToAppend.push({
+            eventId: b.eventId,
+            taskLabel: `${b.competitionTitle} · ${stageLabel}`,
+            reviewStage: b.reviewStage,
+            workCode: it.workCode,
+            workTitle: it.workTitle,
+            attachmentName: it.attachmentName,
+            attachmentVersion: it.attachmentVersion,
+            result: '拦截',
+            detailMessage: check.reason || '权限已变化，不可重试',
+            batchId,
+            downloadType: '重新申请凭据',
+          });
+          return {
+            ...it,
+            permissionRevoked: true,
+            revokedReason: check.reason || '权限已变化，不可重试',
+            lastUpdatedAt: nowStr,
+          };
+        }
+      }),
+    }));
+
+    appendLedgerEntries(logsToAppend);
+    if (okCount > 0 && revokedCount === 0) {
+      notify(`已完成 ${okCount} 项权限核验并更新短时效下载凭据，可重新下载`);
+    } else if (okCount > 0 && revokedCount > 0) {
+      notify(`${okCount} 项已更新凭据恢复可下载；${revokedCount} 项因权限变化已锁定`);
+    } else if (revokedCount > 0) {
+      notify(`${revokedCount} 项权限已变化，不可重试（详见列表与下载记录）`);
+    }
+  };
+
+  // 单件作品【打包下载】（带权限校验与下载台账落库）
   const handleDownloadSingleTeamBundle = (team: WorksTeamRecord) => {
+    const workCode = getWorksWorkCode(team);
+    const latestVer = getLatestWorksVersion(team);
+    const verLabel = latestVer?.version || 'V1.0';
+    const perm = checkStageDownloadPermission();
+    const taskLabel = `${activeEventRow?.competition.title || '作品赛'} · ${stageLabel}`;
+
+    if (!perm.ok) {
+      appendLedgerEntries([
+        {
+          eventId: activeEventRow?.config.eventId || team.competitionId,
+          taskLabel,
+          reviewStage,
+          workCode,
+          workTitle: team.workTitle,
+          attachmentName: `整件作品附件包（${team.attachments.length}个文件）`,
+          attachmentVersion: verLabel,
+          result: '拦截',
+          detailMessage: perm.reason || '无权限下载',
+          downloadType: '单作品打包',
+        },
+      ]);
+      notify(perm.reason || '当前无权下载该作品附件');
+      return;
+    }
+
     const safeTitle = team.workTitle.slice(0, 24).replace(/[\\/:*?"<>|]/g, '_');
     const content = [
-      `作品打包清单（${stageLabel}）`,
+      `作品受控打包清单（${stageLabel}）`,
+      `作品编号：${workCode}`,
       `作品名称：${team.workTitle}`,
+      `版本：${verLabel}`,
+      `下载账号：${effectiveAccount}（${adminName}）`,
       `赛道方向：${formatWorksTrackLabel(team)}`,
       '附件列表：',
       ...team.attachments.map((a, i) => `${i + 1}. [${a.slot}] ${a.name} (${a.sizeLabel})`),
     ].join('\n');
-    triggerTextFileDownload(`${safeTitle}_作品附件包.txt`, content);
-    notify(`已开始打包下载《${team.workTitle}》的全部作品附件（共 ${team.attachments.length} 个文件）`);
+    triggerTextFileDownload(`${workCode}_${safeTitle}_作品附件包.txt`, content);
+
+    appendLedgerEntries([
+      {
+        eventId: activeEventRow?.config.eventId || team.competitionId,
+        taskLabel,
+        reviewStage,
+        workCode,
+        workTitle: team.workTitle,
+        attachmentName: `整件作品附件包（${team.attachments.length}个文件）`,
+        attachmentVersion: verLabel,
+        result: '成功',
+        detailMessage: `受控打包下载成功（共 ${team.attachments.length} 份附件）`,
+        downloadType: '单作品打包',
+      },
+    ]);
+    notify(`已开始下载作品 ${workCode}《${team.workTitle}》的受控附件包（已记入下载台账）`);
   };
 
-  // 单文件下载
-  const handleDownloadSingleFile = (file: WorksAttachmentItem) => {
+  // 单文件受控下载（带权限校验与下载台账落库）
+  const handleDownloadSingleFile = (file: WorksAttachmentItem, team: WorksTeamRecord) => {
+    const workCode = getWorksWorkCode(team);
+    const latestVer = getLatestWorksVersion(team);
+    const verLabel = latestVer?.version || 'V1.0';
+    const perm = checkStageDownloadPermission();
+    const taskLabel = `${activeEventRow?.competition.title || '作品赛'} · ${stageLabel}`;
+
+    if (!perm.ok) {
+      appendLedgerEntries([
+        {
+          eventId: activeEventRow?.config.eventId || team.competitionId,
+          taskLabel,
+          reviewStage,
+          workCode,
+          workTitle: team.workTitle,
+          attachmentName: file.name,
+          attachmentVersion: verLabel,
+          result: '拦截',
+          detailMessage: perm.reason || '无权限下载',
+          downloadType: '单文件下载',
+        },
+      ]);
+      notify(perm.reason || '当前无权下载该附件');
+      return;
+    }
+
     triggerTextFileDownload(
-      `${file.name}.txt`,
-      `文件名称：${file.name}\n文件大小：${file.sizeLabel}\n上传时间：${file.uploadedAt}\n说明：长城杯作品评审安全下载文件。`
+      `${workCode}_${verLabel}_${file.name}.txt`,
+      `文件名称：${file.name}\n作品编号：${workCode}\n作品版本：${verLabel}\n文件大小：${file.sizeLabel}\n上传时间：${file.uploadedAt}\n下载账号：${effectiveAccount}（${adminName}）\n说明：长城杯作品评审受控下载文件。`
     );
-    notify(`已开始下载文件：${file.name}`);
+
+    appendLedgerEntries([
+      {
+        eventId: activeEventRow?.config.eventId || team.competitionId,
+        taskLabel,
+        reviewStage,
+        workCode,
+        workTitle: team.workTitle,
+        attachmentName: file.name,
+        attachmentVersion: verLabel,
+        result: '成功',
+        detailMessage: '受控单文件下载成功（已写入水印与追溯台账）',
+        downloadType: '单文件下载',
+      },
+    ]);
+    notify(`已开始受控下载文件：${file.name}（已记入下载台账）`);
   };
 
   // 全选 / 单选
@@ -899,9 +1435,31 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
                   ? showSchoolFilterForManager
                     ? '按院校区分各高校的校内评审截止时间、校内专家池及校内评审进度（默认选中第一个院校）'
                     : '面向本校已进入校内评审阶段的作品赛队伍开展专家评审、防泄密预览与动态维度打分'
-                  : '面向全国经高校晋级申报并进入全国初赛评审的作品开展盲评打分、附件导出与进度追踪'}
+                  : '面向全国经高校晋级申报并进入全国初赛评审的作品开展盲评打分、受控下载与进度追踪'}
               </p>
             </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setBatchHistoryModalOpen(true)}
+              className="px-3.5 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              <FileCheck2 className="w-3.5 h-3.5 text-[#0284C7]" />
+              <span>批量下载清单（{batches.length}）</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setLedgerBatchIdFilter('');
+                setLedgerModalOpen(true);
+              }}
+              className="px-3.5 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              <Clock className="w-3.5 h-3.5 text-[#0284C7]" />
+              <span>下载记录（{ledgerRecords.length}）</span>
+            </button>
           </div>
         </div>
 
@@ -1108,6 +1666,54 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
             </table>
           </div>
         </div>
+
+        {/* 批次历史清单与个人下载台账弹窗（一级页面可打开） */}
+        <WorksBatchHistoryModal
+          open={batchHistoryModalOpen}
+          batches={batches}
+          stageLabel={stageLabel}
+          onClose={() => setBatchHistoryModalOpen(false)}
+          onOpenBatchDetail={(batchId) => {
+            setBatchHistoryModalOpen(false);
+            setActiveBatchId(batchId);
+          }}
+          onContinueDownloadBatch={(batchId) => {
+            handleDownloadAllInBatch(batchId);
+          }}
+          onRetryFailedInBatch={(batchId) => {
+            const target = batches.find((b) => b.batchId === batchId);
+            if (!target) return;
+            const retryIds = target.items
+              .filter(
+                (i) =>
+                  !i.permissionRevoked &&
+                  (i.transferStatus === 'failed' || i.transferStatus === 'unconfirmed')
+              )
+              .map((i) => i.id);
+            handleExecuteRetryBatchItems(batchId, retryIds);
+          }}
+          onOpenLedgerForBatch={(batchId) => {
+            setLedgerBatchIdFilter(batchId);
+            setLedgerModalOpen(true);
+          }}
+        />
+        <WorksBatchDetailModal
+          batch={activeBatchDetail}
+          onClose={() => setActiveBatchId(null)}
+          onDownloadItem={handleBatchItemDownload}
+          onConfirmItemSaved={handleConfirmBatchItemSaved}
+          onMarkItemNotSaved={handleMarkBatchItemNotSaved}
+          onDownloadAllDownloadable={handleDownloadAllInBatch}
+          onExecuteRetrySelected={handleExecuteRetryBatchItems}
+        />
+        <WorksDownloadLedgerModal
+          open={ledgerModalOpen}
+          records={ledgerRecords}
+          userName={adminName}
+          userAccount={effectiveAccount}
+          initialBatchIdFilter={ledgerBatchIdFilter}
+          onClose={() => setLedgerModalOpen(false)}
+        />
       </div>
     );
   }
@@ -1167,25 +1773,53 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
             </div>
           </div>
 
-          {/* 顶部操作栏：【导出作品】异步打包下载 */}
+          {/* 顶部操作栏：【批量下载】、【批量下载清单】、【下载记录】 */}
           <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
-              onClick={handleAsyncExportWorks}
-              disabled={exportJob?.status === 'packing'}
-              className="px-4 py-2 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] disabled:opacity-60 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer transition-colors"
+              onClick={handleOpenBatchConfirmModal}
+              aria-disabled={selectedTeamIds.length === 0}
+              title={
+                selectedTeamIds.length === 0
+                  ? '请先勾选作品'
+                  : `已勾选 ${selectedTeamIds.length} 件作品，点击生成批量下载清单`
+              }
+              className={`px-4 py-2 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                selectedTeamIds.length === 0
+                  ? 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
+                  : 'bg-[#0284C7] hover:bg-[#0369A1] text-white shadow-xs cursor-pointer'
+              }`}
             >
-              {exportJob?.status === 'packing' ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Download className="w-3.5 h-3.5" />
-              )}
+              <FolderDown className="w-3.5 h-3.5" />
               <span>
-                导出作品
                 {selectedTeamIds.length > 0
-                  ? `（已选 ${selectedTeamIds.length} 件）`
-                  : `（当前筛选 ${filteredStageWorks.length} 件）`}
+                  ? `批量下载（已选 ${selectedTeamIds.length} 件）`
+                  : '批量下载'}
               </span>
+            </button>
+            {selectedTeamIds.length === 0 && (
+              <span className="text-[11px] font-semibold text-slate-400 whitespace-nowrap">
+                请先勾选作品
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => setBatchHistoryModalOpen(true)}
+              className="px-3.5 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              <FileCheck2 className="w-3.5 h-3.5 text-[#0284C7]" />
+              <span>批量下载清单（{batches.length}）</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setLedgerBatchIdFilter('');
+                setLedgerModalOpen(true);
+              }}
+              className="px-3.5 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              <Clock className="w-3.5 h-3.5 text-[#0284C7]" />
+              <span>下载记录（{ledgerRecords.length}）</span>
             </button>
           </div>
         </div>
@@ -1195,32 +1829,8 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
           <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs font-bold flex items-center gap-2">
             <Lock className="w-4 h-4 text-red-600 shrink-0" />
             <span>
-              当前赛事【{stageLabel}】开关处于关闭状态，评分操作已锁定（需超级管理员或秘书处管理员在作品赛报名管理开启后方可评分）。
+              当前赛事【{stageLabel}】开关处于关闭状态，评分与受控下载操作已锁定（需超级管理员或秘书处管理员在作品赛报名管理开启后方可操作）。
             </span>
-          </div>
-        )}
-
-        {/* 异步打包导出进度条 */}
-        {exportJob && (
-          <div className="p-3.5 rounded-xl bg-sky-50 border border-sky-200 space-y-2 text-xs">
-            <div className="flex items-center justify-between font-bold text-[#0369A1]">
-              <span className="flex items-center gap-2">
-                {exportJob.status === 'packing' ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                )}
-                <span>{exportJob.label}</span>
-              </span>
-              <span className="font-mono">{exportJob.progress}%</span>
-            </div>
-            <div className="w-full h-1.5 bg-sky-100 rounded-full overflow-hidden">
-              <div
-                className={`h-full bg-[#0284C7] transition-all duration-300 ${getProgressWidthClass(
-                  exportJob.progress
-                )}`}
-              />
-            </div>
           </div>
         )}
       </div>
@@ -1608,11 +2218,11 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
                 );
               })()}
 
-              {/* 2. 附件列表（分类展示方案、视频、代码，提供【预览】和【单文件下载】） */}
+              {/* 2. 附件列表（分类展示方案、视频、代码，提供【预览】和【受控文件下载】） */}
               <div className="space-y-3">
                 <div className="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
                   <Paperclip className="w-4 h-4 text-[#0284C7]" />
-                  <span>作品提交附件清单（支持在线预览与单文件下载）</span>
+                  <span>作品提交附件清单（支持在线预览与受控文件下载）</span>
                 </div>
 
                 <div className="space-y-3">
@@ -1660,11 +2270,11 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => handleDownloadSingleFile(att)}
+                                  onClick={() => handleDownloadSingleFile(att, detailTeam)}
                                   className="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 font-bold inline-flex items-center gap-1 cursor-pointer"
                                 >
                                   <Download className="w-3.5 h-3.5" />
-                                  <span>单文件下载</span>
+                                  <span>受控下载</span>
                                 </button>
                               </div>
                             </div>
@@ -1729,83 +2339,12 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
             </div>
 
             <div className="p-6 overflow-y-auto space-y-3 text-xs">
-              {detailTeam.versions.length === 0 ? (
-                <div className="py-10 text-center text-slate-400">暂无正式提交或修改记录</div>
-              ) : (
-                [...detailTeam.versions].reverse().map((v, idx) => (
-                  <div
-                    key={`${v.version}-${v.submittedAt}-${idx}`}
-                    className={`rounded-xl border p-4 space-y-2 ${
-                      idx === 0
-                        ? 'bg-sky-50/70 border-sky-200'
-                        : 'bg-slate-50/70 border-slate-200'
-                    }`}
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <span className="px-2 py-0.5 rounded bg-[#0284C7] text-white font-mono-num font-bold text-[11px]">
-                          {v.version}
-                        </span>
-                        {idx === 0 && (
-                          <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-700 font-bold text-[10px]">
-                            最新版本
-                          </span>
-                        )}
-                        <span className="font-bold text-slate-900">
-                          {v.actionLabel || '作品提交'}
-                        </span>
-                      </div>
-                      <span className="font-mono-num text-[11px] text-slate-500">
-                        {v.submittedAt}
-                      </span>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px] bg-white rounded-lg border border-slate-200/80 px-3 py-2">
-                      <div>
-                        <span className="text-slate-400">提交编号：</span>
-                        <span className="font-mono-num font-bold text-slate-800 break-all">
-                          {v.submissionCode || '—'}
-                        </span>
-                      </div>
-                      <div>
-                        <span className="text-slate-400">电子回执：</span>
-                        <span className="font-mono-num font-bold text-emerald-700 break-all">
-                          {v.receiptNo || '—'}
-                        </span>
-                      </div>
-                      <div>
-                        <span className="text-slate-400">操作角色：</span>
-                        <span className="font-semibold text-slate-700">
-                          {v.actionType === 'admin_edit'
-                            ? '组委会管理员'
-                            : '参赛队长（盲审脱敏）'}
-                        </span>
-                      </div>
-                    </div>
-
-                    {v.workTitle && (
-                      <div className="text-[11px] text-slate-700">
-                        <span className="text-slate-400">版本作品名称：</span>
-                        <span className="font-semibold text-slate-900">{v.workTitle}</span>
-                      </div>
-                    )}
-
-                    {v.attachmentNames && v.attachmentNames.length > 0 && (
-                      <div className="text-[11px] text-slate-500 flex flex-wrap gap-1.5 pt-0.5">
-                        <span className="text-slate-400">版本附件：</span>
-                        {v.attachmentNames.map((name, aIdx) => (
-                          <span
-                            key={aIdx}
-                            className="px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-700 font-medium"
-                          >
-                            {name}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                ))
-              )}
+              <WorksVersionHistoryView
+                versions={detailTeam.versions || []}
+                blindMode={true}
+                fallbackRejectReason={detailTeam.rejectReason || detailTeam.secretariatRejectReason}
+                emptyText="暂无正式提交或修改记录"
+              />
             </div>
 
             <div className="px-6 py-3.5 bg-slate-50 border-t border-slate-200 flex justify-end shrink-0">
@@ -1822,146 +2361,19 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
       )}
 
       {/* =====================================================================
-          弹窗二：附件在线预览弹窗
+          弹窗二：附件在线预览弹窗（动态防泄密水印 + PDF 页码与视频秒数断点记忆）
          ===================================================================== */}
       {previewFileModal && (
-        <div className="fixed inset-0 z-[60] bg-slate-950/80 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-3xl overflow-hidden">
-            <div className="px-5 py-3.5 bg-slate-900 text-white flex items-center justify-between">
-              <div className="flex items-center gap-2 min-w-0">
-                <Eye className="w-4 h-4 text-sky-400 shrink-0" />
-                <span className="text-sm font-bold truncate">{previewFileModal.file.name}</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setPreviewFileModal(null)}
-                className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-white/10 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="relative p-8 bg-slate-100 min-h-[420px] overflow-hidden flex items-center justify-center">
-              {/* 分类预览内容 */}
-              <div className="relative z-10 w-full max-w-xl bg-white rounded-xl border border-slate-200 shadow-md p-6 space-y-4">
-                {(() => {
-                  const pFile = previewFileModal.file;
-                  const pTeam = previewFileModal.team;
-                  const category = getAttachmentPreviewCategory(pFile.name, pFile.ext);
-                  const isBlind = Boolean(activeEventRow?.config.enableBlindReview);
-                  const previewMeta = {
-                    name: pFile.name,
-                    ext: pFile.ext,
-                    sizeLabel: pFile.sizeLabel,
-                    uploadedAt: pFile.uploadedAt,
-                    fileUrl: pFile.fileUrl,
-                    teamName: isBlind ? '盲评作品（队伍信息已脱敏）' : pTeam.teamName,
-                    university: isBlind ? '盲评高校（已隐藏）' : pTeam.university,
-                    workTitle: pTeam.workTitle,
-                    workSummary: pTeam.workSummary,
-                    workInnovation: pTeam.workInnovation,
-                    propositionDirection: formatWorksTrackLabel(pTeam),
-                    kind: 'work_attachment' as const,
-                  };
-
-                  if (pFile.slot === 'demoVideo' || category === 'video') {
-                    return (
-                      <div className="space-y-3">
-                        <div className="aspect-video rounded-xl bg-slate-900 flex flex-col items-center justify-center text-white relative overflow-hidden">
-                          <div className="w-14 h-14 rounded-full bg-[#0284C7]/90 flex items-center justify-center shadow-lg">
-                            <Play className="w-6 h-6 ml-0.5" />
-                          </div>
-                          <p className="text-sm font-bold mt-3 px-4 text-center">
-                            {pTeam.workTitle}
-                          </p>
-                          <p className="text-[11px] text-slate-400 mt-1">
-                            作品演示视频在线播放预览
-                          </p>
-                        </div>
-                      </div>
-                    );
-                  }
-
-                  if (pFile.slot === 'codePackage') {
-                    return (
-                      <div className="space-y-2.5 text-xs">
-                        <div className="font-bold text-slate-900 flex items-center gap-2">
-                          <FileArchive className="w-4 h-4 text-[#0284C7]" />
-                          <span>源码包结构只读预览（{pFile.name}）</span>
-                        </div>
-                        <pre className="p-4 rounded-lg bg-slate-900 text-sky-200 font-mono text-[11px] leading-relaxed overflow-x-auto">
-{`├── README.md                  (${pTeam.workTitle} 部署与复现说明)
-├── docs/
-│   └── architecture.pdf       (系统安全设计方案)
-├── src/
-│   ├── engine/detector.py     (核心检测引擎)
-│   ├── api/gateway.ts         (防护网关入口)
-│   └── eval/benchmark.py      (基准评测脚本)
-└── docker-compose.yml         (一键容器化评测环境)`}
-                        </pre>
-                      </div>
-                    );
-                  }
-
-                  if (category === 'image') {
-                    return (
-                      <div className="space-y-3 text-center">
-                        <img
-                          src={pFile.fileUrl || buildMockPreviewImageDataUrl(previewMeta)}
-                          alt={pFile.name}
-                          className="max-h-[340px] mx-auto rounded-lg border border-slate-200 object-contain bg-slate-50"
-                        />
-                        <div className="text-[11px] text-slate-500">
-                          {pTeam.workTitle} · {pFile.name}（{pFile.sizeLabel}）
-                        </div>
-                      </div>
-                    );
-                  }
-
-                  return (
-                    <div className="space-y-3 text-xs text-slate-700 leading-relaxed">
-                      <div className="border-b border-slate-200 pb-3 flex items-start justify-between gap-3">
-                        <div>
-                          <div className="text-[11px] text-[#0284C7] font-bold">
-                            技术方案在线只读文档预览 · {pFile.ext.toUpperCase()}
-                          </div>
-                          <h4 className="text-base font-extrabold text-slate-900 mt-1">
-                            {pTeam.workTitle}
-                          </h4>
-                          <div className="text-[11px] text-slate-500 mt-0.5">
-                            赛道方向：{formatWorksTrackLabel(pTeam)} · 文件大小：{pFile.sizeLabel}
-                          </div>
-                        </div>
-                        {category === 'document' && (
-                          <button
-                            type="button"
-                            onClick={() => openDocumentPreviewInNewWindow(previewMeta)}
-                            className="px-3 py-1.5 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] text-white text-[11px] font-bold inline-flex items-center gap-1 shrink-0 cursor-pointer"
-                          >
-                            <ExternalLink className="w-3.5 h-3.5" />
-                            <span>新窗口打开文档</span>
-                          </button>
-                        )}
-                      </div>
-                      <div>
-                        <strong>1. 作品简介：</strong>
-                        <p className="mt-1 text-slate-600 whitespace-pre-line">
-                          {pTeam.workSummary || '暂无作品简介'}
-                        </p>
-                      </div>
-                      <div>
-                        <strong>2. 核心创新点：</strong>
-                        <p className="mt-1 text-slate-600 whitespace-pre-line">
-                          {pTeam.workInnovation || '暂无核心创新点说明'}
-                        </p>
-                      </div>
-                    </div>
-                  );
-                })()}
-              </div>
-            </div>
-          </div>
-        </div>
+        <WorksReviewAttachmentViewerModal
+          file={previewFileModal.file}
+          team={previewFileModal.team}
+          userAccount={effectiveAccount}
+          userName={adminName}
+          stageLabel={stageLabel}
+          isBlindReview={Boolean(activeEventRow?.config.enableBlindReview)}
+          onClose={() => setPreviewFileModal(null)}
+          onDownloadFile={(file, team) => handleDownloadSingleFile(file, team)}
+        />
       )}
 
       {/* =====================================================================
@@ -2194,6 +2606,63 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
           </div>
         </div>
       )}
+      {/* =====================================================================
+          弹窗四~七：生成批量下载清单确认 / 批次详情大弹窗 / 批次历史 / 个人下载记录
+         ===================================================================== */}
+      <WorksBatchCreateConfirmModal
+        open={Boolean(batchConfirmDraft)}
+        competitionTitle={activeEventRow.competition.title}
+        stageLabel={stageLabel}
+        draft={batchConfirmDraft}
+        onCancel={() => setBatchConfirmDraft(null)}
+        onConfirm={handleConfirmGenerateBatch}
+      />
+      <WorksBatchDetailModal
+        batch={activeBatchDetail}
+        onClose={() => setActiveBatchId(null)}
+        onDownloadItem={handleBatchItemDownload}
+        onConfirmItemSaved={handleConfirmBatchItemSaved}
+        onMarkItemNotSaved={handleMarkBatchItemNotSaved}
+        onDownloadAllDownloadable={handleDownloadAllInBatch}
+        onExecuteRetrySelected={handleExecuteRetryBatchItems}
+      />
+      <WorksBatchHistoryModal
+        open={batchHistoryModalOpen}
+        batches={batches}
+        stageLabel={stageLabel}
+        onClose={() => setBatchHistoryModalOpen(false)}
+        onOpenBatchDetail={(batchId) => {
+          setBatchHistoryModalOpen(false);
+          setActiveBatchId(batchId);
+        }}
+        onContinueDownloadBatch={(batchId) => {
+          handleDownloadAllInBatch(batchId);
+        }}
+        onRetryFailedInBatch={(batchId) => {
+          const target = batches.find((b) => b.batchId === batchId);
+          if (!target) return;
+          const retryIds = target.items
+            .filter(
+              (i) =>
+                !i.permissionRevoked &&
+                (i.transferStatus === 'failed' || i.transferStatus === 'unconfirmed')
+            )
+            .map((i) => i.id);
+          handleExecuteRetryBatchItems(batchId, retryIds);
+        }}
+        onOpenLedgerForBatch={(batchId) => {
+          setLedgerBatchIdFilter(batchId);
+          setLedgerModalOpen(true);
+        }}
+      />
+      <WorksDownloadLedgerModal
+        open={ledgerModalOpen}
+        records={ledgerRecords}
+        userName={adminName}
+        userAccount={effectiveAccount}
+        initialBatchIdFilter={ledgerBatchIdFilter}
+        onClose={() => setLedgerModalOpen(false)}
+      />
     </div>
   );
 };

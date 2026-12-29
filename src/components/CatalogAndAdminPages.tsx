@@ -117,6 +117,7 @@ import { AdminWorksReviewManagement } from './AdminWorksReviewManagement';
 import { AdminAnalyticsDashboard } from './AdminAnalyticsDashboard';
 import { AdminCertificateManagement } from './AdminCertificateManagement';
 import { AdminAuditLogsManagement } from './AdminAuditLogsManagement';
+import { AdminSecurityPolicy } from './AdminSecurityPolicy';
 import {
   AdminMailTemplatesManagement,
   AdminMailQueueManagement,
@@ -1288,6 +1289,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     | 'users'
     | 'divisions'
     | 'audit-logs'
+    | 'security-policy'
     | 'content-home'
     | 'content-announcements'
     | 'content-news'
@@ -2567,7 +2569,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                       activeMenu === 'institutions' ||
                       activeMenu === 'users' ||
                       activeMenu === 'divisions' ||
-                      activeMenu === 'audit-logs'
+                      activeMenu === 'audit-logs' ||
+                      activeMenu === 'security-policy'
                         ? 'bg-sky-50 text-[#0284C7] border border-sky-200/80'
                         : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
                     }`}
@@ -2658,29 +2661,46 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                       </button>
 
                       {(adminRole === 'super_admin' || adminRole === 'secretariat_admin') && (
-                        <button
-                          type="button"
-                          onClick={() => setActiveMenu('audit-logs')}
-                          className={`w-full px-3 py-2 rounded-lg text-xs font-bold flex items-center justify-between transition-colors cursor-pointer ${
-                            activeMenu === 'audit-logs'
-                              ? 'bg-[#0284C7] text-white shadow-xs'
-                              : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                          }`}
-                        >
-                          <span className="flex items-center gap-2">
-                            <ScrollText className="w-3.5 h-3.5" />
-                            <span>日志审计</span>
-                          </span>
-                          <span
-                            className={`text-[11px] font-mono-num px-1.5 py-0.5 rounded ${
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => setActiveMenu('audit-logs')}
+                            className={`w-full px-3 py-2 rounded-lg text-xs font-bold flex items-center justify-between transition-colors cursor-pointer ${
                               activeMenu === 'audit-logs'
-                                ? 'bg-white/20 text-white'
-                                : 'bg-slate-100 text-slate-600 border border-slate-200/80'
+                                ? 'bg-[#0284C7] text-white shadow-xs'
+                                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                             }`}
                           >
-                            {auditLogs.length}
-                          </span>
-                        </button>
+                            <span className="flex items-center gap-2">
+                              <ScrollText className="w-3.5 h-3.5" />
+                              <span>日志审计</span>
+                            </span>
+                            <span
+                              className={`text-[11px] font-mono-num px-1.5 py-0.5 rounded ${
+                                activeMenu === 'audit-logs'
+                                  ? 'bg-white/20 text-white'
+                                  : 'bg-slate-100 text-slate-600 border border-slate-200/80'
+                              }`}
+                            >
+                              {auditLogs.length}
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setActiveMenu('security-policy')}
+                            className={`w-full px-3 py-2 rounded-lg text-xs font-bold flex items-center justify-between transition-colors cursor-pointer ${
+                              activeMenu === 'security-policy'
+                                ? 'bg-[#0284C7] text-white shadow-xs'
+                                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                            }`}
+                          >
+                            <span className="flex items-center gap-2">
+                              <ShieldCheck className="w-3.5 h-3.5" />
+                              <span>安全策略</span>
+                            </span>
+                          </button>
+                        </>
                       )}
                     </div>
                   )}
@@ -2779,6 +2799,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               <span className="font-bold text-slate-900">系统管理 &rsaquo; 赛区管理</span>
             ) : activeMenu === 'audit-logs' ? (
               <span className="font-bold text-slate-900">系统管理 &rsaquo; 日志审计</span>
+            ) : activeMenu === 'security-policy' ? (
+              <span className="font-bold text-slate-900">系统管理 &rsaquo; 安全策略</span>
             ) : activeMenu === 'content-home' ? (
               <span className="font-bold text-slate-900">内容管理 &rsaquo; 首页配置</span>
             ) : activeMenu === 'content-announcements' ? (
@@ -3027,6 +3049,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               divisions={divisions}
               adminRole={adminRole}
               adminName={effectiveAdminDisplayName}
+              adminUsername={adminUsername}
               adminInstitutionName={
                 currentSchoolInstitution?.name || '北京航空航天大学'
               }
@@ -3190,6 +3213,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                   institutions={institutions}
                   adminRole={adminRole}
                   adminName={effectiveAdminDisplayName}
+                  adminUsername={adminUsername}
                   adminInstitutionName={effectiveAdminInstitutionName}
                   onAddAuditLog={onAddAuditLog}
                   onToast={showToast}
@@ -3238,6 +3262,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                   institutions={institutions}
                   adminRole={adminRole}
                   adminName={effectiveAdminDisplayName}
+                  adminUsername={adminUsername}
                   adminInstitutionName={effectiveAdminInstitutionName}
                   onAddAuditLog={onAddAuditLog}
                   onToast={showToast}
@@ -3398,6 +3423,12 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               onAddAuditLog={onAddAuditLog}
               onToast={showToast}
             />
+          ) : activeMenu === 'security-policy' ? (
+            <AdminSecurityPolicy
+              adminName={effectiveAdminDisplayName}
+              onAddAuditLog={onAddAuditLog}
+              onToast={showToast}
+            />
           ) : activeMenu === 'content-home' ? (
             <AdminHomeConfigManagement
               homeBanners={homeBanners}
@@ -3424,6 +3455,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
             <AdminMomentsManagement
               momentsList={managedMoments}
               onChangeMomentsList={onUpdateManagedMoments}
+              operatorName={effectiveAdminDisplayName}
+              onAddAuditLog={onAddAuditLog}
             />
           ) : activeMenu === 'content-excellent-works' ? (
             <AdminExcellentWorksManagement

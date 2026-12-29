@@ -110,6 +110,7 @@ export interface AnalyticsGlobalFilter {
   competitionIds: string[];
   trackFilter: string; // 'all' | '自由作品赛' | propositionDirection
   region: RegionSelection;
+  university: string;
   regStartDate: string;
   regEndDate: string;
   compStartDate: string;

@@ -132,6 +132,36 @@ export interface ExpertHistoricalSnapshot {
 
 export type ExpertCertCategory = 'school' | 'competition';
 
+export interface ExpertCertAuditRecord {
+  id: string;
+  time: string;
+  operator: string;
+  action: string;
+  result: 'submitted' | 'approved' | 'rejected' | 'updated';
+  comment?: string;
+  versionCode?: string;
+}
+
+export interface ExpertCertProfileSnapshot {
+  id: string;
+  versionCode: string; // V1.0, V2.0...
+  status: 'active' | 'pending_review' | 'history' | 'rejected';
+  submittedAt: string;
+  reviewedAt?: string;
+  reviewer?: string;
+  reviewComment?: string;
+  data: {
+    schoolOption: string;
+    organization: string;
+    position: string;
+    specialty: string;
+    bio: string;
+    attachments: VerificationAttachmentItem[];
+    keywordRows?: ExpertKeywordRow[];
+    customKeywords?: string[];
+  };
+}
+
 export interface ExpertCertApplicationRecord {
   id: string;
   /** 专家认证类别：school=高校专家认证，competition=大赛专家认证 */
@@ -165,6 +195,115 @@ export interface ExpertCertApplicationRecord {
   activeTasks: ExpertActiveReviewTask[];
   /** 正偏离：历史评审使用快照（用于后台详情页底部折叠面板溯源） */
   historicalSnapshots: ExpertHistoricalSnapshot[];
+  /** 审核记录时间线（申请/变更提交/审核通过/驳回） */
+  auditRecords?: ExpertCertAuditRecord[];
+  /** 历次版本专家资料快照（支持对比原已入库版本与变更待审版本） */
+  profileSnapshots?: ExpertCertProfileSnapshot[];
+}
+
+export function resolveExpertProfileSnapshots(
+  rec: ExpertCertApplicationRecord
+): ExpertCertProfileSnapshot[] {
+  if (rec.profileSnapshots && rec.profileSnapshots.length > 0) {
+    return rec.profileSnapshots;
+  }
+  const baseSnapshot: ExpertCertProfileSnapshot = {
+    id: `${rec.id}-snap-v1`,
+    versionCode: 'V1.0',
+    status: rec.status === 'rejected' && !rec.pendingChangeData ? 'rejected' : 'active',
+    submittedAt: rec.reviewedAt || rec.submittedAt,
+    reviewedAt: rec.reviewedAt,
+    reviewer: rec.reviewer,
+    reviewComment: rec.pendingChangeData
+      ? '首次认证核验通过并正式入库'
+      : rec.reviewComment || (rec.status === 'approved' ? '资质核验通过并正式入库' : undefined),
+    data: {
+      schoolOption: rec.schoolOption,
+      organization: rec.organization,
+      position: rec.position,
+      specialty: rec.specialty,
+      bio: rec.bio,
+      attachments: rec.attachments || [],
+      keywordRows: rec.keywordRows || [],
+      customKeywords: rec.customKeywords || [],
+    },
+  };
+  if (rec.pendingChangeData) {
+    const pendingSnap: ExpertCertProfileSnapshot = {
+      id: `${rec.id}-snap-v2`,
+      versionCode: 'V2.0',
+      status: 'pending_review',
+      submittedAt: rec.submittedAt,
+      data: {
+        schoolOption: rec.pendingChangeData.schoolOption,
+        organization: rec.pendingChangeData.organization,
+        position: rec.pendingChangeData.position,
+        specialty: rec.pendingChangeData.specialty,
+        bio: rec.pendingChangeData.bio,
+        attachments:
+          rec.pendingChangeData.attachments && rec.pendingChangeData.attachments.length > 0
+            ? rec.pendingChangeData.attachments
+            : rec.attachments || [],
+        keywordRows: rec.keywordRows || [],
+        customKeywords: rec.customKeywords || [],
+      },
+    };
+    return [baseSnapshot, pendingSnap];
+  }
+  return [baseSnapshot];
+}
+
+export function resolveExpertAuditRecords(
+  rec: ExpertCertApplicationRecord
+): ExpertCertAuditRecord[] {
+  if (rec.auditRecords && rec.auditRecords.length > 0) {
+    return rec.auditRecords;
+  }
+  const list: ExpertCertAuditRecord[] = [];
+  if (rec.pendingChangeData) {
+    list.push({
+      id: `${rec.id}-aud-init`,
+      time: rec.reviewedAt || rec.submittedAt,
+      operator: rec.reviewer || '系统审核员',
+      action: '首次入库认证审核',
+      result: 'approved',
+      comment: '原认证资料核验通过并纳入专家库',
+      versionCode: 'V1.0',
+    });
+    list.push({
+      id: `${rec.id}-aud-change`,
+      time: rec.submittedAt,
+      operator: rec.realName || rec.username,
+      action: '提交认证资料变更申请',
+      result: 'submitted',
+      comment: '专家申请修改所属单位/专业领域等认证信息，等待管理员复核',
+      versionCode: 'V2.0',
+    });
+    return list;
+  }
+  list.push({
+    id: `${rec.id}-aud-sub`,
+    time: rec.submittedAt,
+    operator: rec.realName || rec.username,
+    action: '提交专家认证申请',
+    result: 'submitted',
+    comment: '首次提交资质认证材料',
+    versionCode: 'V1.0',
+  });
+  if (rec.reviewedAt || rec.status === 'approved' || rec.status === 'rejected') {
+    list.push({
+      id: `${rec.id}-aud-rev`,
+      time: rec.reviewedAt || rec.submittedAt,
+      operator: rec.reviewer || '管理员',
+      action: rec.status === 'approved' ? '专家认证审核通过' : '专家认证审核驳回',
+      result: rec.status === 'approved' ? 'approved' : 'rejected',
+      comment:
+        rec.reviewComment ||
+        (rec.status === 'approved' ? '资质核验通过并正式入库' : '材料不符合要求'),
+      versionCode: 'V1.0',
+    });
+  }
+  return list;
 }
 
 export interface UserExpertCertState {

@@ -42,6 +42,9 @@ import {
   GripVertical,
   ArrowUp,
   ArrowDown,
+  Paperclip,
+  RotateCcw,
+  AlertTriangle,
 } from 'lucide-react';
 import {
   NOTICE_ITEMS,
@@ -63,6 +66,17 @@ import {
   INITIAL_PAST_REVIEWS,
   type PastReviewItem,
 } from '../data/excellentWorksData';
+import {
+  buildInitialMomentVersionMap,
+  buildInitialPastReviewVersionMap,
+  extractMediaRefsFromMarkdown,
+  formatNowVersionTime,
+  getCurrentPublishedVersion,
+  getNextVersionNumber,
+  type ContentAttachmentRef,
+  type ContentVersionRecord,
+} from '../data/contentVersionData';
+import { ContentVersionModals } from './ContentVersionModals';
 import {
   getEffectiveUserStatus,
   resolveTeamAuditStages,
@@ -814,6 +828,8 @@ export interface ManagedMomentItem {
   videoUrl?: string; // 视频文件地址或外链地址
   videoDuration?: string; // 视频时长（如 04:28）
   videoHighlights?: string[]; // 视频看点时间轴
+  attachments?: ContentAttachmentRef[]; // 附件清单
+  currentVersionCode?: string; // 当前线上版本号（如 V2）
   publishStatus: ContentPublishStatus;
   publishTime: string;
   isPinned: boolean;
@@ -3647,6 +3663,16 @@ export const AdminNewsManagement: React.FC<AdminNewsManagementProps> = ({
 interface AdminMomentsManagementProps {
   momentsList: ManagedMomentItem[];
   onChangeMomentsList: React.Dispatch<React.SetStateAction<ManagedMomentItem[]>>;
+  operatorName?: string;
+  onAddAuditLog?: (log: {
+    operator: string;
+    ip: string;
+    location: string;
+    device: string;
+    action: string;
+    result: '成功' | '失败';
+    detail: string;
+  }) => void;
 }
 
 const MOMENT_CATEGORIES: MomentCategory[] = ['进展报道', '专家观点', '团队风采', '赛事花絮'];
@@ -3667,26 +3693,45 @@ const DEFAULT_MOMENT_COVER_SVG = `data:image/svg+xml;utf8,${encodeURIComponent(
   </svg>`
 )}`;
 
+function formatBytesCompact(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 export const AdminMomentsManagement: React.FC<AdminMomentsManagementProps> = ({
   momentsList,
-  onChangeMomentsList
+  onChangeMomentsList,
+  operatorName = '系统超级管理员',
+  onAddAuditLog,
 }) => {
-  // 筛选状态：标题（模糊）、分类、发布状态、发布时间范围（与赛事新闻对齐，仅保留分类筛选项）
+  // 筛选状态：标题（模糊）、分类、发布状态、发布时间范围
   const [searchTitle, setSearchTitle] = useState('');
   const [filterCategory, setFilterCategory] = useState<'ALL' | MomentCategory>('ALL');
   const [filterStatus, setFilterStatus] = useState<'ALL' | ContentPublishStatus>('ALL');
   const [dateStart, setDateStart] = useState('');
   const [dateEnd, setDateEnd] = useState('');
 
+  // 版本记录状态（按实体 id 存储多版本历史）
+  const [versionMap, setVersionMap] = useState<Record<string, ContentVersionRecord[]>>(() =>
+    buildInitialMomentVersionMap(momentsList)
+  );
+  const [versionModalItem, setVersionModalItem] = useState<{
+    id: string;
+    title: string;
+  } | null>(null);
+  const [restoredFromVersionCode, setRestoredFromVersionCode] = useState<string | null>(null);
+  const [publishConfirmMode, setPublishConfirmMode] = useState<'immediate' | 'scheduled' | null>(null);
+
   // 新增 / 编辑表单状态
   const [editingItem, setEditingItem] = useState<ManagedMomentItem | null>(null);
   const [isFormOpen, setIsFormOpen] = useState(false);
 
-  // 删除确认弹窗与发布确认弹窗
+  // 删除确认弹窗与列表直接发布确认弹窗
   const [deletingItem, setDeletingItem] = useState<ManagedMomentItem | null>(null);
   const [publishingItem, setPublishingItem] = useState<ManagedMomentItem | null>(null);
 
-  // 表单字段（与赛事新闻完全一致，仅多一个分类）
+  // 表单字段
   const [formTitle, setFormTitle] = useState('');
   const [formCategory, setFormCategory] = useState<MomentCategory>('进展报道');
   const [formCover, setFormCover] = useState(DEFAULT_MOMENT_COVER_SVG);
@@ -3694,6 +3739,7 @@ export const AdminMomentsManagement: React.FC<AdminMomentsManagementProps> = ({
   const [formSource, setFormSource] = useState('大赛组委会');
   const [formContent, setFormContent] = useState('');
   const [formVideoUrl, setFormVideoUrl] = useState('');
+  const [formAttachments, setFormAttachments] = useState<ContentAttachmentRef[]>([]);
   const [formPublishMode, setFormPublishMode] = useState<'immediate' | 'scheduled'>('immediate');
   const [formScheduleTime, setFormScheduleTime] = useState('2026-04-25T09:00');
   const [formIsPinned, setFormIsPinned] = useState(false);
@@ -3702,6 +3748,20 @@ export const AdminMomentsManagement: React.FC<AdminMomentsManagementProps> = ({
   const triggerToast = (msg: string) => {
     setToastMsg(msg);
     setTimeout(() => setToastMsg(null), 3200);
+  };
+
+  const getItemVersions = (item: { id: string; title?: string }): ContentVersionRecord[] => {
+    return versionMap[item.id] || [];
+  };
+
+  const getDisplayVersionCode = (item: ManagedMomentItem): string => {
+    const live = getCurrentPublishedVersion(versionMap[item.id] || []);
+    if (live) return live.versionCode;
+    if (item.currentVersionCode) return item.currentVersionCode;
+    const latest = [...(versionMap[item.id] || [])].sort(
+      (a, b) => b.versionNumber - a.versionNumber
+    )[0];
+    return latest?.versionCode || 'V1';
   };
 
   const filteredMoments = useMemo(() => {
@@ -3724,6 +3784,7 @@ export const AdminMomentsManagement: React.FC<AdminMomentsManagementProps> = ({
 
   const openCreateForm = () => {
     setEditingItem(null);
+    setRestoredFromVersionCode(null);
     setFormTitle('');
     setFormCategory('进展报道');
     setFormCover(DEFAULT_MOMENT_COVER_SVG);
@@ -3731,6 +3792,7 @@ export const AdminMomentsManagement: React.FC<AdminMomentsManagementProps> = ({
     setFormSource('大赛组委会秘书处');
     setFormContent('');
     setFormVideoUrl('');
+    setFormAttachments([]);
     setFormPublishMode('immediate');
     setFormScheduleTime('2026-04-25T09:00');
     setFormIsPinned(false);
@@ -3739,6 +3801,7 @@ export const AdminMomentsManagement: React.FC<AdminMomentsManagementProps> = ({
 
   const openEditForm = (item: ManagedMomentItem) => {
     setEditingItem(item);
+    setRestoredFromVersionCode(null);
     setFormTitle(item.title);
     setFormCategory(item.category);
     setFormCover(item.coverImage || DEFAULT_MOMENT_COVER_SVG);
@@ -3746,58 +3809,347 @@ export const AdminMomentsManagement: React.FC<AdminMomentsManagementProps> = ({
     setFormSource(item.source || '大赛组委会');
     setFormContent(item.content || '');
     setFormVideoUrl(item.videoUrl || '');
+    setFormAttachments(item.attachments ? [...item.attachments] : []);
     setFormPublishMode(item.publishStatus === 'unpublished' ? 'scheduled' : 'immediate');
     setFormScheduleTime(item.publishTime.replace(' ', 'T').slice(0, 16));
     setFormIsPinned(item.isPinned);
     setIsFormOpen(true);
   };
 
-  const handleSaveMoment = (saveAsUnpublished: boolean) => {
+  const upsertPendingVersion = (
+    entityId: string,
+    payload: {
+      title: string;
+      body: string;
+      summary: string;
+      category: MomentCategory;
+      sourceText: string;
+      coverImage: string;
+      videoUrl?: string;
+      isPinned: boolean;
+      attachments: ContentAttachmentRef[];
+      restoredFrom?: string | null;
+      scheduleTime?: string;
+      publishMode: 'immediate' | 'scheduled';
+    }
+  ): ContentVersionRecord => {
+    const existing = versionMap[entityId] || [];
+    const oldPending = existing.find((v) => v.status === 'pending');
+    const nextNumber = oldPending ? oldPending.versionNumber : getNextVersionNumber(existing);
+    const refs = extractMediaRefsFromMarkdown(payload.body, {
+      coverImage: payload.coverImage,
+      videoUrl: payload.videoUrl,
+      attachments: payload.attachments,
+    });
+    const pendingRec: ContentVersionRecord = {
+      id: oldPending ? oldPending.id : `${entityId}-v${nextNumber}-${Date.now()}`,
+      entityId,
+      versionNumber: nextNumber,
+      versionCode: `V${nextNumber}`,
+      title: payload.title,
+      body: payload.body,
+      ...refs,
+      status: 'pending',
+      publisher: operatorName,
+      publishedAt: payload.publishMode === 'scheduled' && payload.scheduleTime ? payload.scheduleTime.replace('T', ' ') : '—',
+      source: payload.restoredFrom ? 'history_restore' : 'normal_edit',
+      restoredFromVersion: payload.restoredFrom || undefined,
+      snapshotMeta: {
+        summary: payload.summary,
+        category: payload.category,
+        sourceText: payload.sourceText,
+        coverImage: payload.coverImage,
+        videoUrl: payload.videoUrl,
+        isPinned: payload.isPinned,
+        publishMode: payload.publishMode,
+        scheduleTime: payload.scheduleTime,
+        attachments: payload.attachments,
+      },
+    };
+    const nextList = [pendingRec, ...existing.filter((v) => v.id !== pendingRec.id)];
+    setVersionMap((prev) => ({ ...prev, [entityId]: nextList }));
+    return pendingRec;
+  };
+
+  const handleRestoreMomentVersionToDraft = (targetVer: ContentVersionRecord) => {
+    const targetItem = momentsList.find((m) => m.id === targetVer.entityId) || editingItem;
+    if (!targetItem) return;
+    const meta = targetVer.snapshotMeta || {};
+    const restoredTitle = targetVer.title;
+    const restoredBody = targetVer.body;
+    const restoredAttachments = meta.attachments ? [...meta.attachments] : [];
+    const restoredCategory = (meta.category as MomentCategory) || targetItem.category;
+    const restoredSummary = meta.summary ?? targetItem.summary;
+    const restoredSource = meta.sourceText ?? targetItem.source;
+    const restoredCover = meta.coverImage || targetItem.coverImage || DEFAULT_MOMENT_COVER_SVG;
+    const restoredVideo = meta.videoUrl ?? targetItem.videoUrl ?? '';
+    const restoredPinned = meta.isPinned ?? targetItem.isPinned;
+
+    upsertPendingVersion(targetItem.id, {
+      title: restoredTitle,
+      body: restoredBody,
+      summary: restoredSummary,
+      category: restoredCategory,
+      sourceText: restoredSource,
+      coverImage: restoredCover,
+      videoUrl: restoredVideo || undefined,
+      isPinned: restoredPinned,
+      attachments: restoredAttachments,
+      restoredFrom: targetVer.versionCode,
+      publishMode: 'immediate',
+    });
+
+    setEditingItem(targetItem);
+    setRestoredFromVersionCode(targetVer.versionCode);
+    setFormTitle(restoredTitle);
+    setFormCategory(restoredCategory);
+    setFormCover(restoredCover);
+    setFormSummary(restoredSummary);
+    setFormSource(restoredSource);
+    setFormContent(restoredBody);
+    setFormVideoUrl(restoredVideo);
+    setFormAttachments(restoredAttachments);
+    setFormIsPinned(restoredPinned);
+    setFormPublishMode('immediate');
+    setIsFormOpen(true);
+
+    onAddAuditLog?.({
+      operator: operatorName,
+      ip: '202.112.128.45',
+      location: '北京市海淀区',
+      device: 'Admin Console',
+      action: '赛事动态历史版本恢复为待发布稿',
+      result: '成功',
+      detail: `将《${targetItem.title}》的 ${targetVer.versionCode} 恢复为待发布稿，尚未修改线上内容`,
+    });
+    triggerToast(`已将 ${targetVer.versionCode} 恢复为待发布稿，请确认内容后发布`);
+  };
+
+  const validateMomentForm = (): boolean => {
     if (!formTitle.trim()) {
       triggerToast('请填写赛事动态标题（限64字以内）');
-      return;
+      return false;
     }
     if (formTitle.trim().length > 64) {
       triggerToast('动态标题不能超过64个字符');
-      return;
+      return false;
     }
     if (!formContent.trim()) {
       triggerToast('请填写动态正文内容');
-      return;
+      return false;
     }
+    return true;
+  };
 
-    const nowStr = new Date().toISOString().slice(0, 16).replace('T', ' ');
-    const finalStatus: ContentPublishStatus =
-      saveAsUnpublished || formPublishMode === 'scheduled' ? 'unpublished' : 'published';
-    const finalPublishTime =
-      formPublishMode === 'scheduled' ? formScheduleTime.replace('T', ' ') : editingItem?.publishTime || nowStr;
+  const handleSaveAsPendingDraft = () => {
+    if (!validateMomentForm()) return;
+    const summaryText = formSummary.trim() || formContent.trim().slice(0, 80) + '...';
+    const hasVideo = Boolean(formVideoUrl.trim());
+    if (editingItem) {
+      const pending = upsertPendingVersion(editingItem.id, {
+        title: formTitle.trim(),
+        body: formContent,
+        summary: summaryText,
+        category: formCategory,
+        sourceText: formSource.trim() || '大赛组委会',
+        coverImage: formCover.trim() || DEFAULT_MOMENT_COVER_SVG,
+        videoUrl: hasVideo ? formVideoUrl.trim() : undefined,
+        isPinned: formIsPinned,
+        attachments: formAttachments,
+        restoredFrom: restoredFromVersionCode,
+        publishMode: formPublishMode,
+        scheduleTime: formScheduleTime,
+      });
+      // 若线上内容尚未发布，同步列表展示信息；若已发布，不直接改动线上内容
+      if (editingItem.publishStatus !== 'published') {
+        onChangeMomentsList((prev) =>
+          prev.map((m) =>
+            m.id === editingItem.id
+              ? {
+                  ...m,
+                  title: formTitle.trim(),
+                  category: formCategory,
+                  mediaType: hasVideo ? 'video' : 'article',
+                  coverImage: formCover.trim() || DEFAULT_MOMENT_COVER_SVG,
+                  summary: summaryText,
+                  source: formSource.trim() || '大赛组委会',
+                  content: formContent,
+                  videoUrl: hasVideo ? formVideoUrl.trim() : undefined,
+                  attachments: formAttachments,
+                  currentVersionCode: pending.versionCode,
+                }
+              : m
+          )
+        );
+      }
+      onAddAuditLog?.({
+        operator: operatorName,
+        ip: '202.112.128.45',
+        location: '北京市海淀区',
+        device: 'Admin Console',
+        action: '保存赛事动态待发布稿',
+        result: '成功',
+        detail: `动态《${formTitle.trim()}》已生成待发布稿 ${pending.versionCode}（不直接影响线上版本）`,
+      });
+      triggerToast(
+        editingItem.publishStatus === 'published'
+          ? `已保存待发布稿 ${pending.versionCode}，线上已发布版本保持不变`
+          : `已保存为未发布待发布稿 ${pending.versionCode}`
+      );
+    } else {
+      const newId = `mmom-${Date.now()}`;
+      const nowStr = formatNowVersionTime().slice(0, 16);
+      const pending = upsertPendingVersion(newId, {
+        title: formTitle.trim(),
+        body: formContent,
+        summary: summaryText,
+        category: formCategory,
+        sourceText: formSource.trim() || '大赛组委会',
+        coverImage: formCover.trim() || DEFAULT_MOMENT_COVER_SVG,
+        videoUrl: hasVideo ? formVideoUrl.trim() : undefined,
+        isPinned: formIsPinned,
+        attachments: formAttachments,
+        publishMode: formPublishMode,
+        scheduleTime: formScheduleTime,
+      });
+      const created: ManagedMomentItem = {
+        id: newId,
+        title: formTitle.trim(),
+        category: formCategory,
+        mediaType: hasVideo ? 'video' : 'article',
+        coverImage: formCover.trim() || DEFAULT_MOMENT_COVER_SVG,
+        summary: summaryText,
+        source: formSource.trim() || '大赛组委会',
+        content: formContent,
+        videoUrl: hasVideo ? formVideoUrl.trim() : undefined,
+        videoDuration: hasVideo ? '03:30' : undefined,
+        attachments: formAttachments,
+        currentVersionCode: pending.versionCode,
+        publishStatus: 'unpublished',
+        publishTime: nowStr,
+        isPinned: formIsPinned,
+        viewsCount: 1,
+      };
+      onChangeMomentsList((prev) => [created, ...prev]);
+      triggerToast(`已保存为待发布稿 ${pending.versionCode}《${created.title}》`);
+    }
+    setIsFormOpen(false);
+    setRestoredFromVersionCode(null);
+  };
+
+  const handleRequestPublishFromForm = () => {
+    if (!validateMomentForm()) return;
+    setPublishConfirmMode(formPublishMode);
+  };
+
+  const handleConfirmPublishFromForm = () => {
+    if (!publishConfirmMode) return;
+    const isScheduled = publishConfirmMode === 'scheduled';
+    const nowFull = formatNowVersionTime();
+    const finalPublishTime = isScheduled
+      ? `${formScheduleTime.replace('T', ' ')}:00`.slice(0, 19)
+      : nowFull;
+    const entityId = editingItem ? editingItem.id : `mmom-${Date.now()}`;
+    const summaryText = formSummary.trim() || formContent.trim().slice(0, 80) + '...';
     const hasVideo = Boolean(formVideoUrl.trim());
 
-    const newRecord: ManagedMomentItem = {
-      id: editingItem ? editingItem.id : `mmom-${Date.now()}`,
-      title: formTitle.trim(),
-      category: formCategory,
-      mediaType: hasVideo ? 'video' : 'article',
+    const existing = versionMap[entityId] || [];
+    const oldPending = existing.find((v) => v.status === 'pending');
+    const nextNum = oldPending ? oldPending.versionNumber : getNextVersionNumber(existing);
+    const nextCode = `V${nextNum}`;
+    const refs = extractMediaRefsFromMarkdown(formContent, {
       coverImage: formCover.trim() || DEFAULT_MOMENT_COVER_SVG,
-      summary: formSummary.trim() || formContent.trim().slice(0, 80) + '...',
-      source: formSource.trim() || '大赛组委会',
-      content: formContent,
-      images: editingItem?.images,
       videoUrl: hasVideo ? formVideoUrl.trim() : undefined,
-      videoDuration: hasVideo ? editingItem?.videoDuration || '03:30' : undefined,
-      publishStatus: finalStatus,
-      publishTime: finalPublishTime,
-      isPinned: formIsPinned,
-      viewsCount: editingItem ? editingItem.viewsCount : 1
+      attachments: formAttachments,
+    });
+
+    const newVersionRec: ContentVersionRecord = {
+      id: `${entityId}-v${nextNum}-${Date.now()}`,
+      entityId,
+      versionNumber: nextNum,
+      versionCode: nextCode,
+      title: formTitle.trim(),
+      body: formContent,
+      ...refs,
+      status: isScheduled ? 'pending' : 'published',
+      publisher: operatorName,
+      publishedAt: finalPublishTime,
+      source: restoredFromVersionCode ? 'history_restore' : 'normal_edit',
+      restoredFromVersion: restoredFromVersionCode || undefined,
+      snapshotMeta: {
+        summary: summaryText,
+        category: formCategory,
+        sourceText: formSource.trim() || '大赛组委会',
+        coverImage: formCover.trim() || DEFAULT_MOMENT_COVER_SVG,
+        videoUrl: hasVideo ? formVideoUrl.trim() : undefined,
+        isPinned: formIsPinned,
+        publishMode: publishConfirmMode,
+        scheduleTime: formScheduleTime,
+        attachments: formAttachments,
+      },
     };
 
-    if (editingItem) {
-      onChangeMomentsList((prev) => prev.map((m) => (m.id === editingItem.id ? newRecord : m)));
-      triggerToast(`已更新赛事动态《${newRecord.title}》`);
+    const updatedVersions: ContentVersionRecord[] = [
+      newVersionRec,
+      ...existing
+        .filter((v) => v.status !== 'pending')
+        .map((v) =>
+          !isScheduled && v.status === 'published'
+            ? { ...v, status: 'history' as const }
+            : v
+        ),
+    ];
+    setVersionMap((prev) => ({ ...prev, [entityId]: updatedVersions }));
+
+    if (isScheduled && editingItem?.publishStatus === 'published') {
+      // 定时发布待发布稿不直接覆盖当前线上版本
+      triggerToast(`已设定定时发布待发布稿 ${nextCode}（${finalPublishTime}），当前线上版本保持不变`);
     } else {
-      onChangeMomentsList((prev) => [newRecord, ...prev]);
-      triggerToast(finalStatus === 'unpublished' ? `已保存为未发布《${newRecord.title}》` : `已发布赛事动态《${newRecord.title}》`);
+      const nextRecord: ManagedMomentItem = {
+        id: entityId,
+        title: formTitle.trim(),
+        category: formCategory,
+        mediaType: hasVideo ? 'video' : 'article',
+        coverImage: formCover.trim() || DEFAULT_MOMENT_COVER_SVG,
+        summary: summaryText,
+        source: formSource.trim() || '大赛组委会',
+        content: formContent,
+        images: editingItem?.images,
+        videoUrl: hasVideo ? formVideoUrl.trim() : undefined,
+        videoDuration: hasVideo ? editingItem?.videoDuration || '03:30' : undefined,
+        attachments: formAttachments,
+        currentVersionCode: nextCode,
+        publishStatus: isScheduled ? 'unpublished' : 'published',
+        publishTime: finalPublishTime.slice(0, 16),
+        isPinned: formIsPinned,
+        viewsCount: editingItem ? editingItem.viewsCount : 1,
+      };
+      if (editingItem) {
+        onChangeMomentsList((prev) =>
+          prev.map((m) => (m.id === editingItem.id ? nextRecord : m))
+        );
+      } else {
+        onChangeMomentsList((prev) => [nextRecord, ...prev]);
+      }
+      triggerToast(
+        isScheduled
+          ? `已设置定时发布 ${nextCode}《${nextRecord.title}》`
+          : `已发布版本 ${nextCode}《${nextRecord.title}》${restoredFromVersionCode ? `（恢复自 ${restoredFromVersionCode}）` : ''}`
+      );
     }
+
+    onAddAuditLog?.({
+      operator: operatorName,
+      ip: '202.112.128.45',
+      location: '北京市海淀区',
+      device: 'Admin Console',
+      action: isScheduled ? '赛事动态定时发布' : '赛事动态发布版本',
+      result: '成功',
+      detail: `《${formTitle.trim()}》${nextCode}（来源：${restoredFromVersionCode ? `历史恢复/${restoredFromVersionCode}` : '正常编辑'}），操作人：${operatorName}`,
+    });
+
+    setPublishConfirmMode(null);
+    setRestoredFromVersionCode(null);
     setIsFormOpen(false);
   };
 
@@ -3813,30 +4165,185 @@ export const AdminMomentsManagement: React.FC<AdminMomentsManagementProps> = ({
       setPublishingItem(item);
       return;
     }
-    const nextStatus: ContentPublishStatus = 'unpublished';
     onChangeMomentsList((prev) =>
-      prev.map((m) => (m.id === item.id ? { ...m, publishStatus: nextStatus } : m))
+      prev.map((m) => (m.id === item.id ? { ...m, publishStatus: 'unpublished' } : m))
     );
+    setVersionMap((prev) => {
+      const list = prev[item.id] || [];
+      return {
+        ...prev,
+        [item.id]: list.map((v) =>
+          v.status === 'published' ? { ...v, status: 'history' as const } : v
+        ),
+      };
+    });
+    onAddAuditLog?.({
+      operator: operatorName,
+      ip: '202.112.128.45',
+      location: '北京市海淀区',
+      device: 'Admin Console',
+      action: '下线赛事动态',
+      result: '成功',
+      detail: `已下线《${item.title}》，前台不再展示`,
+    });
     triggerToast(`已设为未发布《${item.title}》，前台赛事动态页不再展示`);
   };
 
   const confirmPublish = () => {
     if (!publishingItem) return;
-    const nowStr = new Date().toISOString().replace('T', ' ').slice(0, 16);
+    const nowFull = formatNowVersionTime();
+    const existing = versionMap[publishingItem.id] || [];
+    const pending = existing.find((v) => v.status === 'pending');
+    let nextCode = publishingItem.currentVersionCode || 'V1';
+    if (pending) {
+      nextCode = pending.versionCode;
+      setVersionMap((prev) => ({
+        ...prev,
+        [publishingItem.id]: (prev[publishingItem.id] || []).map((v) =>
+          v.id === pending.id
+            ? { ...v, status: 'published' as const, publisher: operatorName, publishedAt: nowFull }
+            : v.status === 'published'
+            ? { ...v, status: 'history' as const }
+            : v
+        ),
+      }));
+    } else {
+      const nextNum = getNextVersionNumber(existing);
+      nextCode = `V${nextNum}`;
+      const refs = extractMediaRefsFromMarkdown(publishingItem.content || '', {
+        coverImage: publishingItem.coverImage,
+        videoUrl: publishingItem.videoUrl,
+        attachments: publishingItem.attachments,
+      });
+      const rec: ContentVersionRecord = {
+        id: `${publishingItem.id}-v${nextNum}-${Date.now()}`,
+        entityId: publishingItem.id,
+        versionNumber: nextNum,
+        versionCode: nextCode,
+        title: publishingItem.title,
+        body: publishingItem.content || '',
+        ...refs,
+        status: 'published',
+        publisher: operatorName,
+        publishedAt: nowFull,
+        source: 'normal_edit',
+        snapshotMeta: {
+          summary: publishingItem.summary,
+          category: publishingItem.category,
+          sourceText: publishingItem.source,
+          coverImage: publishingItem.coverImage,
+          videoUrl: publishingItem.videoUrl,
+          isPinned: publishingItem.isPinned,
+          attachments: publishingItem.attachments,
+        },
+      };
+      setVersionMap((prev) => ({
+        ...prev,
+        [publishingItem.id]: [
+          rec,
+          ...(prev[publishingItem.id] || []).map((v) =>
+            v.status === 'published' ? { ...v, status: 'history' as const } : v
+          ),
+        ],
+      }));
+    }
     onChangeMomentsList((prev) =>
-      prev.map((m) => (m.id === publishingItem.id ? { ...m, publishStatus: 'published', publishTime: nowStr } : m))
+      prev.map((m) =>
+        m.id === publishingItem.id
+          ? {
+              ...m,
+              publishStatus: 'published',
+              publishTime: nowFull.slice(0, 16),
+              currentVersionCode: nextCode,
+            }
+          : m
+      )
     );
-    triggerToast(`已发布《${publishingItem.title}》`);
+    triggerToast(`已发布《${publishingItem.title}》（${nextCode}）`);
     setPublishingItem(null);
   };
 
+  const handleMomentImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      triggerToast('请上传 JPG、PNG 或 WebP 格式的图片');
+      e.target.value = '';
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        const name = file.name.replace(/\.[^.]+$/, '');
+        setFormContent((prev) => `${prev ? `${prev.trimEnd()}\n\n` : ''}![${name}](${reader.result})`);
+        triggerToast(`已插入图片：${file.name}`);
+      }
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
+
+  const handleMomentVideoInsertUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const videoBlobUrl = URL.createObjectURL(file);
+    setFormVideoUrl(videoBlobUrl);
+    setFormContent(
+      (prev) => `${prev ? `${prev.trimEnd()}\n\n` : ''}[视频: ${file.name}](${videoBlobUrl})`
+    );
+    triggerToast(`已插入视频：${file.name}`);
+    e.target.value = '';
+  };
+
+  const handleMomentAttachmentUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const blobUrl = URL.createObjectURL(file);
+    const att: ContentAttachmentRef = {
+      name: file.name,
+      url: blobUrl,
+      size: formatBytesCompact(file.size),
+    };
+    setFormAttachments((prev) => [...prev, att]);
+    setFormContent(
+      (prev) => `${prev ? `${prev.trimEnd()}\n\n` : ''}[附件: ${file.name}](${blobUrl})`
+    );
+    triggerToast(`已插入附件：${file.name}`);
+    e.target.value = '';
+  };
+
+  const activeMomentVersionsModal = versionModalItem ? (
+    <ContentVersionModals
+      isOpen={Boolean(versionModalItem)}
+      contentTitle={versionModalItem.title}
+      versions={getItemVersions(versionModalItem)}
+      onClose={() => setVersionModalItem(null)}
+      onConfirmRestoreToDraft={handleRestoreMomentVersionToDraft}
+      renderBody={(body) => <HelpMarkdownDocumentView content={body} compact />}
+    />
+  ) : null;
+
   if (isFormOpen) {
+    const currentLiveVer = editingItem
+      ? getCurrentPublishedVersion(versionMap[editingItem.id] || [])
+      : undefined;
     return (
-      <div className="bg-white border border-slate-200/90 rounded-2xl p-6 shadow-2xs space-y-6">
+      <div className="bg-white border border-slate-200/90 rounded-2xl p-6 shadow-2xs space-y-5">
+        {toastMsg && (
+          <div className="fixed top-20 right-6 z-50 flex items-center gap-2 bg-emerald-600 text-white px-4 py-3 rounded-xl shadow-lg text-xs font-bold">
+            <CheckCircle2 className="w-4 h-4 text-white shrink-0" />
+            <span>{toastMsg}</span>
+          </div>
+        )}
+
         <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-200">
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <button
-              onClick={() => setIsFormOpen(false)}
+              type="button"
+              onClick={() => {
+                setIsFormOpen(false);
+                setRestoredFromVersionCode(null);
+              }}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition-colors cursor-pointer"
             >
               <ArrowLeft className="w-4 h-4" />
@@ -3845,9 +4352,47 @@ export const AdminMomentsManagement: React.FC<AdminMomentsManagementProps> = ({
             <h2 className="text-lg font-extrabold text-slate-900">
               {editingItem ? '编辑赛事动态' : '新增赛事动态'}
             </h2>
+            {currentLiveVer && (
+              <span className="px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-mono font-bold">
+                线上版本 {currentLiveVer.versionCode}
+              </span>
+            )}
+            {restoredFromVersionCode && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-violet-50 border border-violet-200 text-violet-700 text-xs font-bold">
+                <RotateCcw className="w-3.5 h-3.5" />
+                恢复自{restoredFromVersionCode}
+              </span>
+            )}
           </div>
-          <span className="text-xs text-slate-500">支持图文混排、本地视频上传、定时发布与置顶</span>
+          <div className="flex items-center gap-2">
+            {editingItem && (
+              <button
+                type="button"
+                onClick={() =>
+                  setVersionModalItem({
+                    id: editingItem.id,
+                    title: formTitle || editingItem.title,
+                  })
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-200 text-[#0284C7] text-xs font-bold cursor-pointer transition-colors"
+              >
+                <History className="w-3.5 h-3.5" />
+                版本记录
+              </button>
+            )}
+          </div>
         </div>
+
+        {(restoredFromVersionCode || editingItem?.publishStatus === 'published') && (
+          <div className="flex items-start gap-2.5 px-4 py-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800">
+            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+            <span>
+              {restoredFromVersionCode
+                ? `当前编辑稿恢复自 ${restoredFromVersionCode}，保存待发布稿不会影响线上内容；点击发布并确认后，旧线上版本将自动转为历史版本。`
+                : '编辑已发布内容时将自动生成待发布稿，不会直接修改线上内容；需经发布确认后才会更新线上版本。'}
+            </span>
+          </div>
+        )}
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <div className="lg:col-span-2 space-y-4">
@@ -3910,13 +4455,23 @@ export const AdminMomentsManagement: React.FC<AdminMomentsManagementProps> = ({
               />
             </div>
 
-            {/* 富文本编辑器（支持插入高清图片） */}
+            {/* 富文本编辑器（支持插入图片、视频、附件） */}
             <div>
               <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
                 <label className="text-xs text-slate-700 font-bold">
-                  正文内容（富文本编辑器 · 支持插入高清图片） <span className="text-red-500">*</span>
+                  正文内容（支持插入图片、视频、附件） <span className="text-red-500">*</span>
                 </label>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <label className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-200 text-xs font-bold text-[#0284C7] cursor-pointer transition-colors">
+                    <ImageIcon className="w-3.5 h-3.5" />
+                    插入图片
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={handleMomentImageUpload}
+                    />
+                  </label>
                   <button
                     type="button"
                     onClick={() =>
@@ -3926,22 +4481,73 @@ export const AdminMomentsManagement: React.FC<AdminMomentsManagementProps> = ({
                           '\n\n![赛事动态现场配图](https://images.unsplash.com/photo-1551288049-bebda4e38f71?auto=format&fit=crop&w=1200&q=80)\n*图注：大赛现场高清实况图片*'
                       )
                     }
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-200 text-xs font-bold text-[#0284C7] cursor-pointer transition-colors"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white hover:bg-slate-50 border border-slate-200 text-xs font-bold text-slate-600 cursor-pointer transition-colors"
                   >
-                    <ImageIcon className="w-3.5 h-3.5" />
-                    插入高清图片
+                    <ImageIcon className="w-3.5 h-3.5 text-slate-500" />
+                    示例图
                   </button>
+                  <label className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-200 text-xs font-bold text-[#0284C7] cursor-pointer transition-colors">
+                    <Video className="w-3.5 h-3.5" />
+                    插入视频
+                    <input
+                      type="file"
+                      accept="video/mp4,video/webm,video/*"
+                      className="hidden"
+                      onChange={handleMomentVideoInsertUpload}
+                    />
+                  </label>
+                  <label className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-200 text-xs font-bold text-[#0284C7] cursor-pointer transition-colors">
+                    <Paperclip className="w-3.5 h-3.5" />
+                    插入附件
+                    <input
+                      type="file"
+                      className="hidden"
+                      onChange={handleMomentAttachmentUpload}
+                    />
+                  </label>
                 </div>
               </div>
               <textarea
                 rows={10}
                 value={formContent}
                 onChange={(e) => setFormContent(e.target.value)}
-                placeholder="支持段落、小标题（### 标题）、多图混排及视频嵌入..."
+                placeholder="支持段落、小标题（### 标题）、插入图片、视频引用 [视频: 名称](url) 及附件引用 [附件: 文件名](url)..."
                 className="w-full px-3.5 py-3 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-900 placeholder-slate-400 font-mono leading-relaxed focus:bg-white focus:outline-none focus:border-[#0284C7]"
               />
 
-              {/* 本地视频上传（与赛事新闻完全一致） */}
+              {/* 已插入附件列表 */}
+              {formAttachments.length > 0 && (
+                <div className="mt-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                  <div className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+                    <Paperclip className="w-3.5 h-3.5 text-[#0284C7]" />
+                    已插入附件（{formAttachments.length}）
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {formAttachments.map((att, idx) => (
+                      <span
+                        key={`${att.name}-${idx}`}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-xs text-slate-700"
+                      >
+                        <FileText className="w-3.5 h-3.5 text-[#0284C7] shrink-0" />
+                        <span className="max-w-[220px] truncate">{att.name}</span>
+                        {att.size && <span className="text-[11px] text-slate-400">{att.size}</span>}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setFormAttachments((prev) => prev.filter((_, i) => i !== idx))
+                          }
+                          className="text-slate-400 hover:text-red-500 cursor-pointer"
+                          title="移除附件"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* 本地视频预览与管理 */}
               <div className="mt-4 p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
@@ -3969,13 +4575,7 @@ export const AdminMomentsManagement: React.FC<AdminMomentsManagementProps> = ({
                       type="file"
                       accept="video/mp4,video/webm,video/*"
                       className="hidden"
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        if (!file) return;
-                        const videoBlobUrl = URL.createObjectURL(file);
-                        setFormVideoUrl(videoBlobUrl);
-                        triggerToast(`已成功上传本地视频：${file.name}`);
-                      }}
+                      onChange={handleMomentVideoInsertUpload}
                     />
                   </label>
                   {formVideoUrl ? (
@@ -4116,23 +4716,55 @@ export const AdminMomentsManagement: React.FC<AdminMomentsManagementProps> = ({
             <div className="flex flex-col gap-2.5 pt-2">
               <button
                 type="button"
-                onClick={() => handleSaveMoment(false)}
+                onClick={handleRequestPublishFromForm}
                 className="w-full py-2.5 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold transition-colors cursor-pointer shadow-xs"
               >
                 {formPublishMode === 'scheduled' ? '确认定时发布' : '立即发布上线'}
               </button>
-              {formPublishMode !== 'scheduled' && (
-                <button
-                  type="button"
-                  onClick={() => handleSaveMoment(true)}
-                  className="w-full py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition-colors cursor-pointer"
-                >
-                  保存为未发布
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={handleSaveAsPendingDraft}
+                className="w-full py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition-colors cursor-pointer"
+              >
+                保存为待发布稿
+              </button>
             </div>
           </div>
         </div>
+
+        {/* 编辑页内发布二次确认弹窗 */}
+        {publishConfirmMode && (
+          <div className="fixed inset-0 z-[75] flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4">
+            <div className="bg-white border border-slate-200 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
+              <h3 className="text-base font-extrabold text-slate-900">
+                {publishConfirmMode === 'scheduled' ? '确认定时发布新版本？' : '确认发布上线？'}
+              </h3>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                {publishConfirmMode === 'scheduled'
+                  ? `将把《${formTitle}》保存为待发布稿并设定于 ${formScheduleTime.replace('T', ' ')} 自动上线。`
+                  : `即将发布《${formTitle}》新版本上线${restoredFromVersionCode ? `（来源：历史恢复 · 恢复自 ${restoredFromVersionCode}）` : ''}，原线上已发布版本将自动转为历史版本。`}
+              </p>
+              <div className="flex justify-end gap-2.5 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setPublishConfirmMode(null)}
+                  className="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 cursor-pointer"
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmPublishFromForm}
+                  className="px-4 py-2 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-xs font-bold text-white cursor-pointer"
+                >
+                  确认发布
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {activeMomentVersionsModal}
       </div>
     );
   }
@@ -4242,7 +4874,12 @@ export const AdminMomentsManagement: React.FC<AdminMomentsManagementProps> = ({
               {filteredMoments.map((item) => (
                 <tr key={item.id} className="hover:bg-sky-50/40 transition-colors">
                   <td className="py-3.5 px-4 max-w-md">
-                    <div className="font-bold text-slate-900 line-clamp-1">{item.title}</div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-bold text-slate-900 line-clamp-1">{item.title}</span>
+                      <span className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-[10px] font-mono font-bold text-slate-600 shrink-0">
+                        {getDisplayVersionCode(item)}
+                      </span>
+                    </div>
                     <div className="text-[11px] text-slate-500 line-clamp-1 mt-0.5">{item.summary}</div>
                   </td>
                   <td className="py-3.5 px-3">
@@ -4278,28 +4915,40 @@ export const AdminMomentsManagement: React.FC<AdminMomentsManagementProps> = ({
                       <span className="text-xs text-slate-400">否</span>
                     )}
                   </td>
-                  <td className="py-3.5 px-3 font-mono text-xs text-slate-500 tabular-nums">{item.publishTime}</td>
-                  <td className="py-3.5 px-4 text-right">
+                  <td className="py-3.5 px-3 font-mono text-xs text-slate-500 tabular-nums whitespace-nowrap">{item.publishTime}</td>
+                  <td className="py-3.5 px-4 text-right whitespace-nowrap">
                     <div className="inline-flex items-center gap-1.5">
                       <button
+                        type="button"
                         onClick={() => openEditForm(item)}
                         className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition-colors cursor-pointer"
                       >
                         编辑
                       </button>
                       <button
+                        type="button"
+                        onClick={() => setVersionModalItem({ id: item.id, title: item.title })}
+                        className="px-2.5 py-1 rounded-lg bg-white hover:bg-sky-50 border border-slate-200 hover:border-sky-200 text-slate-700 hover:text-[#0284C7] text-xs font-bold transition-colors cursor-pointer inline-flex items-center gap-1"
+                      >
+                        <History className="w-3 h-3" />
+                        版本记录
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => handleTogglePin(item)}
                         className="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200/80 text-amber-700 text-xs font-bold transition-colors cursor-pointer"
                       >
                         {item.isPinned ? '取消置顶' : '置顶'}
                       </button>
                       <button
+                        type="button"
                         onClick={() => handleTogglePublishOffline(item)}
                         className="px-2.5 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-200/80 text-[#0284C7] text-xs font-bold transition-colors cursor-pointer"
                       >
                         {item.publishStatus === 'published' ? '下线' : '发布'}
                       </button>
                       <button
+                        type="button"
                         onClick={() => setDeletingItem(item)}
                         className="px-2.5 py-1 rounded-lg bg-red-50 hover:bg-red-100 border border-red-200/80 text-red-600 text-xs font-bold transition-colors cursor-pointer"
                       >
@@ -4350,7 +4999,7 @@ export const AdminMomentsManagement: React.FC<AdminMomentsManagementProps> = ({
           <div className="bg-white border border-slate-200 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
             <h3 className="text-base font-extrabold text-slate-900">确认立即发布？</h3>
             <p className="text-xs text-slate-600 leading-relaxed">
-              该内容原定于 <span className="font-mono font-bold text-slate-800">{publishingItem.publishTime || '2026-04-25 09:00'}</span> 发布，确认要立即发布吗？
+              即将发布《<span className="font-bold text-slate-800">{publishingItem.title}</span>》，确认后将更新线上展示版本（旧已发布版本将转为历史版本）。
             </p>
             <div className="flex items-center justify-end gap-3 pt-2">
               <button
@@ -4371,6 +5020,8 @@ export const AdminMomentsManagement: React.FC<AdminMomentsManagementProps> = ({
           </div>
         </div>
       )}
+
+      {activeMomentVersionsModal}
     </div>
   );
 };
@@ -9907,13 +10558,29 @@ export const AdminHomeConfigManagement: React.FC<AdminHomeConfigManagementProps>
   const [formSortOrder, setFormSortOrder] = useState(1);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
-  // 三、往届回顾配置状态与拖拽排序
+  // 三、往届回顾配置状态、版本记录与拖拽排序
   const [isReviewModalOpen, setIsReviewModalOpen] = useState(false);
   const [editingReview, setEditingReview] = useState<PastReviewItem | null>(null);
   const [reviewYear, setReviewYear] = useState('2025');
   const [reviewTitle, setReviewTitle] = useState('');
   const [reviewImageUrl, setReviewImageUrl] = useState('');
   const [reviewContentMarkdown, setReviewContentMarkdown] = useState('');
+  const [reviewAttachments, setReviewAttachments] = useState<ContentAttachmentRef[]>([]);
+  const [reviewPublishMode, setReviewPublishMode] = useState<'immediate' | 'scheduled'>('immediate');
+  const [reviewScheduleTime, setReviewScheduleTime] = useState('2026-05-01T09:00');
+  const [reviewRestoredFromCode, setReviewRestoredFromCode] = useState<string | null>(null);
+  const [reviewVersionMap, setReviewVersionMap] = useState<Record<string, ContentVersionRecord[]>>(
+    () => buildInitialPastReviewVersionMap(pastReviews)
+  );
+  const [activeReviewVersionModal, setActiveReviewVersionModal] = useState<{
+    id: string;
+    title: string;
+  } | null>(null);
+  const [reviewActionConfirm, setReviewActionConfirm] = useState<{
+    type: 'publish' | 'unpublish' | 'publish_form';
+    item?: PastReviewItem;
+    scheduled?: boolean;
+  } | null>(null);
   const [draggingReviewId, setDraggingReviewId] = useState<string | null>(null);
   const [dragOverReviewId, setDragOverReviewId] = useState<string | null>(null);
 
@@ -9921,6 +10588,16 @@ export const AdminHomeConfigManagement: React.FC<AdminHomeConfigManagementProps>
     () => [...pastReviews].sort((a, b) => a.sortOrder - b.sortOrder),
     [pastReviews]
   );
+
+  const getReviewDisplayVersionCode = (item: PastReviewItem): string => {
+    const live = getCurrentPublishedVersion(reviewVersionMap[item.id] || []);
+    if (live) return live.versionCode;
+    if (item.currentVersionCode) return item.currentVersionCode;
+    const latest = [...(reviewVersionMap[item.id] || [])].sort(
+      (a, b) => b.versionNumber - a.versionNumber
+    )[0];
+    return latest?.versionCode || 'V1';
+  };
 
   const showToast = (msg: string) => {
     setToastMsg(msg);
@@ -9946,22 +10623,121 @@ export const AdminHomeConfigManagement: React.FC<AdminHomeConfigManagementProps>
     }
   };
 
+  const upsertReviewPendingVersion = (
+    entityId: string,
+    payload: {
+      year: string;
+      title: string;
+      imageUrl: string;
+      body: string;
+      attachments: ContentAttachmentRef[];
+      restoredFrom?: string | null;
+      publishMode: 'immediate' | 'scheduled';
+      scheduleTime?: string;
+    }
+  ): ContentVersionRecord => {
+    const existing = reviewVersionMap[entityId] || [];
+    const oldPending = existing.find((v) => v.status === 'pending');
+    const nextNum = oldPending ? oldPending.versionNumber : getNextVersionNumber(existing);
+    const refs = extractMediaRefsFromMarkdown(payload.body, {
+      coverImage: payload.imageUrl,
+      attachments: payload.attachments,
+    });
+    const pendingRec: ContentVersionRecord = {
+      id: oldPending ? oldPending.id : `${entityId}-v${nextNum}-${Date.now()}`,
+      entityId,
+      versionNumber: nextNum,
+      versionCode: `V${nextNum}`,
+      title: payload.title,
+      body: payload.body,
+      ...refs,
+      status: 'pending',
+      publisher: operatorName,
+      publishedAt:
+        payload.publishMode === 'scheduled' && payload.scheduleTime
+          ? payload.scheduleTime.replace('T', ' ')
+          : '—',
+      source: payload.restoredFrom ? 'history_restore' : 'normal_edit',
+      restoredFromVersion: payload.restoredFrom || undefined,
+      snapshotMeta: {
+        year: payload.year,
+        coverImage: payload.imageUrl,
+        attachments: payload.attachments,
+        publishMode: payload.publishMode,
+        scheduleTime: payload.scheduleTime,
+      },
+    };
+    setReviewVersionMap((prev) => ({
+      ...prev,
+      [entityId]: [pendingRec, ...existing.filter((v) => v.id !== pendingRec.id)],
+    }));
+    return pendingRec;
+  };
+
   const handleOpenAddReview = () => {
     setEditingReview(null);
+    setReviewRestoredFromCode(null);
     setReviewYear('2025');
     setReviewTitle('');
     setReviewImageUrl(pastReviews[0]?.imageUrl || BANNER_POSTER_1);
-    setReviewContentMarkdown(`## 一、赛事概况\n\n请在此编辑本届赛事回顾详情、参赛规模及核心亮点...\n\n- **参赛规模**：全国共有 **300+ 所高校** 参与\n- **核心看点**：聚焦网络与数智安全实战对抗\n\n> 温馨提示：支持 Markdown 语法实时预览，可插入图片。`);
+    setReviewAttachments([]);
+    setReviewPublishMode('immediate');
+    setReviewScheduleTime('2026-05-01T09:00');
+    setReviewContentMarkdown(`## 一、赛事概况\n\n请在此编辑本届赛事回顾详情、参赛规模及核心亮点...\n\n- **参赛规模**：全国共有 **300+ 所高校** 参与\n- **核心看点**：聚焦网络与数智安全实战对抗\n\n> 温馨提示：支持 Markdown 语法实时预览，可插入图片、视频与附件。`);
     setIsReviewModalOpen(true);
   };
 
   const handleOpenEditReview = (item: PastReviewItem) => {
     setEditingReview(item);
+    setReviewRestoredFromCode(null);
     setReviewYear(item.year);
     setReviewTitle(item.title);
     setReviewImageUrl(item.imageUrl);
     setReviewContentMarkdown(item.contentMarkdown || '');
+    setReviewAttachments(item.attachments ? [...item.attachments] : []);
+    setReviewPublishMode('immediate');
     setIsReviewModalOpen(true);
+  };
+
+  const handleRestoreReviewVersionToDraft = (targetVer: ContentVersionRecord) => {
+    const targetItem =
+      sortedPastReviews.find((r) => r.id === targetVer.entityId) || editingReview;
+    if (!targetItem) return;
+    const meta = targetVer.snapshotMeta || {};
+    const restoredYear = meta.year || targetItem.year;
+    const restoredCover = meta.coverImage || targetItem.imageUrl;
+    const restoredAttachments = meta.attachments ? [...meta.attachments] : [];
+
+    upsertReviewPendingVersion(targetItem.id, {
+      year: restoredYear,
+      title: targetVer.title,
+      imageUrl: restoredCover,
+      body: targetVer.body,
+      attachments: restoredAttachments,
+      restoredFrom: targetVer.versionCode,
+      publishMode: 'immediate',
+    });
+
+    setEditingReview(targetItem);
+    setReviewRestoredFromCode(targetVer.versionCode);
+    setReviewYear(restoredYear);
+    setReviewTitle(targetVer.title);
+    setReviewImageUrl(restoredCover);
+    setReviewContentMarkdown(targetVer.body);
+    setReviewAttachments(restoredAttachments);
+    setReviewPublishMode('immediate');
+    setIsReviewModalOpen(true);
+
+    onAddAuditLog?.({
+      operator: operatorName,
+      ip: '202.112.128.45',
+      location: '北京市海淀区',
+      device: 'Admin Console',
+      action: '往届回顾历史版本恢复为待发布稿',
+      result: '成功',
+      detail: `将《${targetItem.title}》的 ${targetVer.versionCode} 恢复为待发布稿，不会直接更新线上内容`,
+    });
+    showToast(`已将 ${targetVer.versionCode} 恢复为待发布稿，请确认后发布`);
   };
 
   const handleInsertReviewMdSnippet = (snippet: string) => {
@@ -9987,6 +10763,30 @@ export const AdminHomeConfigManagement: React.FC<AdminHomeConfigManagementProps>
     e.target.value = '';
   };
 
+  const handleReviewMdVideoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const blobUrl = URL.createObjectURL(file);
+    handleInsertReviewMdSnippet(`[视频: ${file.name}](${blobUrl})`);
+    showToast(`已插入视频：${file.name}`);
+    e.target.value = '';
+  };
+
+  const handleReviewMdAttachmentUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const blobUrl = URL.createObjectURL(file);
+    const att: ContentAttachmentRef = {
+      name: file.name,
+      url: blobUrl,
+      size: formatBytesCompact(file.size),
+    };
+    setReviewAttachments((prev) => [...prev, att]);
+    handleInsertReviewMdSnippet(`[附件: ${file.name}](${blobUrl})`);
+    showToast(`已插入附件：${file.name}`);
+    e.target.value = '';
+  };
+
   const handleReviewImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -10005,47 +10805,280 @@ export const AdminHomeConfigManagement: React.FC<AdminHomeConfigManagementProps>
     e.target.value = '';
   };
 
-  const handleSaveReview = (e: React.FormEvent) => {
-    e.preventDefault();
+  const validateReviewForm = (): boolean => {
     if (!reviewImageUrl.trim()) {
       showToast('请上传或填写往届回顾海报图片！');
-      return;
+      return false;
     }
     if (!reviewTitle.trim()) {
       showToast('请填写往届回顾单行标题文字！');
-      return;
+      return false;
     }
-    const nowStr = new Date().toISOString().slice(0, 16).replace('T', ' ');
+    return true;
+  };
+
+  const handleSaveReviewAsDraft = () => {
+    if (!validateReviewForm()) return;
+    const nowStr = formatNowVersionTime().slice(0, 16);
     if (editingReview) {
-      const next = sortedPastReviews.map((item) =>
-        item.id === editingReview.id
-          ? {
-              ...item,
-              year: reviewYear.trim() || item.year,
-              title: reviewTitle.trim(),
-              imageUrl: reviewImageUrl.trim(),
-              contentMarkdown: reviewContentMarkdown.trim(),
-              updatedAt: nowStr,
-            }
-          : item
+      const pending = upsertReviewPendingVersion(editingReview.id, {
+        year: reviewYear.trim() || editingReview.year,
+        title: reviewTitle.trim(),
+        imageUrl: reviewImageUrl.trim(),
+        body: reviewContentMarkdown.trim(),
+        attachments: reviewAttachments,
+        restoredFrom: reviewRestoredFromCode,
+        publishMode: reviewPublishMode,
+        scheduleTime: reviewScheduleTime,
+      });
+      if (editingReview.publishStatus === 'unpublished') {
+        const next = sortedPastReviews.map((item) =>
+          item.id === editingReview.id
+            ? {
+                ...item,
+                year: reviewYear.trim() || item.year,
+                title: reviewTitle.trim(),
+                imageUrl: reviewImageUrl.trim(),
+                contentMarkdown: reviewContentMarkdown.trim(),
+                attachments: reviewAttachments,
+                currentVersionCode: pending.versionCode,
+                updatedAt: nowStr,
+              }
+            : item
+        );
+        applyPastReviewsUpdate(next, `保存未发布往届回顾草稿：${reviewTitle.trim()}（${pending.versionCode}）`);
+      } else {
+        onAddAuditLog?.({
+          operator: operatorName,
+          ip: '202.112.128.45',
+          location: '北京市海淀区',
+          device: 'Admin Console',
+          action: '保存往届回顾待发布稿',
+          result: '成功',
+          detail: `《${reviewTitle.trim()}》生成待发布稿 ${pending.versionCode}，线上版本未变更`,
+        });
+      }
+      showToast(
+        editingReview.publishStatus === 'unpublished'
+          ? `已保存待发布稿 ${pending.versionCode}`
+          : `已保存待发布稿 ${pending.versionCode}，线上已发布内容保持不变`
       );
-      applyPastReviewsUpdate(next, `编辑往届回顾：${reviewTitle.trim()}`);
-      showToast('已更新往届回顾卡片配置与内容详情，前台首页已实时同步！');
     } else {
+      const newId = `review-${Date.now()}`;
+      const pending = upsertReviewPendingVersion(newId, {
+        year: reviewYear.trim() || '2025',
+        title: reviewTitle.trim(),
+        imageUrl: reviewImageUrl.trim(),
+        body: reviewContentMarkdown.trim(),
+        attachments: reviewAttachments,
+        publishMode: reviewPublishMode,
+        scheduleTime: reviewScheduleTime,
+      });
       const created: PastReviewItem = {
-        id: `review-${Date.now()}`,
+        id: newId,
         year: reviewYear.trim() || '2025',
         title: reviewTitle.trim(),
         imageUrl: reviewImageUrl.trim(),
         contentMarkdown: reviewContentMarkdown.trim(),
+        attachments: reviewAttachments,
+        publishStatus: 'unpublished',
+        currentVersionCode: pending.versionCode,
         sortOrder: sortedPastReviews.length + 1,
         updatedAt: nowStr,
       };
-      applyPastReviewsUpdate([...sortedPastReviews, created], `新增往届回顾：${created.title}`);
-      showToast('已新增往届回顾卡片与内容详情，前台首页已实时同步！');
+      applyPastReviewsUpdate([...sortedPastReviews, created], `新增往届回顾待发布稿：${created.title}（${pending.versionCode}）`);
+      showToast(`已保存往届回顾待发布稿 ${pending.versionCode}`);
     }
     setIsReviewModalOpen(false);
     setEditingReview(null);
+    setReviewRestoredFromCode(null);
+  };
+
+  const handleSaveReview = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!validateReviewForm()) return;
+    setReviewActionConfirm({
+      type: 'publish_form',
+      scheduled: reviewPublishMode === 'scheduled',
+    });
+  };
+
+  const executeReviewConfirmAction = () => {
+    if (!reviewActionConfirm) return;
+    const nowFull = formatNowVersionTime();
+    if (reviewActionConfirm.type === 'publish_form') {
+      const isScheduled = Boolean(reviewActionConfirm.scheduled);
+      const finalPubTime = isScheduled
+        ? `${reviewScheduleTime.replace('T', ' ')}:00`.slice(0, 19)
+        : nowFull;
+      const entityId = editingReview ? editingReview.id : `review-${Date.now()}`;
+      const existing = reviewVersionMap[entityId] || [];
+      const oldPending = existing.find((v) => v.status === 'pending');
+      const nextNum = oldPending ? oldPending.versionNumber : getNextVersionNumber(existing);
+      const nextCode = `V${nextNum}`;
+      const refs = extractMediaRefsFromMarkdown(reviewContentMarkdown.trim(), {
+        coverImage: reviewImageUrl.trim(),
+        attachments: reviewAttachments,
+      });
+      const newVer: ContentVersionRecord = {
+        id: `${entityId}-v${nextNum}-${Date.now()}`,
+        entityId,
+        versionNumber: nextNum,
+        versionCode: nextCode,
+        title: reviewTitle.trim(),
+        body: reviewContentMarkdown.trim(),
+        ...refs,
+        status: isScheduled ? 'pending' : 'published',
+        publisher: operatorName,
+        publishedAt: finalPubTime,
+        source: reviewRestoredFromCode ? 'history_restore' : 'normal_edit',
+        restoredFromVersion: reviewRestoredFromCode || undefined,
+        snapshotMeta: {
+          year: reviewYear.trim() || '2025',
+          coverImage: reviewImageUrl.trim(),
+          attachments: reviewAttachments,
+          publishMode: isScheduled ? 'scheduled' : 'immediate',
+          scheduleTime: reviewScheduleTime,
+        },
+      };
+      setReviewVersionMap((prev) => ({
+        ...prev,
+        [entityId]: [
+          newVer,
+          ...existing
+            .filter((v) => v.status !== 'pending')
+            .map((v) =>
+              !isScheduled && v.status === 'published'
+                ? { ...v, status: 'history' as const }
+                : v
+            ),
+        ],
+      }));
+      if (isScheduled && editingReview?.publishStatus !== 'unpublished') {
+        showToast(`已设定定时发布待发布稿 ${nextCode}（${finalPubTime}），线上版本暂不改变`);
+      } else {
+        if (editingReview) {
+          const next = sortedPastReviews.map((item) =>
+            item.id === editingReview.id
+              ? {
+                  ...item,
+                  year: reviewYear.trim() || item.year,
+                  title: reviewTitle.trim(),
+                  imageUrl: reviewImageUrl.trim(),
+                  contentMarkdown: reviewContentMarkdown.trim(),
+                  attachments: reviewAttachments,
+                  publishStatus: isScheduled ? ('unpublished' as const) : ('published' as const),
+                  currentVersionCode: nextCode,
+                  updatedAt: finalPubTime.slice(0, 16),
+                }
+              : item
+          );
+          applyPastReviewsUpdate(
+            next,
+            `${isScheduled ? '定时发布' : '发布'}往届回顾：${reviewTitle.trim()}（${nextCode}${reviewRestoredFromCode ? `，恢复自${reviewRestoredFromCode}` : ''}）`
+          );
+        } else {
+          const created: PastReviewItem = {
+            id: entityId,
+            year: reviewYear.trim() || '2025',
+            title: reviewTitle.trim(),
+            imageUrl: reviewImageUrl.trim(),
+            contentMarkdown: reviewContentMarkdown.trim(),
+            attachments: reviewAttachments,
+            publishStatus: isScheduled ? 'unpublished' : 'published',
+            currentVersionCode: nextCode,
+            sortOrder: sortedPastReviews.length + 1,
+            updatedAt: finalPubTime.slice(0, 16),
+          };
+          applyPastReviewsUpdate([...sortedPastReviews, created], `新增并发布往届回顾：${created.title}（${nextCode}）`);
+        }
+        showToast(
+          isScheduled
+            ? `已设定定时发布 ${nextCode}《${reviewTitle.trim()}》`
+            : `已发布往届回顾 ${nextCode}《${reviewTitle.trim()}》，前台首页已同步`
+        );
+      }
+      setIsReviewModalOpen(false);
+      setEditingReview(null);
+      setReviewRestoredFromCode(null);
+    } else if (reviewActionConfirm.type === 'publish' && reviewActionConfirm.item) {
+      const target = reviewActionConfirm.item;
+      const existing = reviewVersionMap[target.id] || [];
+      const pending = existing.find((v) => v.status === 'pending');
+      let nextCode = target.currentVersionCode || 'V1';
+      if (pending) {
+        nextCode = pending.versionCode;
+        setReviewVersionMap((prev) => ({
+          ...prev,
+          [target.id]: (prev[target.id] || []).map((v) =>
+            v.id === pending.id
+              ? { ...v, status: 'published' as const, publisher: operatorName, publishedAt: nowFull }
+              : v.status === 'published'
+              ? { ...v, status: 'history' as const }
+              : v
+          ),
+        }));
+      } else {
+        const nextNum = getNextVersionNumber(existing);
+        nextCode = `V${nextNum}`;
+        const refs = extractMediaRefsFromMarkdown(target.contentMarkdown || '', {
+          coverImage: target.imageUrl,
+          attachments: target.attachments,
+        });
+        const newVer: ContentVersionRecord = {
+          id: `${target.id}-v${nextNum}-${Date.now()}`,
+          entityId: target.id,
+          versionNumber: nextNum,
+          versionCode: nextCode,
+          title: target.title,
+          body: target.contentMarkdown || '',
+          ...refs,
+          status: 'published',
+          publisher: operatorName,
+          publishedAt: nowFull,
+          source: 'normal_edit',
+          snapshotMeta: {
+            year: target.year,
+            coverImage: target.imageUrl,
+            attachments: target.attachments,
+          },
+        };
+        setReviewVersionMap((prev) => ({
+          ...prev,
+          [target.id]: [
+            newVer,
+            ...(prev[target.id] || []).map((v) =>
+              v.status === 'published' ? { ...v, status: 'history' as const } : v
+            ),
+          ],
+        }));
+      }
+      applyPastReviewsUpdate(
+        sortedPastReviews.map((r) =>
+          r.id === target.id
+            ? { ...r, publishStatus: 'published', currentVersionCode: nextCode, updatedAt: nowFull.slice(0, 16) }
+            : r
+        ),
+        `发布往届回顾：${target.title}（${nextCode}）`
+      );
+      showToast(`已发布《${target.title}》（${nextCode}），前台首页已同步展示`);
+    } else if (reviewActionConfirm.type === 'unpublish' && reviewActionConfirm.item) {
+      const target = reviewActionConfirm.item;
+      setReviewVersionMap((prev) => ({
+        ...prev,
+        [target.id]: (prev[target.id] || []).map((v) =>
+          v.status === 'published' ? { ...v, status: 'history' as const } : v
+        ),
+      }));
+      applyPastReviewsUpdate(
+        sortedPastReviews.map((r) =>
+          r.id === target.id ? { ...r, publishStatus: 'unpublished' } : r
+        ),
+        `下架往届回顾：${target.title}`
+      );
+      showToast(`已下架《${target.title}》，前台首页已隐藏`);
+    }
+    setReviewActionConfirm(null);
   };
 
   const handleDeleteReview = (item: PastReviewItem) => {
@@ -10538,6 +11571,7 @@ export const AdminHomeConfigManagement: React.FC<AdminHomeConfigManagementProps>
                 <th className="px-3 py-3 w-20 whitespace-nowrap">拖拽排序</th>
                 <th className="px-4 py-3 whitespace-nowrap">视觉海报预览</th>
                 <th className="px-4 py-3">单行标题文字</th>
+                <th className="px-4 py-3 whitespace-nowrap text-center">发布状态</th>
                 <th className="px-4 py-3 text-right whitespace-nowrap">操作</th>
               </tr>
             </thead>
@@ -10545,6 +11579,7 @@ export const AdminHomeConfigManagement: React.FC<AdminHomeConfigManagementProps>
               {sortedPastReviews.map((item, idx) => {
                 const isDragging = draggingReviewId === item.id;
                 const isDragOver = dragOverReviewId === item.id && draggingReviewId !== item.id;
+                const isPublished = item.publishStatus !== 'unpublished';
                 return (
                   <tr
                     key={item.id}
@@ -10617,12 +11652,28 @@ export const AdminHomeConfigManagement: React.FC<AdminHomeConfigManagementProps>
                       </div>
                     </td>
                     <td className="px-4 py-3">
-                      <div className="font-bold text-slate-900 max-w-sm truncate">
-                        {item.title}
+                      <div className="flex items-center gap-2">
+                        <div className="font-bold text-slate-900 max-w-sm truncate">
+                          {item.title}
+                        </div>
+                        <span className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-[10px] font-mono font-bold text-slate-600 shrink-0">
+                          {getReviewDisplayVersionCode(item)}
+                        </span>
                       </div>
                       <div className="text-[11px] text-slate-400 font-mono mt-0.5">
                         届次年份：{item.year}
                       </div>
+                    </td>
+                    <td className="px-4 py-3 text-center whitespace-nowrap">
+                      <span
+                        className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
+                          isPublished
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            : 'bg-slate-100 text-slate-600 border-slate-200'
+                        }`}
+                      >
+                        {isPublished ? '已发布' : '未发布'}
+                      </span>
                     </td>
                     <td className="px-4 py-3 text-right whitespace-nowrap">
                       <div className="inline-flex items-center gap-1.5">
@@ -10633,6 +11684,32 @@ export const AdminHomeConfigManagement: React.FC<AdminHomeConfigManagementProps>
                         >
                           <Edit3 className="w-3.5 h-3.5" />
                           <span>编辑</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setActiveReviewVersionModal({ id: item.id, title: item.title })
+                          }
+                          className="px-2.5 py-1.5 rounded-lg border border-slate-200 hover:border-sky-300 bg-white hover:bg-sky-50 text-slate-700 hover:text-[#0284C7] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <History className="w-3.5 h-3.5" />
+                          <span>版本记录</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setReviewActionConfirm({
+                              type: isPublished ? 'unpublish' : 'publish',
+                              item,
+                            })
+                          }
+                          className={`px-2.5 py-1.5 rounded-lg border font-bold cursor-pointer ${
+                            isPublished
+                              ? 'bg-amber-50 border-amber-200 hover:bg-amber-100 text-amber-700'
+                              : 'bg-sky-50 border-sky-200 hover:bg-sky-100 text-[#0284C7]'
+                          }`}
+                        >
+                          {isPublished ? '下架' : '发布'}
                         </button>
                         <button
                           type="button"
@@ -10656,22 +11733,60 @@ export const AdminHomeConfigManagement: React.FC<AdminHomeConfigManagementProps>
       {isReviewModalOpen && (
         <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
           <div className="bg-white rounded-2xl border border-slate-200 max-w-5xl w-full max-h-[92vh] flex flex-col overflow-hidden shadow-2xl my-auto">
-            <div className="px-6 py-4 bg-slate-900 text-white font-bold text-sm flex items-center justify-between shrink-0">
-              <span>{editingReview ? '编辑往届回顾海报与内容详情' : '新增往届回顾海报与内容详情'}</span>
-              <button
-                type="button"
-                onClick={() => {
-                  setIsReviewModalOpen(false);
-                  setEditingReview(null);
-                }}
-                className="text-slate-400 hover:text-white cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
+            <div className="px-6 py-4 bg-slate-900 text-white font-bold text-sm flex items-center justify-between shrink-0 gap-3">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span>{editingReview ? '编辑往届回顾海报与内容详情' : '新增往届回顾海报与内容详情'}</span>
+                {reviewRestoredFromCode && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-violet-500/25 border border-violet-300/40 text-violet-100 text-[11px] font-bold">
+                    <RotateCcw className="w-3 h-3" />
+                    恢复自{reviewRestoredFromCode}
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {editingReview && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setActiveReviewVersionModal({
+                        id: editingReview.id,
+                        title: reviewTitle || editingReview.title,
+                      })
+                    }
+                    className="px-3 py-1 rounded-lg bg-white/15 hover:bg-white/25 border border-white/25 text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <History className="w-3.5 h-3.5" />
+                    <span>版本记录</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsReviewModalOpen(false);
+                    setEditingReview(null);
+                    setReviewRestoredFromCode(null);
+                  }}
+                  className="text-slate-400 hover:text-white cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
 
             <form onSubmit={handleSaveReview} className="flex flex-col flex-1 min-h-0 text-xs">
               <div className="p-6 space-y-5 overflow-y-auto flex-1">
+                {(reviewRestoredFromCode ||
+                  (editingReview && editingReview.publishStatus !== 'unpublished')) && (
+                  <div className="flex items-start gap-2 px-3.5 py-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800">
+                    <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                    <span>
+                      {reviewRestoredFromCode
+                        ? `当前编辑稿恢复自 ${reviewRestoredFromCode}，保存待发布稿不会直接修改线上内容；确认发布后旧版本将自动转为历史版本。`
+                        : '编辑已发布往届回顾时将自动生成待发布稿，不会直接改动线上内容；确认发布后才会生效。'}
+                    </span>
+                  </div>
+                )}
+
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
                   <div className="lg:col-span-5 space-y-2">
                     <label className="block font-bold text-slate-700">
@@ -10709,41 +11824,79 @@ export const AdminHomeConfigManagement: React.FC<AdminHomeConfigManagementProps>
                     )}
                   </div>
 
-                  <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-4 gap-3">
-                    <div>
-                      <label className="block font-bold text-slate-700 mb-1">
-                        年份 <span className="text-red-500">*</span>
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={reviewYear}
-                        onChange={(e) => setReviewYear(e.target.value)}
-                        placeholder="如 2025"
-                        className="w-full px-3 py-2 border border-slate-300 rounded-xl font-mono"
-                      />
+                  <div className="lg:col-span-7 space-y-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                      <div>
+                        <label className="block font-bold text-slate-700 mb-1">
+                          年份 <span className="text-red-500">*</span>
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={reviewYear}
+                          onChange={(e) => setReviewYear(e.target.value)}
+                          placeholder="如 2025"
+                          className="w-full px-3 py-2 border border-slate-300 rounded-xl font-mono"
+                        />
+                      </div>
+                      <div className="sm:col-span-3">
+                        <label className="block font-bold text-slate-700 mb-1">
+                          单行标题文字 <span className="text-red-500">*</span>
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={reviewTitle}
+                          onChange={(e) => setReviewTitle(e.target.value)}
+                          placeholder="如：2025 · 第二十届 “XX杯” 网数智安全大赛"
+                          className="w-full px-3 py-2 border border-slate-300 rounded-xl"
+                        />
+                      </div>
                     </div>
-                    <div className="sm:col-span-3">
-                      <label className="block font-bold text-slate-700 mb-1">
-                        单行标题文字 <span className="text-red-500">*</span>
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={reviewTitle}
-                        onChange={(e) => setReviewTitle(e.target.value)}
-                        placeholder="如：2025 · 第二十届 “XX杯” 网数智安全大赛"
-                        className="w-full px-3 py-2 border border-slate-300 rounded-xl"
-                      />
+
+                    <div className="flex flex-wrap items-center gap-3 pt-1">
+                      <span className="font-bold text-slate-700">发布方式：</span>
+                      <div className="inline-flex rounded-lg border border-slate-200 overflow-hidden bg-white">
+                        <button
+                          type="button"
+                          onClick={() => setReviewPublishMode('immediate')}
+                          className={`px-3 py-1.5 font-bold cursor-pointer ${
+                            reviewPublishMode === 'immediate'
+                              ? 'bg-sky-50 text-[#0284C7]'
+                              : 'text-slate-600 hover:bg-slate-50'
+                          }`}
+                        >
+                          立即发布
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setReviewPublishMode('scheduled')}
+                          className={`px-3 py-1.5 font-bold border-l border-slate-200 cursor-pointer ${
+                            reviewPublishMode === 'scheduled'
+                              ? 'bg-amber-50 text-amber-700'
+                              : 'text-slate-600 hover:bg-slate-50'
+                          }`}
+                        >
+                          定时发布
+                        </button>
+                      </div>
+                      {reviewPublishMode === 'scheduled' && (
+                        <input
+                          type="datetime-local"
+                          value={reviewScheduleTime}
+                          onChange={(e) => setReviewScheduleTime(e.target.value)}
+                          className="px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs font-mono"
+                        />
+                      )}
                     </div>
                   </div>
                 </div>
 
-                {/* 内容详情（带实时预览的 Markdown 编辑器） */}
+                {/* 内容详情（支持插入图片、视频、附件 + 实时预览） */}
                 <div className="space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <label className="block font-bold text-slate-700">
-                      内容详情（支持 Markdown 语法与实时预览，前台点击往届回顾卡片后在弹窗中展示）
+                      内容详情（支持 Markdown、插入图片、视频、附件及实时预览）
                     </label>
                     <span className="text-[11px] text-slate-400">
                       {reviewContentMarkdown.length} 字符
@@ -10772,16 +11925,37 @@ export const AdminHomeConfigManagement: React.FC<AdminHomeConfigManagementProps>
                           </button>
                         ))}
                       </div>
-                      <label className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:border-sky-300 hover:text-[#0284C7] text-slate-700 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors">
-                        <ImageIcon className="w-3.5 h-3.5 text-[#0284C7]" />
-                        <span>插入图片</span>
-                        <input
-                          type="file"
-                          accept="image/*"
-                          onChange={handleReviewMdImageUpload}
-                          className="hidden"
-                        />
-                      </label>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <label className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:border-sky-300 hover:text-[#0284C7] text-slate-700 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors">
+                          <ImageIcon className="w-3.5 h-3.5 text-[#0284C7]" />
+                          <span>插入图片</span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            onChange={handleReviewMdImageUpload}
+                            className="hidden"
+                          />
+                        </label>
+                        <label className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:border-sky-300 hover:text-[#0284C7] text-slate-700 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors">
+                          <Video className="w-3.5 h-3.5 text-[#0284C7]" />
+                          <span>插入视频</span>
+                          <input
+                            type="file"
+                            accept="video/mp4,video/webm,video/*"
+                            onChange={handleReviewMdVideoUpload}
+                            className="hidden"
+                          />
+                        </label>
+                        <label className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:border-sky-300 hover:text-[#0284C7] text-slate-700 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors">
+                          <Paperclip className="w-3.5 h-3.5 text-[#0284C7]" />
+                          <span>插入附件</span>
+                          <input
+                            type="file"
+                            onChange={handleReviewMdAttachmentUpload}
+                            className="hidden"
+                          />
+                        </label>
+                      </div>
                     </div>
 
                     <div className="grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
@@ -10821,30 +11995,122 @@ export const AdminHomeConfigManagement: React.FC<AdminHomeConfigManagementProps>
                       </div>
                     </div>
                   </div>
+
+                  {reviewAttachments.length > 0 && (
+                    <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap items-center gap-2">
+                      <span className="font-bold text-slate-700 inline-flex items-center gap-1">
+                        <Paperclip className="w-3.5 h-3.5 text-[#0284C7]" />
+                        附件（{reviewAttachments.length}）：
+                      </span>
+                      {reviewAttachments.map((att, idx) => (
+                        <span
+                          key={`${att.name}-${idx}`}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-slate-700"
+                        >
+                          <span className="max-w-[220px] truncate">{att.name}</span>
+                          {att.size && <span className="text-[10px] text-slate-400">{att.size}</span>}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setReviewAttachments((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                            className="text-slate-400 hover:text-red-500 cursor-pointer"
+                            title="移除附件"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
 
-              <div className="px-6 py-4 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-3 shrink-0">
+              <div className="px-6 py-4 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-end gap-3 shrink-0">
                 <button
                   type="button"
                   onClick={() => {
                     setIsReviewModalOpen(false);
                     setEditingReview(null);
+                    setReviewRestoredFromCode(null);
                   }}
                   className="px-4 py-2 rounded-xl border border-slate-300 text-slate-600 font-bold cursor-pointer"
                 >
                   取消
                 </button>
                 <button
+                  type="button"
+                  onClick={handleSaveReviewAsDraft}
+                  className="px-4 py-2 rounded-xl bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 font-bold cursor-pointer"
+                >
+                  保存待发布稿
+                </button>
+                <button
                   type="submit"
                   className="px-5 py-2 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white font-bold cursor-pointer"
                 >
-                  保存配置
+                  {reviewPublishMode === 'scheduled' ? '确认定时发布' : '立即发布'}
                 </button>
               </div>
             </form>
           </div>
         </div>
+      )}
+
+      {/* 往届回顾 发布 / 下架 二次确认弹窗 */}
+      {reviewActionConfirm && (
+        <div className="fixed inset-0 z-[75] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 max-w-md w-full p-6 shadow-2xl space-y-4">
+            <h3 className="text-base font-extrabold text-slate-900">
+              {reviewActionConfirm.type === 'unpublish'
+                ? '确认下架该往届回顾？'
+                : reviewActionConfirm.scheduled
+                ? '确认定时发布？'
+                : '确认立即发布？'}
+            </h3>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              {reviewActionConfirm.type === 'unpublish'
+                ? `下架后，《${reviewActionConfirm.item?.title}》将从前台首页【往届回顾】轮播中隐藏，可随时重新发布。`
+                : reviewActionConfirm.type === 'publish_form'
+                ? reviewActionConfirm.scheduled
+                  ? `将把《${reviewTitle}》保存为待发布稿，设定于 ${reviewScheduleTime.replace('T', ' ')} 自动上线。`
+                  : `发布后，《${reviewTitle}》将作为当前线上版本同步展示在前台首页${reviewRestoredFromCode ? `（来源：历史恢复 · 恢复自${reviewRestoredFromCode}）` : ''}，旧已发布版本将转为历史版本。`
+                : `确认发布《${reviewActionConfirm.item?.title}》并在前台首页【往届回顾】展示吗？`}
+            </p>
+            <div className="flex justify-end gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={() => setReviewActionConfirm(null)}
+                className="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 cursor-pointer"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                onClick={executeReviewConfirmAction}
+                className={`px-4 py-2 rounded-xl text-xs font-bold text-white cursor-pointer ${
+                  reviewActionConfirm.type === 'unpublish'
+                    ? 'bg-amber-600 hover:bg-amber-500'
+                    : 'bg-[#0284C7] hover:bg-[#0369A1]'
+                }`}
+              >
+                确认
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 往届回顾通用版本控制弹窗 */}
+      {activeReviewVersionModal && (
+        <ContentVersionModals
+          isOpen={Boolean(activeReviewVersionModal)}
+          contentTitle={activeReviewVersionModal.title}
+          versions={reviewVersionMap[activeReviewVersionModal.id] || []}
+          onClose={() => setActiveReviewVersionModal(null)}
+          onConfirmRestoreToDraft={handleRestoreReviewVersionToDraft}
+          renderBody={(body) => <HelpMarkdownDocumentView content={body} compact />}
+        />
       )}
     </div>
   );

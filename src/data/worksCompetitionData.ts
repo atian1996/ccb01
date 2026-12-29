@@ -239,7 +239,7 @@ export interface WorksAttachmentSlotRule {
 }
 
 export interface WorksAttachmentConfig {
-  /** 作品附件总大小上限（GB），默认 6，最大不超过 10 */
+  /** 作品附件总大小上限（GB），默认 6，最大不超过 12 */
   maxTotalSizeGb: number;
   slots: Record<ConfigurableWorksAttachmentSlot, WorksAttachmentSlotRule>;
 }
@@ -278,6 +278,9 @@ export interface WorksRegistrationConfig {
   updatedAt: string;
 }
 
+export type WorksAttachmentIntegrityStatus = 'pending' | 'checking' | 'passed' | 'failed';
+export type WorksAttachmentVirusScanStatus = 'pending' | 'scanning' | 'clean' | 'infected';
+
 export interface WorksAttachmentItem {
   id: string;
   slot: WorksAttachmentSlot;
@@ -287,6 +290,12 @@ export interface WorksAttachmentItem {
   ext: string;
   uploadedAt: string;
   fileUrl?: string;
+  integrityStatus?: WorksAttachmentIntegrityStatus;
+  integrityHash?: string;
+  integrityMessage?: string;
+  virusScanStatus?: WorksAttachmentVirusScanStatus;
+  virusScanMessage?: string;
+  verifiedAt?: string;
 }
 
 export type WorksSubmissionActionType =
@@ -294,6 +303,20 @@ export type WorksSubmissionActionType =
   | 'resubmit_after_reject'
   | 'finalist_modify'
   | 'admin_edit';
+
+export interface WorksVersionAttachmentSnapshot {
+  slot: WorksAttachmentSlot;
+  name: string;
+  sizeLabel: string;
+  sizeBytes?: number;
+}
+
+export interface WorksVersionRejectInfo {
+  stage?: string;
+  rejectedBy?: string;
+  rejectedAt?: string;
+  reason: string;
+}
 
 export interface WorksVersionRecord {
   version: string; // V1.0, V2.0...
@@ -306,7 +329,10 @@ export interface WorksVersionRecord {
   workTitle?: string;
   workSummary?: string;
   workInnovation?: string;
+  trackLabel?: string;
   attachmentNames?: string[];
+  attachmentItems?: WorksVersionAttachmentSnapshot[];
+  previousRejectInfo?: WorksVersionRejectInfo;
   changeDetails?: string[];
   summary: string;
   fileCount: number;
@@ -868,13 +894,16 @@ export function createWorksSubmissionVersionRecord(params: {
   workTitle: string;
   workSummary: string;
   workInnovation: string;
+  trackLabel?: string;
   attachments: WorksAttachmentItem[];
   previousSnapshot?: {
     workTitle?: string;
     workSummary?: string;
     workInnovation?: string;
+    trackLabel?: string;
     attachments?: WorksAttachmentItem[];
   };
+  previousRejectInfo?: WorksVersionRejectInfo;
   customSummary?: string;
 }): WorksVersionRecord {
   const nextVersionNumber = (params.prevVersions?.length || 0) + 1;
@@ -940,6 +969,13 @@ export function createWorksSubmissionVersionRecord(params: {
       ? `晋级决赛后在截止时间前补充修改作品（${changeDetails.join('；')}）`
       : `管理员特批调整作品档案（${changeDetails.join('；')}）`;
 
+  const attachmentItems: WorksVersionAttachmentSnapshot[] = params.attachments.map((a) => ({
+    slot: a.slot,
+    name: a.name,
+    sizeLabel: a.sizeLabel,
+    sizeBytes: a.sizeBytes,
+  }));
+
   return {
     version,
     submissionCode,
@@ -951,7 +987,10 @@ export function createWorksSubmissionVersionRecord(params: {
     workTitle: params.workTitle.trim(),
     workSummary: params.workSummary.trim(),
     workInnovation: params.workInnovation.trim(),
+    trackLabel: params.trackLabel,
     attachmentNames,
+    attachmentItems,
+    previousRejectInfo: params.previousRejectInfo,
     changeDetails,
     summary: params.customSummary || defaultSummary,
     fileCount: params.attachments.length,
@@ -7985,6 +8024,8 @@ INITIAL_WORKS_TEAMS.push({
 // 统一补齐初始示例队伍的作品提交编号、电子回执号、操作类型与变更记录元数据
 INITIAL_WORKS_TEAMS.forEach((team) => {
   if (!team.versions || team.versions.length === 0) return;
+  const resolvedTrackLabel = formatWorksTrackLabel(team);
+  const totalVersions = team.versions.length;
   team.versions = team.versions.map((ver, idx) => {
     const verNum = idx + 1;
     const actionType: WorksSubmissionActionType =
@@ -7999,6 +8040,33 @@ INITIAL_WORKS_TEAMS.forEach((team) => {
         ? '管理员特批调整'
         : '驳回修改后重新提交');
     const allAtts = [...team.attachments];
+    const attachmentItems =
+      ver.attachmentItems && ver.attachmentItems.length > 0
+        ? ver.attachmentItems
+        : allAtts.map((a) => ({
+            slot: a.slot,
+            name:
+              idx < totalVersions - 1 && !ver.attachmentNames?.length
+                ? a.name.replace(/(\.[^.]+)$/, `_V${verNum}$1`)
+                : a.name,
+            sizeLabel: a.sizeLabel,
+            sizeBytes: a.sizeBytes,
+          }));
+    const previousRejectInfo =
+      ver.previousRejectInfo ||
+      (actionType === 'resubmit_after_reject'
+        ? {
+            stage: team.secretariatRejectReason ? '秘书处初审' : '高校资格审核',
+            rejectedBy: team.secretariatRejectReason
+              ? '秘书处管理员'
+              : `${team.university}管理员`,
+            rejectedAt: team.schoolAuditedAt || team.updatedAt || ver.submittedAt,
+            reason:
+              team.secretariatRejectReason ||
+              team.rejectReason ||
+              `上一版材料存在待完善项（${ver.summary || '请补充演示视频与核心创新说明'}），请按意见修改后重新提交。`,
+          }
+        : undefined);
     return {
       ...ver,
       submissionCode:
@@ -8010,15 +8078,20 @@ INITIAL_WORKS_TEAMS.forEach((team) => {
       workTitle: ver.workTitle || team.workTitle,
       workSummary: ver.workSummary || team.workSummary,
       workInnovation: ver.workInnovation || team.workInnovation,
+      trackLabel: ver.trackLabel || resolvedTrackLabel,
       attachmentNames:
         ver.attachmentNames && ver.attachmentNames.length > 0
           ? ver.attachmentNames
-          : allAtts.map(formatWorksAttachmentEntry),
+          : attachmentItems.map((a) =>
+              a.sizeLabel ? `${a.name}（${a.sizeLabel}）` : a.name
+            ),
+      attachmentItems,
+      previousRejectInfo,
       changeDetails:
         ver.changeDetails && ver.changeDetails.length > 0
           ? ver.changeDetails
           : [ver.summary],
-      fileCount: ver.fileCount || allAtts.length,
+      fileCount: ver.fileCount || attachmentItems.length,
     };
   });
 });
@@ -8406,3 +8479,86 @@ export const INITIAL_WORKS_PROMOTION_BATCHES: WorksSchoolPromotionBatch[] = [
     reviewedAt: '2026-10-25 09:20:00',
   },
 ];
+
+// ============================================================================
+// 评审专家分配操作记录（校内选拔 & 初赛选拔，简洁留痕）
+// ============================================================================
+
+export interface WorksAssignOperationLog {
+  id: string;
+  eventId: string;
+  stage: 'school' | 'prelim';
+  university: string; // 校内选拔为对应高校名称；初赛选拔为 '全部高校' 或涉及范围摘要
+  operator: string;
+  operatedAt: string;
+  action: '批量分配发布' | '单件调整/增派' | '更换专家' | '作废/移除专家';
+  summary: string;
+}
+
+const WORKS_ASSIGN_LOGS_STORAGE_KEY = 'greatwall_works_assign_logs_v1';
+
+export const INITIAL_WORKS_ASSIGN_LOGS: WorksAssignOperationLog[] = [
+  {
+    id: 'wassign-log-seed-1',
+    eventId: 'comp-2026-llm-redteam',
+    stage: 'school',
+    university: '北京航空航天大学',
+    operator: '北航网安学院·赵老师',
+    operatedAt: '2026-10-22 14:15:30',
+    action: '批量分配发布',
+    summary: '试算通过后发布：涉及 2 件作品，每件 3 位专家，通知 3 位本校专家。',
+  },
+  {
+    id: 'wassign-log-seed-2',
+    eventId: 'comp-2026-llm-redteam',
+    stage: 'school',
+    university: '北京航空航天大学',
+    operator: '北航网安学院·赵老师',
+    operatedAt: '2026-10-24 09:42:10',
+    action: '单件调整/增派',
+    summary: '为「北航星盾队」补充指派 1 位校内评审专家。',
+  },
+  {
+    id: 'wassign-log-seed-3',
+    eventId: 'comp-2026-llm-redteam',
+    stage: 'prelim',
+    university: '全部高校',
+    operator: '组委会秘书处管理员',
+    operatedAt: '2026-10-26 16:08:45',
+    action: '批量分配发布',
+    summary: '试算通过后发布：覆盖 4 所高校共 5 件作品，每件 3 位专家，已启用同校回避。',
+  },
+  {
+    id: 'wassign-log-seed-4',
+    eventId: 'comp-2026-data',
+    stage: 'school',
+    university: '浙江大学',
+    operator: '浙大竞赛办·顾老师',
+    operatedAt: '2026-10-25 11:20:08',
+    action: '批量分配发布',
+    summary: '涉及 3 件作品，每件 3 位本校专家，截止时间 2026-11-05 23:59:59。',
+  },
+];
+
+export function loadWorksAssignLogs(): WorksAssignOperationLog[] {
+  if (typeof window === 'undefined') return INITIAL_WORKS_ASSIGN_LOGS;
+  try {
+    const raw = window.localStorage.getItem(WORKS_ASSIGN_LOGS_STORAGE_KEY);
+    if (!raw) return INITIAL_WORKS_ASSIGN_LOGS;
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    return INITIAL_WORKS_ASSIGN_LOGS;
+  } catch {
+    return INITIAL_WORKS_ASSIGN_LOGS;
+  }
+}
+
+export function saveWorksAssignLogs(logs: WorksAssignOperationLog[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(WORKS_ASSIGN_LOGS_STORAGE_KEY, JSON.stringify(logs));
+  } catch {
+    // 忽略本地存储空间限制
+  }
+}
+

@@ -17,6 +17,9 @@ export interface PastReviewItem {
   contentMarkdown?: string;
   sortOrder: number;
   updatedAt: string;
+  publishStatus?: 'published' | 'unpublished';
+  currentVersionCode?: string;
+  attachments?: { name: string; url: string; size?: string }[];
 }
 
 export const INITIAL_PAST_REVIEWS: PastReviewItem[] = [
@@ -25,6 +28,15 @@ export const INITIAL_PAST_REVIEWS: PastReviewItem[] = [
     year: '2025',
     title: '2025 · 第二十届 “XX杯” 网数智安全大赛',
     imageUrl: reviewPoster2025,
+    publishStatus: 'published',
+    currentVersionCode: 'V2',
+    attachments: [
+      {
+        name: '2025第二十届获奖名单完整版.pdf',
+        url: 'https://contest.example.edu.cn/files/2025-awards-full.pdf',
+        size: '3.1 MB',
+      },
+    ],
     contentMarkdown: `## 一、赛事概况与时代背景
 
 2025 年第二十届 “XX杯” 网数智安全大赛以 **“筑牢数智底座 · 护航关键设施 · 智启安全未来”** 为年度主题，由全国高校网络空间安全教育联合体指导、大赛组委会主办、多所“双一流”高校与国家级科研院所联合承办。本届赛事紧密围绕生成式人工智能安全、关键信息基础设施纵深防护、数据要素可信流通及软件供应链内生安全等国家战略需求，面向全国普通高等院校本科生、硕士与博士研究生及高职高专院校开展实战型竞技选拔。
