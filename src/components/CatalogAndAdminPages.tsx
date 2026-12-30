@@ -118,6 +118,7 @@ import { AdminAnalyticsDashboard } from './AdminAnalyticsDashboard';
 import { AdminCertificateManagement } from './AdminCertificateManagement';
 import { AdminAuditLogsManagement } from './AdminAuditLogsManagement';
 import { AdminSecurityPolicy } from './AdminSecurityPolicy';
+import { AdminStorageReconciliationManagement } from './AdminStorageReconciliationManagement';
 import {
   AdminMailTemplatesManagement,
   AdminMailQueueManagement,
@@ -151,6 +152,7 @@ import {
   ClipboardCheck,
   BarChart3,
   ScrollText,
+  Database,
   Mail,
   Send,
 } from 'lucide-react';
@@ -1290,6 +1292,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     | 'divisions'
     | 'audit-logs'
     | 'security-policy'
+    | 'storage-reconciliation'
     | 'content-home'
     | 'content-announcements'
     | 'content-news'
@@ -2570,7 +2573,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                       activeMenu === 'users' ||
                       activeMenu === 'divisions' ||
                       activeMenu === 'audit-logs' ||
-                      activeMenu === 'security-policy'
+                      activeMenu === 'security-policy' ||
+                      activeMenu === 'storage-reconciliation'
                         ? 'bg-sky-50 text-[#0284C7] border border-sky-200/80'
                         : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
                     }`}
@@ -2700,6 +2704,21 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                               <span>安全策略</span>
                             </span>
                           </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setActiveMenu('storage-reconciliation')}
+                            className={`w-full px-3 py-2 rounded-lg text-xs font-bold flex items-center justify-between transition-colors cursor-pointer ${
+                              activeMenu === 'storage-reconciliation'
+                                ? 'bg-[#0284C7] text-white shadow-xs'
+                                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                            }`}
+                          >
+                            <span className="flex items-center gap-2">
+                              <Database className="w-3.5 h-3.5" />
+                              <span>存储对账</span>
+                            </span>
+                          </button>
                         </>
                       )}
                     </div>
@@ -2801,6 +2820,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               <span className="font-bold text-slate-900">系统管理 &rsaquo; 日志审计</span>
             ) : activeMenu === 'security-policy' ? (
               <span className="font-bold text-slate-900">系统管理 &rsaquo; 安全策略</span>
+            ) : activeMenu === 'storage-reconciliation' ? (
+              <span className="font-bold text-slate-900">系统管理 &rsaquo; 存储对账</span>
             ) : activeMenu === 'content-home' ? (
               <span className="font-bold text-slate-900">内容管理 &rsaquo; 首页配置</span>
             ) : activeMenu === 'content-announcements' ? (
@@ -3426,6 +3447,15 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           ) : activeMenu === 'security-policy' ? (
             <AdminSecurityPolicy
               adminName={effectiveAdminDisplayName}
+              onAddAuditLog={onAddAuditLog}
+              onToast={showToast}
+            />
+          ) : activeMenu === 'storage-reconciliation' ? (
+            <AdminStorageReconciliationManagement
+              competitions={competitions}
+              adminRole={adminRole}
+              adminName={effectiveAdminDisplayName}
+              adminUsername={adminUsername}
               onAddAuditLog={onAddAuditLog}
               onToast={showToast}
             />
