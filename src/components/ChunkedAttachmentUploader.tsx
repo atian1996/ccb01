@@ -1,8 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   CheckCircle2,
   Clock,
+  FileCheck2,
   HardDriveUpload,
   Loader2,
   Pause,
@@ -476,18 +478,19 @@ export const ChunkedUploadQueuePanel: React.FC<ChunkedUploadQueuePanelProps> = (
   return (
     <div className="space-y-2.5">
       {/* 引擎说明与 10GB+ 体验按钮 */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-sky-50/70 border border-sky-200/80 text-[11px] text-[#0369A1]">
-        <div className="inline-flex items-center gap-1.5 font-semibold">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 rounded-lg bg-sky-50/70 border border-sky-200/80 text-xs text-[#0369A1]">
+        <div className="inline-flex items-center gap-2 font-medium">
           <HardDriveUpload className="w-4 h-4 shrink-0 text-[#0284C7]" />
           <span>
-            已启用 <strong>10GB+ 大附件分片断点续传引擎</strong>（单文件最高支持 {maxTotalGb} GB · 自动切片校验 · 实时进度与剩余时间）
+            已启用 <strong className="font-semibold">10GB+ 大附件分片断点续传引擎</strong>（单文件最高支持{' '}
+            <span className="font-mono tabular-nums">{maxTotalGb}</span> GB · 自动切片校验 · 实时进度与剩余时间）
           </span>
         </div>
         {onTriggerDemo10Gb && maxTotalGb >= 10.5 && (
           <button
             type="button"
             onClick={onTriggerDemo10Gb}
-            className="px-2.5 py-1 rounded-lg bg-white hover:bg-sky-100 border border-sky-300 text-[#0284C7] font-bold cursor-pointer whitespace-nowrap"
+            className="px-2.5 py-1 rounded-lg bg-white hover:bg-sky-100 border border-sky-300 text-[#0284C7] font-semibold text-xs cursor-pointer whitespace-nowrap shrink-0 transition-colors"
           >
             模拟 10.5GB 分片续传
           </button>
@@ -496,75 +499,75 @@ export const ChunkedUploadQueuePanel: React.FC<ChunkedUploadQueuePanelProps> = (
 
       {/* 本地持久化断点待续传列表 */}
       {pendingDrafts.length > 0 && (
-        <div className="p-3.5 rounded-xl bg-amber-50/80 border border-amber-200 space-y-2">
-          <div className="text-xs font-extrabold text-amber-900">
-            检测到未完成的上传断点（共 {pendingDrafts.length} 个，可一键续传）
+        <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200/90 space-y-2">
+          <div className="text-xs font-semibold text-amber-900">
+            检测到未完成的上传断点（共 <span className="font-mono tabular-nums">{pendingDrafts.length}</span> 个，可一键续传）
           </div>
-          {pendingDrafts.map((draft) => {
-            const pct = Math.round((draft.uploadedBytes / draft.sizeBytes) * 100);
-            return (
-              <div
-                key={draft.fingerprint}
-                className="bg-white rounded-lg border border-amber-200 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
-              >
-                <div className="min-w-0">
-                  <div className="font-bold text-slate-800 truncate">{draft.name}</div>
-                  <div className="text-[11px] text-slate-500 font-mono-num">
-                    已存断点：第 {draft.completedChunks} / {draft.totalChunks} 片 ·{' '}
-                    {formatBytesReadable(draft.uploadedBytes)} /{' '}
-                    {formatBytesReadable(draft.sizeBytes)}（{pct}%）
+          <div className="divide-y divide-amber-200/70 rounded-lg border border-amber-200/80 bg-white overflow-hidden">
+            {pendingDrafts.map((draft) => {
+              const pct = Math.round((draft.uploadedBytes / draft.sizeBytes) * 100);
+              return (
+                <div
+                  key={draft.fingerprint}
+                  className="px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+                >
+                  <div className="min-w-0">
+                    <div className="font-semibold text-slate-800 truncate">{draft.name}</div>
+                    <div className="text-[11px] text-slate-500 font-mono tabular-nums">
+                      已存断点：第 {draft.completedChunks} / {draft.totalChunks} 片 ·{' '}
+                      {formatBytesReadable(draft.uploadedBytes)} /{' '}
+                      {formatBytesReadable(draft.sizeBytes)}（{pct}%）
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => onResumeDraft(draft)}
+                      className="px-2.5 py-1 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] text-white font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                    >
+                      <Play className="w-3 h-3" />
+                      <span>继续续传</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onDiscardDraft(draft.fingerprint)}
+                      className="p-1.5 rounded-lg bg-slate-100 hover:bg-red-50 text-slate-500 hover:text-red-600 cursor-pointer"
+                      title="清除断点"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
                   </div>
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => onResumeDraft(draft)}
-                    className="px-2.5 py-1 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] text-white font-bold inline-flex items-center gap-1 cursor-pointer"
-                  >
-                    <Play className="w-3 h-3" />
-                    <span>继续续传</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onDiscardDraft(draft.fingerprint)}
-                    className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-red-50 text-slate-500 hover:text-red-600 cursor-pointer"
-                    title="清除断点"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
-            );
-          })}
+              );
+            })}
+          </div>
         </div>
       )}
 
       {/* 正在分片上传的任务队列 */}
       {tasks.length > 0 && (
-        <div className="space-y-2.5 p-4 rounded-xl bg-sky-50/70 border border-sky-200">
-          <div className="text-xs font-extrabold text-[#0369A1] flex items-center justify-between gap-2">
+        <div className="rounded-xl bg-sky-50/50 border border-sky-200 overflow-hidden">
+          <div className="px-3.5 py-2 bg-sky-100/60 border-b border-sky-200/80 text-xs font-semibold text-[#0369A1] flex items-center justify-between gap-2">
             <span>分片上传传输队列（{tasks.length} 个任务）</span>
             <span className="text-[11px] font-normal text-sky-700">
               刷新或关闭弹窗后将自动保留上传断点
             </span>
           </div>
-          {tasks.map((task) => {
-            const chunkMb = Math.round(task.chunkSizeBytes / (1024 * 1024));
-            return (
-              <div
-                key={task.id}
-                className="bg-white rounded-xl border border-sky-200/80 p-3 space-y-2"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <div className="min-w-0 flex items-center gap-2">
-                    <span className="font-bold text-slate-900 truncate">{task.name}</span>
-                    <span className="text-[11px] text-slate-500 font-mono-num shrink-0">
-                      {formatBytesReadable(task.sizeBytes)}
-                    </span>
-                    <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-mono-num font-semibold shrink-0">
-                      {chunkMb}MB/片
-                    </span>
-                  </div>
+          <div className="divide-y divide-sky-200/70 bg-white">
+            {tasks.map((task) => {
+              const chunkMb = Math.round(task.chunkSizeBytes / (1024 * 1024));
+              return (
+                <div key={task.id} className="p-3 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="min-w-0 flex items-center gap-2">
+                      <span className="font-semibold text-slate-900 truncate">{task.name}</span>
+                      <span className="text-[11px] text-slate-500 font-mono tabular-nums shrink-0">
+                        {formatBytesReadable(task.sizeBytes)}
+                      </span>
+                      <span className="text-[11px] text-slate-400 font-mono tabular-nums shrink-0">
+                        · {chunkMb}MB/片
+                      </span>
+                    </div>
                   <div className="flex items-center gap-1.5 shrink-0">
                     {task.status === 'error' ? (
                       <button
@@ -661,9 +664,10 @@ export const ChunkedUploadQueuePanel: React.FC<ChunkedUploadQueuePanelProps> = (
                     )}
                   </div>
                 </div>
-              </div>
-            );
-          })}
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
     </div>
@@ -799,6 +803,7 @@ export function resolveAttachmentSecurityState(item: WorksAttachmentItem): {
   integrityMessage: string;
   virusScanStatus: WorksAttachmentVirusScanStatus;
   virusScanMessage: string;
+  verifiedAt?: string;
   isBusy: boolean;
   isBlocked: boolean;
   isAllPassed: boolean;
@@ -838,6 +843,7 @@ export function resolveAttachmentSecurityState(item: WorksAttachmentItem): {
     integrityMessage,
     virusScanStatus,
     virusScanMessage,
+    verifiedAt: item.verifiedAt,
     isBusy,
     isBlocked,
     isAllPassed,
@@ -875,102 +881,199 @@ export function summarizeAttachmentsSecurity(attachments: WorksAttachmentItem[])
   };
 }
 
+type SecurityTooltipType = 'integrity' | 'virus';
+
+interface TooltipAnchorState {
+  type: SecurityTooltipType;
+  left: number;
+  top: number;
+  placement: 'top' | 'bottom';
+}
+
 export const AttachmentSecurityStatusStrip: React.FC<{
   item: WorksAttachmentItem;
   onRetryVerify?: (item: WorksAttachmentItem) => void;
 }> = ({ item, onRetryVerify }) => {
   const state = resolveAttachmentSecurityState(item);
+  const [tooltip, setTooltip] = useState<TooltipAnchorState | null>(null);
+
+  const openTooltip = (type: SecurityTooltipType, el: HTMLElement) => {
+    if (typeof window === 'undefined') return;
+    const rect = el.getBoundingClientRect();
+    const tooltipWidth = 280;
+    const halfWidth = tooltipWidth / 2;
+    const centerX = rect.left + rect.width / 2;
+    const clampedLeft = Math.max(
+      12 + halfWidth,
+      Math.min(window.innerWidth - 12 - halfWidth, centerX)
+    );
+    const showAbove = rect.top >= 150;
+    setTooltip({
+      type,
+      left: clampedLeft,
+      top: showAbove ? rect.top - 8 : rect.bottom + 8,
+      placement: showAbove ? 'top' : 'bottom',
+    });
+  };
+
+  const closeTooltip = () => setTooltip(null);
+
+  const integrityLabel =
+    state.integrityStatus === 'passed'
+      ? '校验通过'
+      : state.integrityStatus === 'failed'
+      ? '校验异常'
+      : state.integrityStatus === 'checking'
+      ? '校验中'
+      : '待校验';
+
+  const virusLabel =
+    state.virusScanStatus === 'clean'
+      ? '安全通过（未发现病毒）'
+      : state.virusScanStatus === 'infected'
+      ? '发现风险（禁止提交）'
+      : state.virusScanStatus === 'scanning'
+      ? '扫描中'
+      : '待扫描';
+
+  const integrityBtnClass =
+    state.integrityStatus === 'passed'
+      ? 'bg-emerald-50 text-emerald-600 border-emerald-200 hover:bg-emerald-100'
+      : state.integrityStatus === 'failed'
+      ? 'bg-red-50 text-red-600 border-red-200 hover:bg-red-100'
+      : state.integrityStatus === 'checking'
+      ? 'bg-sky-50 text-[#0284C7] border-sky-200 hover:bg-sky-100'
+      : 'bg-slate-50 text-slate-500 border-slate-200 hover:bg-slate-100';
+
+  const virusBtnClass =
+    state.virusScanStatus === 'clean'
+      ? 'bg-emerald-50 text-emerald-600 border-emerald-200 hover:bg-emerald-100'
+      : state.virusScanStatus === 'infected'
+      ? 'bg-red-50 text-red-600 border-red-200 hover:bg-red-100'
+      : state.virusScanStatus === 'scanning'
+      ? 'bg-sky-50 text-[#0284C7] border-sky-200 hover:bg-sky-100'
+      : 'bg-slate-50 text-slate-500 border-slate-200 hover:bg-slate-100';
+
+  const renderTooltipPortal = () => {
+    if (!tooltip || typeof document === 'undefined') return null;
+    const isIntegrity = tooltip.type === 'integrity';
+    const statusText = isIntegrity ? integrityLabel : virusLabel;
+    const detailText = isIntegrity ? state.integrityMessage : state.virusScanMessage;
+    const statusTone = isIntegrity
+      ? state.integrityStatus === 'passed'
+        ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
+        : state.integrityStatus === 'failed'
+        ? 'bg-red-500/20 text-red-300 border-red-500/30'
+        : state.integrityStatus === 'checking'
+        ? 'bg-sky-500/20 text-sky-300 border-sky-500/30'
+        : 'bg-slate-500/20 text-slate-300 border-slate-500/30'
+      : state.virusScanStatus === 'clean'
+      ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
+      : state.virusScanStatus === 'infected'
+      ? 'bg-red-500/20 text-red-300 border-red-500/30'
+      : state.virusScanStatus === 'scanning'
+      ? 'bg-sky-500/20 text-sky-300 border-sky-500/30'
+      : 'bg-slate-500/20 text-slate-300 border-slate-500/30';
+
+    return createPortal(
+      <div
+        role="tooltip"
+        style={{
+          position: 'fixed',
+          left: tooltip.left,
+          top: tooltip.top,
+          transform:
+            tooltip.placement === 'top' ? 'translate(-50%, -100%)' : 'translate(-50%, 0)',
+        }}
+        className="z-[220] w-[280px] rounded-xl bg-slate-900 text-white border border-slate-700/80 shadow-xl p-3 pointer-events-none"
+      >
+        <div className="flex items-center justify-between gap-2 mb-1.5">
+          <span className="text-xs font-semibold text-white">
+            {isIntegrity ? '完整性校验' : '病毒扫描检测'}
+          </span>
+          <span
+            className={`px-1.5 py-0.5 rounded border text-[10px] font-semibold whitespace-nowrap ${statusTone}`}
+          >
+            {statusText}
+          </span>
+        </div>
+        <p className="text-[11px] text-slate-300 leading-relaxed">{detailText}</p>
+        {isIntegrity && (
+          <div className="mt-2 pt-1.5 border-t border-slate-800 text-[10px] font-mono tabular-nums text-slate-400 break-all">
+            校验摘要：{state.integrityHash}
+          </div>
+        )}
+        {state.verifiedAt && (
+          <div className="mt-1 text-[10px] font-mono tabular-nums text-slate-400">
+            检测时间：{state.verifiedAt}
+          </div>
+        )}
+      </div>,
+      document.body
+    );
+  };
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 mt-1.5 border-t border-slate-100 text-[11px]">
-      <div className="flex flex-wrap items-center gap-2">
-        {/* 完整性校验状态 */}
-        <span
-          title={state.integrityMessage}
-          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border font-semibold whitespace-nowrap ${
-            state.integrityStatus === 'passed'
-              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-              : state.integrityStatus === 'failed'
-              ? 'bg-red-50 text-red-700 border-red-200'
-              : state.integrityStatus === 'checking'
-              ? 'bg-sky-50 text-[#0369A1] border-sky-200'
-              : 'bg-slate-50 text-slate-600 border-slate-200'
-          }`}
-        >
-          {state.integrityStatus === 'passed' ? (
-            <ShieldCheck className="w-3 h-3 shrink-0" />
-          ) : state.integrityStatus === 'failed' ? (
-            <AlertTriangle className="w-3 h-3 shrink-0" />
-          ) : state.integrityStatus === 'checking' ? (
-            <Loader2 className="w-3 h-3 shrink-0 animate-spin" />
-          ) : (
-            <Clock className="w-3 h-3 shrink-0" />
-          )}
-          <span>
-            完整性校验：
-            {state.integrityStatus === 'passed'
-              ? '校验通过'
-              : state.integrityStatus === 'failed'
-              ? '校验异常'
-              : state.integrityStatus === 'checking'
-              ? '校验中'
-              : '待校验'}
-          </span>
-          {state.integrityStatus === 'passed' && (
-            <span className="font-mono tabular-nums text-[10px] text-emerald-700/80 ml-0.5">
-              ({state.integrityHash})
-            </span>
-          )}
-        </span>
+    <div className="inline-flex items-center gap-1 shrink-0">
+      {/* 图标1：完整性校验 */}
+      <button
+        type="button"
+        aria-label={`完整性校验：${integrityLabel}`}
+        onMouseEnter={(e) => openTooltip('integrity', e.currentTarget)}
+        onMouseLeave={closeTooltip}
+        onFocus={(e) => openTooltip('integrity', e.currentTarget)}
+        onBlur={closeTooltip}
+        className={`w-6 h-6 rounded-md border flex items-center justify-center transition-colors cursor-default ${integrityBtnClass}`}
+      >
+        {state.integrityStatus === 'passed' ? (
+          <FileCheck2 className="w-3.5 h-3.5" />
+        ) : state.integrityStatus === 'failed' ? (
+          <AlertTriangle className="w-3.5 h-3.5" />
+        ) : state.integrityStatus === 'checking' ? (
+          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+        ) : (
+          <Clock className="w-3.5 h-3.5" />
+        )}
+      </button>
 
-        {/* 病毒扫描结果状态 */}
-        <span
-          title={state.virusScanMessage}
-          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border font-semibold whitespace-nowrap ${
-            state.virusScanStatus === 'clean'
-              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-              : state.virusScanStatus === 'infected'
-              ? 'bg-red-50 text-red-700 border-red-200'
-              : state.virusScanStatus === 'scanning'
-              ? 'bg-sky-50 text-[#0369A1] border-sky-200'
-              : 'bg-slate-50 text-slate-600 border-slate-200'
-          }`}
-        >
-          {state.virusScanStatus === 'clean' ? (
-            <CheckCircle2 className="w-3 h-3 shrink-0" />
-          ) : state.virusScanStatus === 'infected' ? (
-            <ShieldAlert className="w-3 h-3 shrink-0" />
-          ) : state.virusScanStatus === 'scanning' ? (
-            <Loader2 className="w-3 h-3 shrink-0 animate-spin" />
-          ) : (
-            <Clock className="w-3 h-3 shrink-0" />
-          )}
-          <span>
-            病毒扫描：
-            {state.virusScanStatus === 'clean'
-              ? '安全通过（未发现病毒）'
-              : state.virusScanStatus === 'infected'
-              ? '发现风险（禁止提交）'
-              : state.virusScanStatus === 'scanning'
-              ? '扫描中'
-              : '待扫描'}
-          </span>
-        </span>
-      </div>
+      {/* 图标2：病毒扫描 */}
+      <button
+        type="button"
+        aria-label={`病毒扫描：${virusLabel}`}
+        onMouseEnter={(e) => openTooltip('virus', e.currentTarget)}
+        onMouseLeave={closeTooltip}
+        onFocus={(e) => openTooltip('virus', e.currentTarget)}
+        onBlur={closeTooltip}
+        className={`w-6 h-6 rounded-md border flex items-center justify-center transition-colors cursor-default ${virusBtnClass}`}
+      >
+        {state.virusScanStatus === 'clean' ? (
+          <ShieldCheck className="w-3.5 h-3.5" />
+        ) : state.virusScanStatus === 'infected' ? (
+          <ShieldAlert className="w-3.5 h-3.5" />
+        ) : state.virusScanStatus === 'scanning' ? (
+          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+        ) : (
+          <Clock className="w-3.5 h-3.5" />
+        )}
+      </button>
 
       {state.isBlocked && onRetryVerify && (
         <button
           type="button"
           onClick={() => onRetryVerify(item)}
-          className="px-2 py-0.5 rounded bg-red-50 hover:bg-red-100 border border-red-200 text-red-700 font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+          title="重新校验与病毒扫描"
+          className="w-6 h-6 rounded-md bg-red-50 hover:bg-red-100 border border-red-200 text-red-600 flex items-center justify-center cursor-pointer transition-colors"
         >
-          <RotateCw className="w-3 h-3" />
-          <span>重新校验扫描</span>
+          <RotateCw className="w-3.5 h-3.5" />
         </button>
       )}
+
+      {renderTooltipPortal()}
     </div>
   );
 };
+
+export const AttachmentSecurityStatusIcons = AttachmentSecurityStatusStrip;
 
 export const AttachmentVerificationSummaryBanner: React.FC<{
   attachments: WorksAttachmentItem[];
@@ -980,18 +1083,18 @@ export const AttachmentVerificationSummaryBanner: React.FC<{
 
   if (summary.failedIntegrityCount > 0 || summary.infectedCount > 0) {
     return (
-      <div className="px-3.5 py-2.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-800 flex flex-wrap items-center justify-between gap-2">
-        <div className="inline-flex items-center gap-2 font-bold">
+      <div className="px-3.5 py-2 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800 flex flex-wrap items-center justify-between gap-2">
+        <div className="inline-flex items-center gap-2 font-medium">
           <ShieldAlert className="w-4 h-4 text-red-600 shrink-0" />
           <span>
             附件安全检测异常：
             {summary.failedIntegrityCount > 0 ? `${summary.failedIntegrityCount} 份完整性校验失败` : ''}
             {summary.failedIntegrityCount > 0 && summary.infectedCount > 0 ? '，' : ''}
             {summary.infectedCount > 0 ? `${summary.infectedCount} 份病毒扫描发现风险` : ''}
-            ，请删除异常附件并重新上传后方可提交。
+            ，请删除异常附件并重新上传后方可提交（悬浮图标查看详情）。
           </span>
         </div>
-        <span className="font-mono tabular-nums text-[11px] font-bold">
+        <span className="font-mono tabular-nums text-[11px] font-semibold">
           通过 {summary.passedCount} / {summary.total}
         </span>
       </div>
@@ -1000,14 +1103,14 @@ export const AttachmentVerificationSummaryBanner: React.FC<{
 
   if (summary.busyCount > 0) {
     return (
-      <div className="px-3.5 py-2.5 rounded-xl bg-sky-50 border border-sky-200 text-xs text-[#0369A1] flex flex-wrap items-center justify-between gap-2">
-        <div className="inline-flex items-center gap-2 font-bold">
+      <div className="px-3.5 py-2 rounded-lg bg-sky-50 border border-sky-200 text-xs text-[#0369A1] flex flex-wrap items-center justify-between gap-2">
+        <div className="inline-flex items-center gap-2 font-medium">
           <Loader2 className="w-4 h-4 text-[#0284C7] shrink-0 animate-spin" />
           <span>
-            正在对上传附件执行 SHA-256 完整性校验与病毒扫描（剩余 {summary.busyCount} 份处理中，完成后方可提交）...
+            正在对上传附件执行 SHA-256 完整性校验与病毒扫描（剩余 {summary.busyCount} 份处理中，悬浮右侧图标可查看状态）...
           </span>
         </div>
-        <span className="font-mono tabular-nums text-[11px] font-bold">
+        <span className="font-mono tabular-nums text-[11px] font-semibold">
           已通过 {summary.passedCount} / {summary.total}
         </span>
       </div>
@@ -1015,17 +1118,18 @@ export const AttachmentVerificationSummaryBanner: React.FC<{
   }
 
   return (
-    <div className="px-3.5 py-2.5 rounded-xl bg-emerald-50/80 border border-emerald-200 text-xs text-emerald-800 flex flex-wrap items-center justify-between gap-2">
-      <div className="inline-flex items-center gap-2 font-bold">
+    <div className="px-3.5 py-2 rounded-lg bg-emerald-50/70 border border-emerald-200 text-xs text-emerald-800 flex flex-wrap items-center justify-between gap-2">
+      <div className="inline-flex items-center gap-2 font-medium">
         <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
         <span>
-          全部已上传附件已完成完整性校验与病毒安全扫描，结果均为正常安全。
+          全部附件已完成完整性校验与病毒扫描（悬浮每行右侧状态图标可查看 SHA-256 摘要与扫描详情）。
         </span>
       </div>
-      <span className="font-mono tabular-nums text-[11px] font-bold">
+      <span className="font-mono tabular-nums text-[11px] font-semibold">
         安全通过 {summary.passedCount} / {summary.total}
       </span>
     </div>
   );
 };
+
 

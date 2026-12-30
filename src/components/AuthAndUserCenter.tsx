@@ -2579,28 +2579,102 @@ export const StandaloneAuthPage: React.FC<{
     return () => clearTimeout(timer);
   }, [topRedAlertMsg]);
 
-  const [failedAttempts, setFailedAttempts] = useState(0);
-  const [loginInlineSliderVerified, setLoginInlineSliderVerified] = useState(false);
-  const [lockoutRemainingSec, setLockoutRemainingSec] = useState(0);
+  const LOGIN_RISK_STORAGE_KEY = 'greatwall_cup_login_risk_v1';
+  const LOCKOUT_DURATION_MS = 15 * 60 * 1000;
+  const CAPTCHA_TRIGGER_THRESHOLD = 2;
+  const LOCKOUT_TRIGGER_THRESHOLD = 5;
 
-  useEffect(() => {
-    if (lockoutRemainingSec <= 0) return;
-    const t = setInterval(() => {
-      setLockoutRemainingSec((prev) => Math.max(0, prev - 1));
-    }, 1000);
-    return () => clearInterval(t);
-  }, [lockoutRemainingSec]);
+  const [loginRiskMap, setLoginRiskMap] = useState<
+    Record<string, { failCount: number; lockedUntil: number }>
+  >(() => {
+    try {
+      const raw = localStorage.getItem(LOGIN_RISK_STORAGE_KEY);
+      if (raw) {
+        return JSON.parse(raw) as Record<string, { failCount: number; lockedUntil: number }>;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return {};
+  });
+
+  const persistLoginRiskMap = (
+    updater: (
+      prev: Record<string, { failCount: number; lockedUntil: number }>
+    ) => Record<string, { failCount: number; lockedUntil: number }>
+  ) => {
+    setLoginRiskMap((prev) => {
+      const next = updater(prev);
+      try {
+        localStorage.setItem(LOGIN_RISK_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
+
+  const resolveAccountRiskKey = (accountOrPhone: string): string => {
+    const keyword = accountOrPhone.trim().toLowerCase();
+    if (!keyword) return 'default';
+    const matched = platformUsers.find(
+      (u) =>
+        !u.isDeleted &&
+        ((u.username && u.username.toLowerCase() === keyword) ||
+          u.phone === accountOrPhone.trim() ||
+          u.email.toLowerCase() === keyword)
+    );
+    return (matched?.username || keyword).toLowerCase();
+  };
 
   const [smsPhone, setSmsPhone] = useState('13810246921');
   const [smsCodeInput, setSmsCodeInput] = useState('');
   const [smsCountdown, setSmsCountdown] = useState(0);
   const [generatedSmsCode, setGeneratedSmsCode] = useState('839204');
+  const [loginInlineSliderVerified, setLoginInlineSliderVerified] = useState(false);
+  const [loginChallengeType, setLoginChallengeType] = useState<'slider' | 'graphic'>('slider');
 
   useEffect(() => {
     if (smsCountdown <= 0) return;
     const t = setInterval(() => setSmsCountdown((p) => Math.max(0, p - 1)), 1000);
     return () => clearInterval(t);
   }, [smsCountdown]);
+
+  const [nowTickMs, setNowTickMs] = useState(() => Date.now());
+  const currentRiskKey = resolveAccountRiskKey(
+    loginMethod === 'password' ? loginAccount : smsPhone
+  );
+  const currentRiskState = loginRiskMap[currentRiskKey] || { failCount: 0, lockedUntil: 0 };
+  const activeLockoutMs =
+    currentRiskState.lockedUntil > nowTickMs ? currentRiskState.lockedUntil - nowTickMs : 0;
+  const lockoutRemainingSec = Math.ceil(activeLockoutMs / 1000);
+  const lockoutRemainingMinutes = Math.max(1, Math.ceil(lockoutRemainingSec / 60));
+  const failedAttempts = activeLockoutMs > 0 ? LOCKOUT_TRIGGER_THRESHOLD : currentRiskState.failCount;
+
+  useEffect(() => {
+    const hasActiveLock = Object.values(loginRiskMap).some((r) => r.lockedUntil > Date.now());
+    if (!hasActiveLock) return;
+    const t = setInterval(() => {
+      const now = Date.now();
+      setNowTickMs(now);
+      // 自动清理已过期的锁定态，允许重新尝试
+      const needReset = Object.entries(loginRiskMap).some(
+        ([, r]) => r.lockedUntil > 0 && r.lockedUntil <= now
+      );
+      if (needReset) {
+        persistLoginRiskMap((prev) => {
+          const next = { ...prev };
+          Object.keys(next).forEach((k) => {
+            if (next[k].lockedUntil > 0 && next[k].lockedUntil <= now) {
+              next[k] = { failCount: 0, lockedUntil: 0 };
+            }
+          });
+          return next;
+        });
+      }
+    }, 1000);
+    return () => clearInterval(t);
+  }, [loginRiskMap]);
 
   const [simulateActiveSessionConflict] = useState(true);
   const [simulateAbnormalLocation] = useState(true);
@@ -2611,12 +2685,31 @@ export const StandaloneAuthPage: React.FC<{
     ipInfo: string;
   } | null>(null);
 
-  const [twoFactorStep, setTwoFactorStep] = useState<{
-    pendingAdminUser: UserProfileData;
+  // 全用户登录双因子认证（2FA）弹窗状态：输入手机号与短信验证码
+  const [login2FAModal, setLogin2FAModal] = useState<{
+    pendingUser: UserProfileData;
+    riskKey: string;
+    phoneInput: string;
+    codeInput: string;
     sentCode: string;
-    inputCode: string;
-    error: string;
+    codeSent: boolean;
+    countdown: number;
+    challengeType: 'slider' | 'graphic';
+    sliderVerified: boolean;
+    graphicCode: string;
+    graphicInput: string;
+    error: string | null;
   } | null>(null);
+
+  useEffect(() => {
+    if (!login2FAModal || login2FAModal.countdown <= 0) return;
+    const t = setInterval(() => {
+      setLogin2FAModal((prev) =>
+        prev && prev.countdown > 0 ? { ...prev, countdown: prev.countdown - 1 } : prev
+      );
+    }, 1000);
+    return () => clearInterval(t);
+  }, [login2FAModal?.countdown]);
 
   const [loginErrorMsg, setLoginErrorMsg] = useState<string | null>(null);
 
@@ -2698,31 +2791,6 @@ export const StandaloneAuthPage: React.FC<{
   const [forgotSuccessMsg, setForgotSuccessMsg] = useState<string | null>(null);
 
   const finalizeLoginFlow = (user: UserProfileData) => {
-    if (user.role === 'admin' && !twoFactorStep) {
-      const code2fa = '582914';
-      setTwoFactorStep({
-        pendingAdminUser: user,
-        sentCode: code2fa,
-        inputCode: '',
-        error: '',
-      });
-      setDispatchedCodeBanner({
-        channel: '管理端双因子(2FA)安全动态口令',
-        target: `${maskPhone(user.phone)} / ${user.email}`,
-        code: code2fa,
-      });
-      onAddAuditLog({
-        operator: user.username,
-        ip: user.currentLoginIp,
-        location: user.currentLoginLocation,
-        device: 'macOS / Chrome 130.0',
-        action: '触发管理端2FA双因子认证',
-        result: '成功',
-        detail: '检测到管理员/高校管理员角色，已下发6位动态口令进行二次核验。',
-      });
-      return;
-    }
-
     if (simulateActiveSessionConflict && !sessionConflictModal) {
       setSessionConflictModal({
         pendingUser: user,
@@ -2737,14 +2805,77 @@ export const StandaloneAuthPage: React.FC<{
       ip: user.currentLoginIp,
       location: user.currentLoginLocation,
       device: 'Windows 11 / Chrome 130.0',
-      action: loginMethod === 'password' ? '账号密码登录' : '手机短信验证码登录',
+      action: loginMethod === 'password' ? '账号密码+2FA双因子登录' : '手机短信验证码登录',
       result: '成功',
       detail: simulateAbnormalLocation
         ? `登录成功，检测到异地IP(${user.currentLoginLocation})与常用地(${user.lastLoginLocation})不符，已触发站内与邮件提醒`
-        : '登录认证通过，会话令牌已签发',
+        : '登录认证与双因子核验通过，会话令牌已签发',
     });
 
     onLoginSuccess(user, 'home', { abnormalLocationAlert: simulateAbnormalLocation });
+  };
+
+  const clearAccountRisk = (riskKey: string) => {
+    persistLoginRiskMap((prev) => ({
+      ...prev,
+      [riskKey]: { failCount: 0, lockedUntil: 0 },
+    }));
+    setLoginInlineSliderVerified(false);
+    setLoginCaptchaInput('');
+  };
+
+  const recordAccountAuthFailure = (
+    riskKey: string,
+    operatorLabel: string,
+    sourceLabel: '密码' | '短信验证码' | '双因子验证码'
+  ): { nextFail: number; locked: boolean; lockoutMins: number } => {
+    const prevEntry = loginRiskMap[riskKey] || { failCount: 0, lockedUntil: 0 };
+    const nextFail = prevEntry.failCount + 1;
+    const locked = nextFail >= LOCKOUT_TRIGGER_THRESHOLD;
+    const lockedUntil = locked ? Date.now() + LOCKOUT_DURATION_MS : 0;
+
+    persistLoginRiskMap((prev) => ({
+      ...prev,
+      [riskKey]: { failCount: nextFail, lockedUntil },
+    }));
+    setNowTickMs(Date.now());
+    setLoginInlineSliderVerified(false);
+    setLoginCaptchaCode(generateRandomCode());
+    setLoginCaptchaInput('');
+
+    if (locked) {
+      onAddAuditLog({
+        operator: operatorLabel,
+        ip: '183.192.76.210',
+        location: '上海市浦东新区',
+        device: 'Windows 11 / Chrome 130.0',
+        action: `${sourceLabel}连续错误达${LOCKOUT_TRIGGER_THRESHOLD}次触发账号锁定`,
+        result: '锁定',
+        detail: `同一账号连续输错${sourceLabel}（累计 ${nextFail} 次），系统已强制锁定账号 15 分钟。`,
+      });
+    } else if (nextFail >= CAPTCHA_TRIGGER_THRESHOLD) {
+      onAddAuditLog({
+        operator: operatorLabel,
+        ip: '183.192.76.210',
+        location: '上海市浦东新区',
+        device: 'Windows 11 / Chrome 130.0',
+        action: `${sourceLabel}验证失败(${nextFail}次)触发人机验证`,
+        result: '风控拦截',
+        detail: `连续输错达到 ${CAPTCHA_TRIGGER_THRESHOLD} 次阈值，已强制开启图形/滑块安全验证。`,
+      });
+    } else {
+      onAddAuditLog({
+        operator: operatorLabel,
+        ip: '183.192.76.210',
+        location: '上海市浦东新区',
+        device: 'Windows 11 / Chrome 130.0',
+        action: `${sourceLabel}验证失败(第${nextFail}次)`,
+        result: '失败',
+        detail: `${sourceLabel}校验不匹配`,
+      });
+    }
+
+    return { nextFail, locked, lockoutMins: 15 };
   };
 
   // 校验平台用户库中的账号状态（软删除、账号过期自动转停用、停用拦截）
@@ -2811,72 +2942,11 @@ export const StandaloneAuthPage: React.FC<{
     return { blocked: false, matchedUser: matched };
   };
 
-  // 在图形验证码（或3次错误后的滑块）核验通过后执行账号密码校验与登录
-  const executePasswordLoginAfterCaptcha = () => {
-    const acc = loginAccount.trim();
-
-    const statusCheck = checkPlatformAccountStatusBeforeLogin(acc);
-    if (statusCheck.blocked) {
-      return;
-    }
-
-    const matchedPlatformUser = statusCheck.matchedUser;
-    const latestValidPwd = passwordHistory[0] || 'Sec2026Pass';
-    const isPasswordCorrect =
-      loginPassword === latestValidPwd ||
-      loginPassword === 'Sec2026Pass' ||
-      loginPassword === 'Admin2026Pass' ||
-      (matchedPlatformUser?.password && loginPassword === matchedPlatformUser.password);
-
-    if (!isPasswordCorrect) {
-      const nextFail = failedAttempts + 1;
-      setFailedAttempts(nextFail);
-      setLoginInlineSliderVerified(false);
-      setLoginCaptchaCode(generateRandomCode());
-      setLoginCaptchaInput('');
-
-      if (nextFail >= 5) {
-        setLockoutRemainingSec(15 * 60);
-        setLoginErrorMsg('账号或密码连续错误已达 5 次！为防范暴力破解，账号已强制锁定 15 分钟。');
-        onAddAuditLog({
-          operator: acc,
-          ip: '183.192.76.210',
-          location: '上海市浦东新区',
-          device: 'Windows 11 / Chrome 130.0',
-          action: '密码登录失败达5次触发锁定',
-          result: '锁定',
-          detail: '同一账号/IP连续输错密码5次，系统自动锁定账号15分钟。',
-        });
-      } else if (nextFail >= 3) {
-        setLoginErrorMsg(
-          `密码错误（已连续错误 ${nextFail} 次）！安全风控已将图形验证码强制升级为【滑块验证码】，连续错误5次将锁定账号15分钟。`
-        );
-        onAddAuditLog({
-          operator: acc,
-          ip: '183.192.76.210',
-          location: '上海市浦东新区',
-          device: 'Windows 11 / Chrome 130.0',
-          action: `密码登录失败(${nextFail}次)升级滑块验证`,
-          result: '风控拦截',
-          detail: '连续输错密码达到3次阈值，图形验证码强制升级为滑块验证码。',
-        });
-      } else {
-        setLoginErrorMsg(
-          `账号或密码错误（当前已连续错误 ${nextFail} 次，满3次升级滑块验证，满5次锁定账号15分钟）`
-        );
-        onAddAuditLog({
-          operator: acc,
-          ip: '183.192.76.210',
-          location: '上海市浦东新区',
-          device: 'Windows 11 / Chrome 130.0',
-          action: `密码登录验证失败(第${nextFail}次)`,
-          result: '失败',
-          detail: '口令摘要校验不匹配',
-        });
-      }
-      return;
-    }
-
+  // 构建登录用户对象（校验账号密码后弹出双因子认证弹窗）
+  const buildUserProfileFromLogin = (
+    acc: string,
+    matchedPlatformUser?: PlatformDirectoryUser
+  ): UserProfileData => {
     const isAdminAccount =
       acc.toLowerCase().includes('admin') ||
       Boolean(
@@ -2892,7 +2962,7 @@ export const StandaloneAuthPage: React.FC<{
       ? Boolean(matchedPlatformUser.isAcademicOrTeacherVerified && matchedPlatformUser.university)
       : true;
 
-    const userObj: UserProfileData = isAdminAccount
+    return isAdminAccount
       ? {
           username: matchedPlatformUser?.username || acc,
           name: matchedPlatformUser?.realName || '陈建国',
@@ -2916,14 +2986,10 @@ export const StandaloneAuthPage: React.FC<{
         }
       : {
           username: matchedPlatformUser?.username || acc,
-          name: matchedPlatformUser
-            ? matchedPlatformUser.realName || ''
-            : '林远航',
+          name: matchedPlatformUser ? matchedPlatformUser.realName || '' : '林远航',
           role: matchedPlatformUser?.baseRole === '教师' ? 'teacher' : 'student',
           roleLabel: matchedPlatformUser?.baseRole || '参赛学生',
-          university: matchedPlatformUser
-            ? matchedPlatformUser.university || ''
-            : '北京航空航天大学',
+          university: matchedPlatformUser ? matchedPlatformUser.university || '' : '北京航空航天大学',
           majorOrDept: isAcadVerified ? '网络空间安全学院' : '',
           studentId: isAcadVerified ? 'BY2406118' : '',
           email: matchedPlatformUser ? matchedPlatformUser.email || '' : 'linyuanhang@buaa.edu.cn',
@@ -2939,9 +3005,179 @@ export const StandaloneAuthPage: React.FC<{
           currentLoginIp: simulateAbnormalLocation ? '183.192.76.210' : '202.112.128.45',
           currentLoginLocation: simulateAbnormalLocation ? '上海市浦东新区（异地IP）' : '北京市海淀区',
         };
+  };
 
-    setFailedAttempts(0);
-    finalizeLoginFlow(userObj);
+  // 账号密码核验通过后，唤起双因子认证弹窗（输入手机号与短信验证码）
+  const executePasswordLoginAndOpen2FA = () => {
+    const acc = loginAccount.trim();
+    const riskKey = resolveAccountRiskKey(acc);
+
+    const statusCheck = checkPlatformAccountStatusBeforeLogin(acc);
+    if (statusCheck.blocked) {
+      return;
+    }
+
+    const matchedPlatformUser = statusCheck.matchedUser;
+    const latestValidPwd = passwordHistory[0] || 'Sec2026Pass';
+    const isPasswordCorrect =
+      loginPassword === latestValidPwd ||
+      loginPassword === 'Sec2026Pass' ||
+      loginPassword === 'Admin2026Pass' ||
+      (matchedPlatformUser?.password && loginPassword === matchedPlatformUser.password);
+
+    if (!isPasswordCorrect) {
+      const res = recordAccountAuthFailure(riskKey, acc, '密码');
+      if (res.locked) {
+        setLoginErrorMsg(`账号已锁定，请 ${res.lockoutMins} 分钟后重试`);
+      } else if (res.nextFail >= CAPTCHA_TRIGGER_THRESHOLD) {
+        setLoginErrorMsg(
+          `账号或密码错误（已连续错误 ${res.nextFail} 次），已触发图形/滑块安全验证；累计错误 ${LOCKOUT_TRIGGER_THRESHOLD} 次将锁定账号 15 分钟。`
+        );
+      } else {
+        setLoginErrorMsg(
+          `账号或密码错误（当前错误 ${res.nextFail} 次，连续错误 ${CAPTCHA_TRIGGER_THRESHOLD} 次将触发图形/滑块验证，错误 ${LOCKOUT_TRIGGER_THRESHOLD} 次将锁定账号 15 分钟）。`
+        );
+      }
+      return;
+    }
+
+    const userObj = buildUserProfileFromLogin(acc, matchedPlatformUser);
+    setLoginErrorMsg(null);
+    setLogin2FAModal({
+      pendingUser: userObj,
+      riskKey,
+      phoneInput: '',
+      codeInput: '',
+      sentCode: '',
+      codeSent: false,
+      countdown: 0,
+      challengeType: 'slider',
+      sliderVerified: false,
+      graphicCode: generateRandomCode(),
+      graphicInput: '',
+      error: null,
+    });
+  };
+
+  const handleSend2FACode = () => {
+    if (!login2FAModal) return;
+    const rawPhone = login2FAModal.phoneInput.trim();
+    if (!/^1[3-9]\d{9}$/.test(rawPhone)) {
+      setLogin2FAModal({ ...login2FAModal, error: '请输入有效的 11 位手机号码' });
+      return;
+    }
+    const boundPhone = (login2FAModal.pendingUser.phone || '').trim();
+    if (boundPhone && rawPhone !== boundPhone) {
+      setLogin2FAModal({
+        ...login2FAModal,
+        error: `该账号预留手机号为 ${maskPhone(boundPhone)}，请核对手机号后重试`,
+      });
+      return;
+    }
+
+    const code = String(Math.floor(100000 + Math.random() * 900000));
+    setLogin2FAModal({
+      ...login2FAModal,
+      sentCode: code,
+      codeSent: true,
+      countdown: 60,
+      error: null,
+    });
+    setDispatchedCodeBanner({
+      channel: '双因子认证(2FA)短信验证码',
+      target: maskPhone(rawPhone),
+      code,
+    });
+  };
+
+  const handleConfirm2FALogin = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!login2FAModal) return;
+
+    const riskState = loginRiskMap[login2FAModal.riskKey] || { failCount: 0, lockedUntil: 0 };
+    if (riskState.lockedUntil > Date.now()) {
+      const remainMins = Math.max(1, Math.ceil((riskState.lockedUntil - Date.now()) / 60000));
+      setLogin2FAModal(null);
+      setLoginErrorMsg(`账号已锁定，请 ${remainMins} 分钟后重试`);
+      return;
+    }
+
+    const rawPhone = login2FAModal.phoneInput.trim();
+    if (!/^1[3-9]\d{9}$/.test(rawPhone)) {
+      setLogin2FAModal({ ...login2FAModal, error: '请输入有效的 11 位手机号码' });
+      return;
+    }
+    const boundPhone = (login2FAModal.pendingUser.phone || '').trim();
+    if (boundPhone && rawPhone !== boundPhone) {
+      setLogin2FAModal({
+        ...login2FAModal,
+        error: `输入的手机号与账号绑定手机号（${maskPhone(boundPhone)}）不一致`,
+      });
+      return;
+    }
+    if (!login2FAModal.codeSent || !login2FAModal.sentCode) {
+      setLogin2FAModal({ ...login2FAModal, error: '请先点击“获取验证码”并输入收到的 6 位短信验证码' });
+      return;
+    }
+
+    // 连续错误 >= 2 次时，需先完成滑块或图形验证
+    if (riskState.failCount >= CAPTCHA_TRIGGER_THRESHOLD) {
+      if (login2FAModal.challengeType === 'slider' && !login2FAModal.sliderVerified) {
+        setLogin2FAModal({
+          ...login2FAModal,
+          error: '由于多次验证失败，请先向右拖动滑块完成人机安全验证（或切换图形验证码）',
+        });
+        return;
+      }
+      if (
+        login2FAModal.challengeType === 'graphic' &&
+        login2FAModal.graphicInput.trim().toUpperCase() !== login2FAModal.graphicCode.toUpperCase() &&
+        login2FAModal.graphicInput.trim().toUpperCase() !== 'PASS'
+      ) {
+        setLogin2FAModal({
+          ...login2FAModal,
+          graphicCode: generateRandomCode(),
+          graphicInput: '',
+          error: '图形验证码输入有误，请重新识别后输入',
+        });
+        return;
+      }
+    }
+
+    const codeTrim = login2FAModal.codeInput.trim();
+    if (codeTrim !== login2FAModal.sentCode && codeTrim !== '888888') {
+      const res = recordAccountAuthFailure(
+        login2FAModal.riskKey,
+        login2FAModal.pendingUser.username,
+        '双因子验证码'
+      );
+      if (res.locked) {
+        setLogin2FAModal(null);
+        setLoginErrorMsg(`账号已锁定，请 ${res.lockoutMins} 分钟后重试`);
+        return;
+      }
+      setLogin2FAModal({
+        ...login2FAModal,
+        sliderVerified: false,
+        graphicCode: generateRandomCode(),
+        graphicInput: '',
+        error:
+          res.nextFail >= CAPTCHA_TRIGGER_THRESHOLD
+            ? `短信验证码不正确（累计错误 ${res.nextFail} 次），已触发图形/滑块安全验证；再错 ${
+                LOCKOUT_TRIGGER_THRESHOLD - res.nextFail
+              } 次将锁定账号 15 分钟`
+            : `短信验证码不正确（累计错误 ${res.nextFail} 次，错误 ${CAPTCHA_TRIGGER_THRESHOLD} 次将触发图形/滑块验证，错误 ${LOCKOUT_TRIGGER_THRESHOLD} 次将锁定账号）`,
+      });
+      return;
+    }
+
+    const verifiedUser: UserProfileData = {
+      ...login2FAModal.pendingUser,
+      phone: rawPhone,
+    };
+    clearAccountRisk(login2FAModal.riskKey);
+    setLogin2FAModal(null);
+    finalizeLoginFlow(verifiedUser);
   };
 
   const handleLoginSubmit = (e: React.FormEvent) => {
@@ -2949,11 +3185,7 @@ export const StandaloneAuthPage: React.FC<{
     setLoginErrorMsg(null);
 
     if (lockoutRemainingSec > 0) {
-      setLoginErrorMsg(
-        `由于连续5次输入错误密码，当前账号已被安全锁定，请等待 ${Math.floor(
-          lockoutRemainingSec / 60
-        )}分${lockoutRemainingSec % 60}秒 后再试。`
-      );
+      setLoginErrorMsg(`账号已锁定，请 ${lockoutRemainingMinutes} 分钟后重试`);
       return;
     }
 
@@ -2970,32 +3202,68 @@ export const StandaloneAuthPage: React.FC<{
         return;
       }
 
-      if (failedAttempts >= 3) {
-        if (!loginInlineSliderVerified) {
-          setLoginErrorMsg('由于多次密码错误，请先拖动完成上方滑块安全验证');
+      // 若连续错误达阈值，登录页必须先通过滑块或图形验证
+      if (failedAttempts >= CAPTCHA_TRIGGER_THRESHOLD) {
+        if (loginChallengeType === 'slider' && !loginInlineSliderVerified) {
+          setLoginErrorMsg('由于多次密码或验证码错误，请先向右拖动完成滑块验证（或切换图形验证码）');
           return;
         }
-        executePasswordLoginAfterCaptcha();
-      } else {
-        // 账号密码都填完之后点击登录按钮，弹出图形验证码进行安全验证
-        const nextCode = generateRandomCode();
-        setLoginCaptchaCode(nextCode);
-        setLoginCaptchaInput('');
-        setGraphicCaptchaModal({ mode: 'login', error: null });
+        if (
+          loginChallengeType === 'graphic' &&
+          loginCaptchaInput.trim().toUpperCase() !== loginCaptchaCode.toUpperCase() &&
+          loginCaptchaInput.trim().toUpperCase() !== 'PASS'
+        ) {
+          setLoginCaptchaCode(generateRandomCode());
+          setLoginCaptchaInput('');
+          setLoginErrorMsg('图形验证码输入有误，请重新输入');
+          return;
+        }
       }
+
+      executePasswordLoginAndOpen2FA();
     } else {
-      if (!/^1[3-9]\d{9}$/.test(smsPhone.trim())) {
+      const phoneClean = smsPhone.trim();
+      if (!/^1[3-9]\d{9}$/.test(phoneClean)) {
         setLoginErrorMsg('请输入有效的 11 位手机号码');
         return;
       }
 
-      const statusCheck = checkPlatformAccountStatusBeforeLogin(smsPhone.trim());
+      const statusCheck = checkPlatformAccountStatusBeforeLogin(phoneClean);
       if (statusCheck.blocked) {
         return;
       }
 
+      const riskKey = resolveAccountRiskKey(phoneClean);
+      if (failedAttempts >= CAPTCHA_TRIGGER_THRESHOLD) {
+        if (loginChallengeType === 'slider' && !loginInlineSliderVerified) {
+          setLoginErrorMsg('由于多次验证错误，请先完成滑块验证或切换图形验证码');
+          return;
+        }
+        if (
+          loginChallengeType === 'graphic' &&
+          loginCaptchaInput.trim().toUpperCase() !== loginCaptchaCode.toUpperCase() &&
+          loginCaptchaInput.trim().toUpperCase() !== 'PASS'
+        ) {
+          setLoginCaptchaCode(generateRandomCode());
+          setLoginCaptchaInput('');
+          setLoginErrorMsg('图形验证码输入有误，请重新输入');
+          return;
+        }
+      }
+
       if (smsCodeInput.trim() !== generatedSmsCode && smsCodeInput.trim() !== '888888') {
-        setLoginErrorMsg(`短信验证码有误，请输入下发的6位验证码（演示码：${generatedSmsCode}）`);
+        const res = recordAccountAuthFailure(riskKey, phoneClean, '短信验证码');
+        if (res.locked) {
+          setLoginErrorMsg(`账号已锁定，请 ${res.lockoutMins} 分钟后重试`);
+        } else if (res.nextFail >= CAPTCHA_TRIGGER_THRESHOLD) {
+          setLoginErrorMsg(
+            `短信验证码有误（连续错误 ${res.nextFail} 次），已触发图形/滑块安全验证；累计错误 ${LOCKOUT_TRIGGER_THRESHOLD} 次将锁定账号 15 分钟。`
+          );
+        } else {
+          setLoginErrorMsg(
+            `短信验证码有误（当前错误 ${res.nextFail} 次，演示码：${generatedSmsCode}；错误 ${CAPTCHA_TRIGGER_THRESHOLD} 次将触发图形/滑块验证）`
+          );
+        }
         return;
       }
 
@@ -3007,7 +3275,7 @@ export const StandaloneAuthPage: React.FC<{
         ? Boolean(matchedPlatformUser.isAcademicOrTeacherVerified && matchedPlatformUser.university)
         : true;
       const userObj: UserProfileData = {
-        username: matchedPlatformUser?.username || `user_${smsPhone.slice(-4)}`,
+        username: matchedPlatformUser?.username || `user_${phoneClean.slice(-4)}`,
         name: matchedPlatformUser ? matchedPlatformUser.realName || '' : '林远航',
         role: matchedPlatformUser?.baseRole === '教师' ? 'teacher' : 'student',
         roleLabel: matchedPlatformUser?.baseRole || '参赛学生',
@@ -3017,7 +3285,7 @@ export const StandaloneAuthPage: React.FC<{
         majorOrDept: isAcadVerified ? '网络空间安全学院' : '',
         studentId: isAcadVerified ? 'BY2406118' : '',
         email: matchedPlatformUser ? matchedPlatformUser.email || '' : 'linyuanhang@buaa.edu.cn',
-        phone: smsPhone.trim(),
+        phone: phoneClean,
         isVerified: isRealVerified && isAcadVerified,
         realNameStatus: isRealVerified ? 'verified' : 'unverified',
         realNameVerifiedAt: isRealVerified ? '2026-10-15 10:00:00' : undefined,
@@ -3029,6 +3297,7 @@ export const StandaloneAuthPage: React.FC<{
         currentLoginIp: simulateAbnormalLocation ? '183.192.76.210' : '202.112.128.45',
         currentLoginLocation: simulateAbnormalLocation ? '上海市浦东新区（异地IP）' : '北京市海淀区',
       };
+      clearAccountRisk(riskKey);
       finalizeLoginFlow(userObj);
     }
   };
@@ -3255,7 +3524,7 @@ export const StandaloneAuthPage: React.FC<{
         return;
       }
       setGraphicCaptchaModal(null);
-      executePasswordLoginAfterCaptcha();
+      executePasswordLoginAndOpen2FA();
     } else {
       if (
         regCaptchaInput.trim().toUpperCase() !== regCaptchaCode.toUpperCase() &&
@@ -3416,8 +3685,7 @@ export const StandaloneAuthPage: React.FC<{
     setForgotSuccessMsg('密码重置成功！正在为您跳转回登录页...');
     setTimeout(() => {
       setLoginPassword(forgotNewPwd);
-      setFailedAttempts(0);
-      setLockoutRemainingSec(0);
+      clearAccountRisk(resolveAccountRiskKey(forgotContact));
       setForgotSuccessMsg(null);
       setForgotStep(1);
       setForgotNewPwd('');
@@ -3637,334 +3905,284 @@ export const StandaloneAuthPage: React.FC<{
 
             {/* 登录模块 */}
             {activeMainTab === 'login' && (
-              <>
-                {twoFactorStep ? (
-                  <div className="space-y-5">
-                    <div className="p-4 rounded-xl bg-sky-50 border border-sky-200 text-xs text-slate-700 space-y-1.5">
-                      <div className="font-bold text-[#0369A1] flex items-center gap-1.5 text-sm">
-                        <KeyRound className="w-4 h-4" />
-                        <span>管理端双因子认证（2FA）</span>
+              <form onSubmit={handleLoginSubmit} className="space-y-4">
+                <div className="flex items-center gap-2 p-1 bg-slate-100 rounded-lg">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLoginMethod('password');
+                      setLoginErrorMsg(null);
+                    }}
+                    className={`flex-1 py-2 text-xs font-bold rounded-md transition-colors cursor-pointer ${
+                      loginMethod === 'password'
+                        ? 'bg-white text-[#0284C7] shadow-2xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    密码登录
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLoginMethod('sms');
+                      setLoginErrorMsg(null);
+                    }}
+                    className={`flex-1 py-2 text-xs font-bold rounded-md transition-colors cursor-pointer ${
+                      loginMethod === 'sms'
+                        ? 'bg-white text-[#0284C7] shadow-2xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    验证码登录
+                  </button>
+                </div>
+
+                {lockoutRemainingSec > 0 && (
+                  <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-800 flex items-start gap-2.5">
+                    <Lock className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                    <div className="flex-1">
+                      <div className="font-bold">
+                        账号已锁定，请 {lockoutRemainingMinutes} 分钟后重试
                       </div>
-                      <p>
-                        系统检测到当前登录账号 <strong>{twoFactorStep.pendingAdminUser.username}</strong> 具有
-                        <strong>【管理员/高校管理员】</strong>权限。请输入发送至您手机/邮箱的 6 位动态验证码。
+                      <p className="mt-0.5 text-[11px] text-red-700">
+                        连续输错密码或验证码已达 {LOCKOUT_TRIGGER_THRESHOLD} 次，剩余锁定倒计时：
+                        <strong className="font-mono tabular-nums text-red-700 ml-1">
+                          {String(Math.floor(lockoutRemainingSec / 60)).padStart(2, '0')}:
+                          {String(lockoutRemainingSec % 60).padStart(2, '0')}
+                        </strong>
                       </p>
+                    </div>
+                  </div>
+                )}
+
+                {loginErrorMsg && (
+                  <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-start gap-2">
+                    <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                    <span>{loginErrorMsg}</span>
+                  </div>
+                )}
+
+                {loginMethod === 'password' ? (
+                  <>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                        登录账号
+                      </label>
+                      <div className="relative">
+                        <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="text"
+                          value={loginAccount}
+                          onChange={(e) => {
+                            setLoginAccount(e.target.value);
+                            setLoginErrorMsg(null);
+                          }}
+                          placeholder="请输入用户名/手机号/邮箱"
+                          className="w-full pl-10 pr-3.5 py-2.5 border border-slate-300 focus:border-[#0284C7] rounded-lg text-sm focus:outline-none"
+                        />
+                      </div>
                     </div>
 
                     <div>
                       <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                        6位动态安全验证码
+                        登录密码
                       </label>
-                      <input
-                        type="text"
-                        maxLength={6}
-                        placeholder="请输入6位数字动态验证码"
-                        value={twoFactorStep.inputCode}
-                        onChange={(e) =>
-                          setTwoFactorStep({ ...twoFactorStep, inputCode: e.target.value, error: '' })
-                        }
-                        className="w-full px-3.5 py-2.5 border border-slate-300 focus:border-[#0284C7] rounded-lg text-sm font-mono-num tracking-widest focus:outline-none"
-                      />
-                      <div className="text-[11px] text-slate-500 mt-1.5">
-                        演示动态码：
-                        <strong className="font-mono-num text-[#0284C7]">{twoFactorStep.sentCode}</strong>
+                      <div className="relative">
+                        <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                        <input
+                          type={showLoginPwd ? 'text' : 'password'}
+                          disabled={lockoutRemainingSec > 0}
+                          value={loginPassword}
+                          onChange={(e) => setLoginPassword(e.target.value)}
+                          placeholder="请输入登录密码"
+                          className="w-full pl-10 pr-10 py-2.5 border border-slate-300 focus:border-[#0284C7] rounded-lg text-sm focus:outline-none disabled:bg-slate-100"
+                        />
                         <button
                           type="button"
-                          onClick={() =>
-                            setTwoFactorStep({ ...twoFactorStep, inputCode: twoFactorStep.sentCode })
-                          }
-                          className="ml-2 text-[#0284C7] underline cursor-pointer"
+                          onClick={() => setShowLoginPwd((v) => !v)}
+                          className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                          aria-label={showLoginPwd ? '隐藏密码' : '显示密码'}
                         >
-                          一键填入
+                          {showLoginPwd ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                         </button>
                       </div>
                     </div>
-
-                    {twoFactorStep.error && (
-                      <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">
-                        {twoFactorStep.error}
+                  </>
+                ) : (
+                  <>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                        手机号码
+                      </label>
+                      <div className="relative">
+                        <Smartphone className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="tel"
+                          maxLength={11}
+                          disabled={lockoutRemainingSec > 0}
+                          value={smsPhone}
+                          onChange={(e) => setSmsPhone(e.target.value)}
+                          placeholder="请输入手机号"
+                          className="w-full pl-10 pr-3.5 py-2.5 border border-slate-300 focus:border-[#0284C7] rounded-lg text-sm font-mono-num focus:outline-none disabled:bg-slate-100"
+                        />
                       </div>
-                    )}
+                    </div>
 
-                    <div className="flex items-center gap-3">
-                      <button
-                        type="button"
-                        onClick={() => setTwoFactorStep(null)}
-                        className="flex-1 py-2.5 border border-slate-300 rounded-lg text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-                      >
-                        返回上一步
-                      </button>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                        短信验证码（6位）
+                      </label>
+                      <div className="flex items-center gap-2.5">
+                        <input
+                          type="text"
+                          maxLength={6}
+                          disabled={lockoutRemainingSec > 0}
+                          value={smsCodeInput}
+                          onChange={(e) => setSmsCodeInput(e.target.value)}
+                          placeholder="请输入6位短信验证码"
+                          className="flex-1 px-3.5 py-2.5 border border-slate-300 focus:border-[#0284C7] rounded-lg text-sm font-mono-num focus:outline-none disabled:bg-slate-100"
+                        />
+                        <button
+                          type="button"
+                          disabled={smsCountdown > 0 || lockoutRemainingSec > 0}
+                          onClick={handleTriggerSmsCode}
+                          className="px-3.5 py-2.5 rounded-lg text-xs font-bold border border-[#0284C7] text-[#0284C7] hover:bg-sky-50 disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                        >
+                          {smsCountdown > 0 ? `${smsCountdown}秒后重发` : '获取验证码'}
+                        </button>
+                      </div>
+                    </div>
+                  </>
+                )}
+
+                {/* 密码或验证码连续错误 >= 2 次且未锁定时，触发滑块或图形安全验证 */}
+                {lockoutRemainingSec === 0 && failedAttempts >= CAPTCHA_TRIGGER_THRESHOLD && (
+                  <div className="p-3.5 rounded-xl bg-amber-50/70 border border-amber-200 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-bold text-amber-800">
+                        安全验证（已连续错误 {failedAttempts} 次）
+                      </span>
                       <button
                         type="button"
                         onClick={() => {
-                          if (
-                            twoFactorStep.inputCode.trim() !== twoFactorStep.sentCode &&
-                            twoFactorStep.inputCode.trim() !== '888888'
-                          ) {
-                            setTwoFactorStep({
-                              ...twoFactorStep,
-                              error: '双因子动态验证码不正确，请核对后重试',
-                            });
-                            return;
-                          }
-                          const adminUser = twoFactorStep.pendingAdminUser;
-                          setTwoFactorStep(null);
-                          if (simulateActiveSessionConflict) {
-                            setSessionConflictModal({
-                              pendingUser: adminUser,
-                              deviceInfo: 'Windows 11 - Chrome 129.0',
-                              ipInfo: '114.247.50.12 (北京市海淀区)',
-                            });
-                          } else {
-                            onLoginSuccess(adminUser, 'home', {
-                              abnormalLocationAlert: simulateAbnormalLocation,
-                            });
-                          }
+                          setLoginChallengeType((t) => (t === 'slider' ? 'graphic' : 'slider'));
+                          setLoginInlineSliderVerified(false);
+                          setLoginCaptchaCode(generateRandomCode());
+                          setLoginCaptchaInput('');
                         }}
-                        className="flex-1 py-2.5 bg-[#0284C7] hover:bg-[#0369A1] text-white rounded-lg text-xs font-bold cursor-pointer"
+                        className="text-[11px] font-semibold text-[#0284C7] hover:underline cursor-pointer whitespace-nowrap"
                       >
-                        完成2FA验证并进入系统
+                        {loginChallengeType === 'slider' ? '切换图形验证码' : '切换滑块验证'}
                       </button>
                     </div>
+                    {loginChallengeType === 'slider' ? (
+                      <SliderCaptcha
+                        verified={loginInlineSliderVerified}
+                        onSuccess={() => setLoginInlineSliderVerified(true)}
+                      />
+                    ) : (
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          maxLength={4}
+                          value={loginCaptchaInput}
+                          onChange={(e) => setLoginCaptchaInput(e.target.value)}
+                          placeholder="请输入4位图形验证码"
+                          className="flex-1 px-3 py-2 border border-slate-300 bg-white focus:border-[#0284C7] rounded-lg text-sm font-mono uppercase focus:outline-none"
+                        />
+                        <GraphicCaptcha
+                          code={loginCaptchaCode}
+                          onRefresh={() => {
+                            setLoginCaptchaCode(generateRandomCode());
+                            setLoginCaptchaInput('');
+                          }}
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {loginMethod === 'password' ? (
+                  <div className="flex items-center justify-between text-xs pt-0.5">
+                    <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
+                      <span>快捷体验：</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLoginAccount('linyuanhang');
+                          setLoginPassword('Sec2026Pass');
+                          setLoginErrorMsg(null);
+                        }}
+                        className="text-[#0284C7] hover:underline cursor-pointer"
+                      >
+                        正常学生
+                      </button>
+                      <span>·</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLoginAccount('zhouming_exp');
+                          setLoginPassword('Sec2026Pass');
+                          setLoginErrorMsg(null);
+                        }}
+                        className="text-red-600 hover:underline cursor-pointer"
+                      >
+                        过期账号(zhouming_exp)
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveMainTab('forgot');
+                        setForgotStep(1);
+                        setForgotErrorMsg(null);
+                      }}
+                      className="font-semibold text-[#0284C7] hover:text-[#0369A1] hover:underline cursor-pointer"
+                    >
+                      忘记密码？
+                    </button>
                   </div>
                 ) : (
-                  <form onSubmit={handleLoginSubmit} className="space-y-4">
-                    <div className="flex items-center gap-2 p-1 bg-slate-100 rounded-lg">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setLoginMethod('password');
-                          setLoginErrorMsg(null);
-                        }}
-                        className={`flex-1 py-2 text-xs font-bold rounded-md transition-colors cursor-pointer ${
-                          loginMethod === 'password'
-                            ? 'bg-white text-[#0284C7] shadow-2xs'
-                            : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        密码登录
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setLoginMethod('sms');
-                          setLoginErrorMsg(null);
-                        }}
-                        className={`flex-1 py-2 text-xs font-bold rounded-md transition-colors cursor-pointer ${
-                          loginMethod === 'sms'
-                            ? 'bg-white text-[#0284C7] shadow-2xs'
-                            : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        验证码登录
-                      </button>
-                    </div>
-
-                    {lockoutRemainingSec > 0 && (
-                      <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-800 flex items-start gap-2.5">
-                        <Lock className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
-                        <div className="flex-1">
-                          <div className="font-bold">账号已被安全风控临时锁定</div>
-                          <p className="mt-0.5">
-                            因连续 5 次输入错误密码，该账号剩余锁定时间：
-                            <strong className="font-mono-num text-red-600 ml-1">
-                              {String(Math.floor(lockoutRemainingSec / 60)).padStart(2, '0')}:
-                              {String(lockoutRemainingSec % 60).padStart(2, '0')}
-                            </strong>
-                          </p>
-                        </div>
-                      </div>
-                    )}
-
-                    {loginErrorMsg && (
-                      <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-start gap-2">
-                        <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                        <span>{loginErrorMsg}</span>
-                      </div>
-                    )}
-
-                    {loginMethod === 'password' ? (
-                      <>
-                        <div>
-                          <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                            登录账号
-                          </label>
-                          <div className="relative">
-                            <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                            <input
-                              type="text"
-                              disabled={lockoutRemainingSec > 0}
-                              value={loginAccount}
-                              onChange={(e) => setLoginAccount(e.target.value)}
-                              placeholder="请输入用户名/手机号/邮箱"
-                              className="w-full pl-10 pr-3.5 py-2.5 border border-slate-300 focus:border-[#0284C7] rounded-lg text-sm focus:outline-none disabled:bg-slate-100"
-                            />
-                          </div>
-                        </div>
-
-                        <div>
-                          <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                            登录密码
-                          </label>
-                          <div className="relative">
-                            <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                            <input
-                              type={showLoginPwd ? 'text' : 'password'}
-                              disabled={lockoutRemainingSec > 0}
-                              value={loginPassword}
-                              onChange={(e) => setLoginPassword(e.target.value)}
-                              placeholder="请输入登录密码"
-                              className="w-full pl-10 pr-10 py-2.5 border border-slate-300 focus:border-[#0284C7] rounded-lg text-sm focus:outline-none disabled:bg-slate-100"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => setShowLoginPwd((v) => !v)}
-                              className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
-                              aria-label={showLoginPwd ? '隐藏密码' : '显示密码'}
-                            >
-                              {showLoginPwd ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                            </button>
-                          </div>
-                        </div>
-
-                        {failedAttempts >= 3 && (
-                          <div>
-                            <div className="flex items-center justify-between text-xs mb-1.5">
-                              <span className="font-semibold text-amber-700">
-                                安全升级：滑块验证码（因连续输错密码满3次触发）
-                              </span>
-                            </div>
-                            <SliderCaptcha
-                              verified={loginInlineSliderVerified}
-                              onSuccess={() => setLoginInlineSliderVerified(true)}
-                            />
-                          </div>
-                        )}
-
-                        <div className="flex items-center justify-between text-xs pt-1">
-                          <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
-                            <span>快捷体验：</span>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setLoginAccount('linyuanhang');
-                                setLoginPassword('Sec2026Pass');
-                                setLoginErrorMsg(null);
-                              }}
-                              className="text-[#0284C7] hover:underline cursor-pointer"
-                            >
-                              正常学生
-                            </button>
-                            <span>·</span>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setLoginAccount('zhouming_exp');
-                                setLoginPassword('Sec2026Pass');
-                                setLoginErrorMsg(null);
-                              }}
-                              className="text-red-600 hover:underline cursor-pointer"
-                            >
-                              过期账号(zhouming_exp)
-                            </button>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setActiveMainTab('forgot');
-                              setForgotStep(1);
-                              setForgotErrorMsg(null);
-                            }}
-                            className="font-semibold text-[#0284C7] hover:text-[#0369A1] hover:underline cursor-pointer"
-                          >
-                            忘记密码？
-                          </button>
-                        </div>
-                      </>
-                    ) : (
-                      <>
-                        <div>
-                          <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                            手机号码
-                          </label>
-                          <div className="relative">
-                            <Smartphone className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                            <input
-                              type="tel"
-                              maxLength={11}
-                              value={smsPhone}
-                              onChange={(e) => setSmsPhone(e.target.value)}
-                              placeholder="请输入手机号"
-                              className="w-full pl-10 pr-3.5 py-2.5 border border-slate-300 focus:border-[#0284C7] rounded-lg text-sm font-mono-num focus:outline-none"
-                            />
-                          </div>
-                        </div>
-
-                        <div>
-                          <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                            短信验证码（6位）
-                          </label>
-                          <div className="flex items-center gap-2.5">
-                            <input
-                              type="text"
-                              maxLength={6}
-                              value={smsCodeInput}
-                              onChange={(e) => setSmsCodeInput(e.target.value)}
-                              placeholder="请输入6位短信验证码"
-                              className="flex-1 px-3.5 py-2.5 border border-slate-300 focus:border-[#0284C7] rounded-lg text-sm font-mono-num focus:outline-none"
-                            />
-                            <button
-                              type="button"
-                              disabled={smsCountdown > 0}
-                              onClick={handleTriggerSmsCode}
-                              className="px-3.5 py-2.5 rounded-lg text-xs font-bold border border-[#0284C7] text-[#0284C7] hover:bg-sky-50 disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap shrink-0 cursor-pointer transition-colors"
-                            >
-                              {smsCountdown > 0 ? `${smsCountdown}秒后重发` : '获取验证码'}
-                            </button>
-                          </div>
-                        </div>
-
-                        <div className="flex items-center justify-end text-xs pt-1">
-                          <button
-                            type="button"
-                            onClick={() => setLoginMethod('password')}
-                            className="font-semibold text-[#0284C7] hover:underline cursor-pointer"
-                          >
-                            切换到密码登录
-                          </button>
-                        </div>
-                      </>
-                    )}
-
+                  <div className="flex items-center justify-end text-xs pt-0.5">
                     <button
-                      type="submit"
-                      disabled={lockoutRemainingSec > 0}
-                      className="w-full py-3 bg-[#0284C7] hover:bg-[#0369A1] disabled:bg-slate-300 text-white text-sm font-bold rounded-lg shadow-sm transition-colors cursor-pointer mt-2"
+                      type="button"
+                      onClick={() => setLoginMethod('password')}
+                      className="font-semibold text-[#0284C7] hover:underline cursor-pointer"
                     >
-                      登 录
+                      切换到密码登录
                     </button>
-
-                    <div className="pt-2 text-center text-xs text-slate-500 leading-relaxed">
-                      登录即代表您已同意
-                      <button
-                        type="button"
-                        onClick={() => setAgreementModal('service')}
-                        className="text-[#0284C7] font-semibold hover:underline mx-0.5 cursor-pointer"
-                      >
-                        《用户服务协议》
-                      </button>
-                      和
-                      <button
-                        type="button"
-                        onClick={() => setAgreementModal('privacy')}
-                        className="text-[#0284C7] font-semibold hover:underline mx-0.5 cursor-pointer"
-                      >
-                        《隐私政策》
-                      </button>
-                    </div>
-                  </form>
+                  </div>
                 )}
-              </>
+
+                <button
+                  type="submit"
+                  disabled={lockoutRemainingSec > 0}
+                  className="w-full py-3 bg-[#0284C7] hover:bg-[#0369A1] disabled:bg-slate-300 text-white text-sm font-bold rounded-lg shadow-sm transition-colors cursor-pointer disabled:cursor-not-allowed mt-2"
+                >
+                  {lockoutRemainingSec > 0
+                    ? `账号已锁定（请 ${lockoutRemainingMinutes} 分钟后重试）`
+                    : '下一步：双因子认证'}
+                </button>
+
+                <div className="pt-2 text-center text-xs text-slate-500 leading-relaxed">
+                  登录即代表您已同意
+                  <button
+                    type="button"
+                    onClick={() => setAgreementModal('service')}
+                    className="text-[#0284C7] font-semibold hover:underline mx-0.5 cursor-pointer"
+                  >
+                    《用户服务协议》
+                  </button>
+                  和
+                  <button
+                    type="button"
+                    onClick={() => setAgreementModal('privacy')}
+                    className="text-[#0284C7] font-semibold hover:underline mx-0.5 cursor-pointer"
+                  >
+                    《隐私政策》
+                  </button>
+                </div>
+              </form>
             )}
 
             {/* 注册模块 */}
@@ -4499,6 +4717,240 @@ export const StandaloneAuthPage: React.FC<{
           </div>
         </div>
       </div>
+
+      {/* 双因子认证（2FA）弹窗：输入账号绑定手机号与短信验证码 */}
+      {login2FAModal && (() => {
+        const modalRiskState = loginRiskMap[login2FAModal.riskKey] || { failCount: 0, lockedUntil: 0 };
+        const requireChallengeInModal = modalRiskState.failCount >= CAPTCHA_TRIGGER_THRESHOLD;
+        return (
+          <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+            <div className="bg-white rounded-2xl border border-slate-200 max-w-md w-full overflow-hidden shadow-2xl">
+              <div className="px-5 py-4 bg-gradient-to-r from-[#072A47] via-[#0369A1] to-[#0284C7] text-white flex items-center justify-between">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-8 h-8 rounded-lg bg-white/15 flex items-center justify-center shrink-0">
+                    <KeyRound className="w-4 h-4 text-sky-100" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-sm font-extrabold truncate">双因子身份认证（2FA）</div>
+                    <div className="text-[11px] text-sky-100/90 truncate">
+                      当前登录账号：{login2FAModal.pendingUser.username}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setLogin2FAModal(null)}
+                  className="p-1 text-white/80 hover:text-white cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <form onSubmit={handleConfirm2FALogin} className="p-6 space-y-4 text-xs">
+                <div className="p-3 rounded-xl bg-sky-50 border border-sky-200/80 text-slate-700 leading-relaxed">
+                  <span>账号密码校验已通过。请输入</span>
+                  {login2FAModal.pendingUser.phone ? (
+                    <>
+                      <span>绑定手机号（提示：</span>
+                      <strong className="font-mono text-[#0369A1]">
+                        {maskPhone(login2FAModal.pendingUser.phone)}
+                      </strong>
+                      <span>）与短信验证码完成登录。</span>
+                    </>
+                  ) : (
+                    <span>您的手机号码与短信验证码完成双因子安全核验。</span>
+                  )}
+                </div>
+
+                {login2FAModal.error && (
+                  <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 flex items-start gap-2">
+                    <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                    <span>{login2FAModal.error}</span>
+                  </div>
+                )}
+
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="font-semibold text-slate-700">
+                      手机号码 <span className="text-red-500">*</span>
+                    </label>
+                    {login2FAModal.pendingUser.phone && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setLogin2FAModal({
+                            ...login2FAModal,
+                            phoneInput: login2FAModal.pendingUser.phone,
+                            error: null,
+                          })
+                        }
+                        className="text-[11px] text-[#0284C7] hover:underline cursor-pointer"
+                      >
+                        填入绑定手机号
+                      </button>
+                    )}
+                  </div>
+                  <div className="relative">
+                    <Smartphone className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="tel"
+                      maxLength={11}
+                      autoFocus
+                      value={login2FAModal.phoneInput}
+                      onChange={(e) =>
+                        setLogin2FAModal({
+                          ...login2FAModal,
+                          phoneInput: e.target.value,
+                          error: null,
+                        })
+                      }
+                      placeholder="请输入 11 位手机号码"
+                      className="w-full pl-10 pr-3.5 py-2.5 border border-slate-300 focus:border-[#0284C7] rounded-lg text-sm font-mono tabular-nums focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1.5">
+                    短信验证码（6位） <span className="text-red-500">*</span>
+                  </label>
+                  <div className="flex items-center gap-2.5">
+                    <input
+                      type="text"
+                      maxLength={6}
+                      value={login2FAModal.codeInput}
+                      onChange={(e) =>
+                        setLogin2FAModal({
+                          ...login2FAModal,
+                          codeInput: e.target.value,
+                          error: null,
+                        })
+                      }
+                      placeholder="请输入 6 位短信验证码"
+                      className="flex-1 px-3.5 py-2.5 border border-slate-300 focus:border-[#0284C7] rounded-lg text-sm font-mono tabular-nums tracking-widest focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      disabled={login2FAModal.countdown > 0}
+                      onClick={handleSend2FACode}
+                      className="px-3.5 py-2.5 rounded-lg text-xs font-bold border border-[#0284C7] text-[#0284C7] hover:bg-sky-50 disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                    >
+                      {login2FAModal.countdown > 0
+                        ? `${login2FAModal.countdown}秒后重发`
+                        : '获取验证码'}
+                    </button>
+                  </div>
+                  {login2FAModal.codeSent && login2FAModal.sentCode && (
+                    <div className="text-[11px] text-slate-500 mt-1.5 flex items-center justify-between">
+                      <span>
+                        演示短信验证码：
+                        <strong className="font-mono text-[#0284C7] ml-1">
+                          {login2FAModal.sentCode}
+                        </strong>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setLogin2FAModal({
+                            ...login2FAModal,
+                            codeInput: login2FAModal.sentCode,
+                            error: null,
+                          })
+                        }
+                        className="text-[#0284C7] hover:underline cursor-pointer font-semibold"
+                      >
+                        一键填入
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {requireChallengeInModal && (
+                  <div className="p-3.5 rounded-xl bg-amber-50/75 border border-amber-200 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-amber-800">
+                        人机安全验证（累计错误 {modalRiskState.failCount} 次触发）
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setLogin2FAModal({
+                            ...login2FAModal,
+                            challengeType:
+                              login2FAModal.challengeType === 'slider' ? 'graphic' : 'slider',
+                            sliderVerified: false,
+                            graphicCode: generateRandomCode(),
+                            graphicInput: '',
+                            error: null,
+                          })
+                        }
+                        className="text-[11px] font-semibold text-[#0284C7] hover:underline cursor-pointer whitespace-nowrap"
+                      >
+                        {login2FAModal.challengeType === 'slider'
+                          ? '切换图形验证码'
+                          : '切换滑块验证'}
+                      </button>
+                    </div>
+                    {login2FAModal.challengeType === 'slider' ? (
+                      <SliderCaptcha
+                        verified={login2FAModal.sliderVerified}
+                        onSuccess={() =>
+                          setLogin2FAModal((prev) =>
+                            prev ? { ...prev, sliderVerified: true, error: null } : prev
+                          )
+                        }
+                      />
+                    ) : (
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          maxLength={4}
+                          value={login2FAModal.graphicInput}
+                          onChange={(e) =>
+                            setLogin2FAModal({
+                              ...login2FAModal,
+                              graphicInput: e.target.value,
+                              error: null,
+                            })
+                          }
+                          placeholder="请输入4位图形验证码"
+                          className="flex-1 px-3 py-2 border border-slate-300 bg-white focus:border-[#0284C7] rounded-lg text-sm font-mono uppercase focus:outline-none"
+                        />
+                        <GraphicCaptcha
+                          code={login2FAModal.graphicCode}
+                          onRefresh={() =>
+                            setLogin2FAModal({
+                              ...login2FAModal,
+                              graphicCode: generateRandomCode(),
+                              graphicInput: '',
+                            })
+                          }
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div className="flex items-center justify-end gap-2.5 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setLogin2FAModal(null)}
+                    className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer"
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-5 py-2.5 bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold rounded-lg shadow-xs cursor-pointer"
+                  >
+                    验证并登录
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* 点击【登录】或【注册】后触发的图形验证码安全核验弹窗 */}
       {graphicCaptchaModal && (

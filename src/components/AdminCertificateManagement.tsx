@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   Ban,
   Calendar,
+  Eye,
   FileSpreadsheet,
   Layers,
   Plus,
@@ -31,6 +32,10 @@ import {
 } from '../data/certificateData';
 import { AdminCertificateTemplateManager } from './AdminCertificateTemplateManager';
 import { AdminCertificateWizard } from './AdminCertificateWizard';
+import {
+  UniversalCertificatePreviewModal,
+  type UniversalCertificatePreviewData,
+} from './UniversalCertificateModal';
 import type { AuditLogEntry } from './AuthAndUserCenter';
 
 export interface AdminCertificateManagementProps {
@@ -102,6 +107,8 @@ export const AdminCertificateManagement: React.FC<AdminCertificateManagementProp
 
   // 弹窗状态
   const [detailCert, setDetailCert] = useState<ManagedCertificateRecord | null>(null);
+  const [previewCertData, setPreviewCertData] =
+    useState<UniversalCertificatePreviewData | null>(null);
 
   // 发送 / 批量发送二次确认弹窗
   const [sendModalCerts, setSendModalCerts] = useState<ManagedCertificateRecord[] | null>(null);
@@ -858,6 +865,32 @@ export const AdminCertificateManagement: React.FC<AdminCertificateManagementProp
                         <div className="flex items-center justify-end gap-1 whitespace-nowrap">
                           <button
                             type="button"
+                            onClick={() =>
+                              setPreviewCertData({
+                                certNo: cert.certNo,
+                                competitionTitle: cert.competitionTitle,
+                                competitionCategory: cert.competitionCategory,
+                                awardName: cert.awardName,
+                                recipientType: cert.recipientType,
+                                recipientName: cert.recipientName,
+                                university: cert.university,
+                                teamName: cert.teamName,
+                                captainName: cert.captainName,
+                                membersSummary: cert.membersSummary,
+                                issueDate: cert.issueDate,
+                                status: cert.status,
+                                voidReason: cert.voidReason,
+                                voidedAt: cert.voidedAt,
+                                reissueNewCertNo: cert.reissueNewCertNo,
+                              })
+                            }
+                            className="px-2 py-1 rounded-md text-[#0284C7] hover:bg-sky-50 font-semibold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>预览</span>
+                          </button>
+                          <button
+                            type="button"
                             disabled={cert.status === 'voided'}
                             onClick={() => handleOpenSendModal([cert])}
                             className={`px-2 py-1 rounded-md font-semibold ${
@@ -1124,6 +1157,11 @@ export const AdminCertificateManagement: React.FC<AdminCertificateManagementProp
           </div>
         </div>
       )}
+
+      <UniversalCertificatePreviewModal
+        data={previewCertData}
+        onClose={() => setPreviewCertData(null)}
+      />
     </div>
   );
 };

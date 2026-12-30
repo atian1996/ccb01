@@ -534,13 +534,13 @@ export const WorksReviewAttachmentViewerModal: React.FC<
               )}
 
               {/* 顶部页码控制器 */}
-              <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs">
-                <div className="flex items-center gap-1.5 text-slate-700 font-bold">
+              <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2.5 text-xs">
+                <div className="flex items-center gap-1.5 text-slate-700 font-semibold">
                   <FileText className="w-4 h-4 text-[#0284C7]" />
                   <span>
                     文档在线分页预览（{workVersion}）· 第{' '}
-                    <span className="font-mono text-[#0284C7]">{pdfPage}</span> / {PDF_TOTAL_PAGES}{' '}
-                    页
+                    <span className="font-mono tabular-nums text-[#0284C7]">{pdfPage}</span> /{' '}
+                    <span className="font-mono tabular-nums">{PDF_TOTAL_PAGES}</span> 页
                   </span>
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -548,7 +548,7 @@ export const WorksReviewAttachmentViewerModal: React.FC<
                     type="button"
                     disabled={pdfPage <= 1}
                     onClick={() => handleChangePdfPage(pdfPage - 1)}
-                    className="px-2.5 py-1 rounded border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 text-slate-700 font-bold inline-flex items-center gap-0.5 cursor-pointer disabled:cursor-not-allowed"
+                    className="px-2.5 py-1 rounded-md border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 text-slate-700 font-semibold inline-flex items-center gap-0.5 cursor-pointer disabled:cursor-not-allowed whitespace-nowrap"
                   >
                     <ChevronLeft className="w-3.5 h-3.5" />
                     <span>上一页</span>
@@ -559,7 +559,7 @@ export const WorksReviewAttachmentViewerModal: React.FC<
                         key={p.pageNo}
                         type="button"
                         onClick={() => handleChangePdfPage(p.pageNo)}
-                        className={`w-7 h-7 rounded text-[11px] font-mono font-bold cursor-pointer transition-colors ${
+                        className={`w-7 h-7 rounded-md text-[11px] font-mono tabular-nums font-semibold cursor-pointer transition-colors ${
                           pdfPage === p.pageNo
                             ? 'bg-[#0284C7] text-white'
                             : 'bg-white border border-slate-200 text-slate-600 hover:bg-sky-50'
@@ -573,7 +573,7 @@ export const WorksReviewAttachmentViewerModal: React.FC<
                     type="button"
                     disabled={pdfPage >= PDF_TOTAL_PAGES}
                     onClick={() => handleChangePdfPage(pdfPage + 1)}
-                    className="px-2.5 py-1 rounded border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 text-slate-700 font-bold inline-flex items-center gap-0.5 cursor-pointer disabled:cursor-not-allowed"
+                    className="px-2.5 py-1 rounded-md border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 text-slate-700 font-semibold inline-flex items-center gap-0.5 cursor-pointer disabled:cursor-not-allowed whitespace-nowrap"
                   >
                     <span>下一页</span>
                     <ChevronRight className="w-3.5 h-3.5" />
@@ -581,7 +581,7 @@ export const WorksReviewAttachmentViewerModal: React.FC<
                   <button
                     type="button"
                     onClick={() => openDocumentPreviewInNewWindow(previewMeta, watermarkCtx)}
-                    className="ml-1 px-2.5 py-1 rounded bg-[#0284C7] hover:bg-[#0369A1] text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                    className="ml-1 px-2.5 py-1 rounded-md bg-[#0284C7] hover:bg-[#0369A1] text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
                   >
                     <ExternalLink className="w-3 h-3" />
                     <span>新窗口查看</span>
@@ -590,7 +590,7 @@ export const WorksReviewAttachmentViewerModal: React.FC<
               </div>
 
               {/* PDF 页面纸张内容区 + 动态水印覆盖层 */}
-              <div className="relative p-8 min-h-[380px] bg-white overflow-hidden">
+              <div className="relative p-6 sm:p-8 min-h-[380px] bg-slate-50/70 overflow-hidden">
                 <DynamicWatermarkOverlay
                   watermarkText={watermarkText}
                   watermarkPhase={watermarkPhase}
@@ -598,24 +598,24 @@ export const WorksReviewAttachmentViewerModal: React.FC<
                   stageLabel={stageLabel}
                   darkSurface={false}
                 />
-                <div className="relative z-10 max-w-2xl mx-auto border border-slate-200 rounded-xl p-6 bg-white/90 shadow-2xs space-y-4">
+                <div className="relative z-10 max-w-2xl mx-auto border border-slate-200 rounded-xl p-6 bg-white/95 shadow-xs space-y-4">
                   <div className="flex items-center justify-between border-b border-slate-200 pb-3">
                     <div>
-                      <div className="text-[11px] font-bold text-[#0284C7]">
+                      <div className="text-[11px] font-semibold text-[#0284C7]">
                         {file.ext.toUpperCase()} · {currentPdfPageObj.chapter}
                       </div>
-                      <h4 className="text-base font-extrabold text-slate-900 mt-0.5">
+                      <h4 className="text-base font-bold text-slate-900 mt-0.5">
                         {currentPdfPageObj.title}
                       </h4>
                     </div>
-                    <span className="font-mono text-xs font-bold text-slate-400">
+                    <span className="font-mono tabular-nums text-xs font-semibold text-slate-400">
                       P.{pdfPage} / {PDF_TOTAL_PAGES}
                     </span>
                   </div>
                   <div className="text-xs text-slate-700 leading-7 whitespace-pre-line min-h-[210px]">
                     {currentPdfPageObj.body}
                   </div>
-                  <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-400">
+                  <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-400 font-mono tabular-nums">
                     <span>作品编号：{workCode}</span>
                     <span>已自动保存阅读页码（第 {pdfPage} 页）</span>
                   </div>

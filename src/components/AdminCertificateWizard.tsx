@@ -10,6 +10,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Eye,
   Lock,
   Plus,
   Search,
@@ -37,6 +38,10 @@ import {
   type ManagedCertificateRecord,
 } from '../data/certificateData';
 import type { AuditLogEntry } from './AuthAndUserCenter';
+import {
+  UniversalCertificatePreviewModal,
+  type UniversalCertificatePreviewData,
+} from './UniversalCertificateModal';
 
 interface WizardSourceStudent {
   key: string;
@@ -128,6 +133,8 @@ export const AdminCertificateWizard: React.FC<AdminCertificateWizardProps> = ({
   onToast,
 }) => {
   const [step, setStep] = useState<1 | 2 | 3 | 4 | 5>(1);
+  const [previewDraftCertData, setPreviewDraftCertData] =
+    useState<UniversalCertificatePreviewData | null>(null);
 
   // Step 1: 类别与模板
   const [category, setCategory] = useState<CertCompetitionCategory>('防护赛');
@@ -2250,12 +2257,13 @@ export const AdminCertificateWizard: React.FC<AdminCertificateWizardProps> = ({
                       <th className="py-2.5 px-3">所属院校 / 队伍</th>
                       <th className="py-2.5 px-3">奖项名称</th>
                       <th className="py-2.5 px-3">发证日期</th>
+                      <th className="py-2.5 px-3 text-right">操作</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {precheckSummary.passedDrafts.length === 0 ? (
                       <tr>
-                        <td colSpan={5} className="py-8 text-center text-slate-400">
+                        <td colSpan={6} className="py-8 text-center text-slate-400">
                           暂无可生成的记录
                         </td>
                       </tr>
@@ -2292,6 +2300,31 @@ export const AdminCertificateWizard: React.FC<AdminCertificateWizardProps> = ({
                             </td>
                             <td className="py-2.5 px-3 font-mono-num text-slate-600">
                               {row.issueDate || '-'}
+                            </td>
+                            <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPreviewDraftCertData({
+                                    certNo: row.certNo,
+                                    competitionTitle: row.competitionTitle,
+                                    competitionCategory: category,
+                                    awardName: row.awardName,
+                                    recipientType: selectedTemplate.recipientType,
+                                    recipientName: row.recipientName,
+                                    university: row.university,
+                                    teamName: row.teamName,
+                                    captainName: row.captainName,
+                                    membersSummary: row.membersSummary,
+                                    issueDate: row.issueDate,
+                                    isDraftPreview: true,
+                                  })
+                                }
+                                className="px-2 py-1 rounded-md text-[#0284C7] hover:bg-sky-50 font-semibold inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                                <span>预览</span>
+                              </button>
                             </td>
                           </tr>
                         );
@@ -2340,6 +2373,11 @@ export const AdminCertificateWizard: React.FC<AdminCertificateWizardProps> = ({
           </div>
         </div>
       )}
+
+      <UniversalCertificatePreviewModal
+        data={previewDraftCertData}
+        onClose={() => setPreviewDraftCertData(null)}
+      />
     </div>
   );
 };

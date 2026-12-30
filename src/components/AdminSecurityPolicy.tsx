@@ -358,39 +358,17 @@ export const AdminSecurityPolicy: React.FC<AdminSecurityPolicyProps> = ({
   };
 
   return (
-    <div className="space-y-5 max-w-4xl">
-      <div className="flex flex-wrap items-start justify-between gap-3">
+    <div className="space-y-5 max-w-5xl">
+      {/* 顶部标题与状态栏 */}
+      <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-slate-200">
         <div>
-          <h2 className="text-lg sm:text-xl font-extrabold text-slate-900 flex items-center gap-2">
-            <ShieldCheck className="w-5 h-5 text-[#0284C7]" />
-            <span>安全策略</span>
-          </h2>
-          <p className="text-xs text-slate-500 mt-1">
-            配置全平台账号密码安全规范与作品预览防泄密水印规则，保存后统一生效。
-          </p>
-        </div>
-        {savedPolicy.updatedAt && (
-          <span className="text-[11px] text-slate-400 font-mono tabular-nums pt-1">
-            最近更新：{savedPolicy.updatedAt}（{savedPolicy.updatedBy || '系统管理员'}）
-          </span>
-        )}
-      </div>
-
-      {errorMsg && (
-        <div className="flex items-start gap-2 p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 font-medium">
-          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-red-500" />
-          <span>{errorMsg}</span>
-        </div>
-      )}
-
-      {/* 第一栏：密码策略 */}
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
-        <div className="px-6 py-4 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <Lock className="w-4 h-4 text-[#0284C7]" />
-            <h3 className="text-sm font-extrabold text-slate-900">密码策略</h3>
+          <div className="flex items-center gap-2.5">
+            <h2 className="text-lg sm:text-xl font-bold text-slate-900 flex items-center gap-2">
+              <ShieldCheck className="w-5 h-5 text-[#0284C7]" />
+              <span>安全策略</span>
+            </h2>
             <span
-              className={`px-2 py-0.5 rounded text-[11px] font-bold border ${
+              className={`px-2 py-0.5 rounded-md text-[11px] font-semibold border ${
                 isEditing
                   ? 'bg-amber-50 text-amber-700 border-amber-200'
                   : 'bg-slate-100 text-slate-600 border-slate-200'
@@ -399,191 +377,247 @@ export const AdminSecurityPolicy: React.FC<AdminSecurityPolicyProps> = ({
               {isEditing ? '编辑中' : '只读查看'}
             </span>
           </div>
-          <span className="text-[11px] text-slate-400">
+          <p className="text-xs text-slate-500 mt-1">
+            配置全平台账号密码安全规范与作品预览防泄密水印规则，保存后统一生效。
+          </p>
+        </div>
+        {savedPolicy.updatedAt && (
+          <div className="text-right text-[11px] text-slate-500 font-mono tabular-nums">
+            <div>最近更新：{savedPolicy.updatedAt}</div>
+            <div className="text-slate-400">操作人：{savedPolicy.updatedBy || '系统管理员'}</div>
+          </div>
+        )}
+      </div>
+
+      {errorMsg && (
+        <div className="flex items-start gap-2.5 px-4 py-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 font-medium">
+          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-red-500" />
+          <span>{errorMsg}</span>
+        </div>
+      )}
+
+      {/* 第一栏：密码策略 */}
+      <section className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+        <div className="px-6 py-3.5 bg-slate-50/80 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Lock className="w-4 h-4 text-[#0284C7]" />
+            <h3 className="text-sm font-bold text-slate-900">密码策略</h3>
+          </div>
+          <span className="text-[11px] text-slate-500">
             覆盖账号注册、重置及密码修改校验
           </span>
         </div>
 
-        <div className="p-6 space-y-6 text-xs">
-          {/* 长度范围 */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
-            <div className="space-y-1.5">
-              <label className="block font-bold text-slate-700">
-                密码最小长度 <span className="text-red-500">*</span>
-              </label>
-              <div className="flex items-center gap-2">
-                <input
-                  type="number"
-                  min={4}
-                  max={128}
-                  disabled={!isEditing}
-                  value={pwdDraft.minLength}
-                  onChange={(e) => {
-                    updatePasswordDraft((p) => ({ ...p, minLength: Number(e.target.value) }));
-                    setErrorMsg(null);
-                  }}
-                  className="w-32 px-3 py-2 rounded-xl border border-slate-300 disabled:bg-slate-50 disabled:border-slate-200 disabled:text-slate-600 font-mono tabular-nums font-bold focus:border-[#0284C7] focus:outline-none"
-                />
-                <span className="text-slate-500">位（默认 8 位）</span>
+        <div className="divide-y divide-slate-100 text-xs">
+          {/* 行 1：密码长度范围 */}
+          <div className="px-6 py-5 grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+            <div className="lg:col-span-4 space-y-1">
+              <div className="font-semibold text-slate-900">
+                密码长度范围 <span className="text-red-500">*</span>
               </div>
+              <p className="text-[11px] text-slate-500 leading-relaxed">
+                约束账号密码字符长度区间，支持配置 4 至 128 位整数。
+              </p>
             </div>
+            <div className="lg:col-span-8 grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="space-y-1.5">
+                <label className="block text-[11px] font-semibold text-slate-600">
+                  密码最小长度 <span className="text-red-500">*</span>
+                </label>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="number"
+                    min={4}
+                    max={128}
+                    disabled={!isEditing}
+                    value={pwdDraft.minLength}
+                    onChange={(e) => {
+                      updatePasswordDraft((p) => ({ ...p, minLength: Number(e.target.value) }));
+                      setErrorMsg(null);
+                    }}
+                    className="w-28 px-3 py-2 rounded-lg border border-slate-300 bg-white disabled:bg-slate-50 disabled:border-slate-200 disabled:text-slate-600 font-mono tabular-nums font-semibold focus:border-[#0284C7] focus:outline-none"
+                  />
+                  <span className="text-slate-500">位（默认 8 位）</span>
+                </div>
+              </div>
 
-            <div className="space-y-1.5">
-              <label className="block font-bold text-slate-700">
-                密码最大长度 <span className="text-red-500">*</span>
-              </label>
-              <div className="flex items-center gap-2">
-                <input
-                  type="number"
-                  min={pwdDraft.minLength || 4}
-                  max={128}
-                  disabled={!isEditing}
-                  value={pwdDraft.maxLength}
-                  onChange={(e) => {
-                    updatePasswordDraft((p) => ({ ...p, maxLength: Number(e.target.value) }));
-                    setErrorMsg(null);
-                  }}
-                  className="w-32 px-3 py-2 rounded-xl border border-slate-300 disabled:bg-slate-50 disabled:border-slate-200 disabled:text-slate-600 font-mono tabular-nums font-bold focus:border-[#0284C7] focus:outline-none"
-                />
-                <span className="text-slate-500">位（默认 32 位）</span>
+              <div className="space-y-1.5">
+                <label className="block text-[11px] font-semibold text-slate-600">
+                  密码最大长度 <span className="text-red-500">*</span>
+                </label>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="number"
+                    min={pwdDraft.minLength || 4}
+                    max={128}
+                    disabled={!isEditing}
+                    value={pwdDraft.maxLength}
+                    onChange={(e) => {
+                      updatePasswordDraft((p) => ({ ...p, maxLength: Number(e.target.value) }));
+                      setErrorMsg(null);
+                    }}
+                    className="w-28 px-3 py-2 rounded-lg border border-slate-300 bg-white disabled:bg-slate-50 disabled:border-slate-200 disabled:text-slate-600 font-mono tabular-nums font-semibold focus:border-[#0284C7] focus:outline-none"
+                  />
+                  <span className="text-slate-500">位（默认 32 位）</span>
+                </div>
               </div>
             </div>
           </div>
 
-          {/* 复杂度要求 */}
-          <div className="pt-5 border-t border-slate-100 space-y-3">
-            <label className="block font-bold text-slate-700">
-              复杂度要求 <span className="text-red-500">*</span>
-            </label>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              {[
-                { key: 'requireUppercase' as const, label: '大写字母（A-Z）' },
-                { key: 'requireLowercase' as const, label: '小写字母（a-z）' },
-                { key: 'requireDigit' as const, label: '数字（0-9）' },
-                { key: 'requireSpecial' as const, label: '特殊字符（!@# 等）' },
-              ].map((opt) => {
-                const checked = pwdDraft[opt.key];
-                return (
-                  <label
-                    key={opt.key}
-                    className={`flex items-center gap-2 px-3.5 py-2.5 rounded-xl border transition-colors ${
-                      !isEditing
-                        ? 'bg-slate-50 border-slate-200 text-slate-600 cursor-not-allowed'
-                        : checked
-                        ? 'bg-sky-50 border-[#0284C7] text-[#0369A1] cursor-pointer'
-                        : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50 cursor-pointer'
-                    }`}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      disabled={!isEditing}
-                      onChange={() => handleToggleCategory(opt.key)}
-                      className="rounded border-slate-300 accent-[#0284C7] cursor-pointer disabled:cursor-not-allowed"
-                    />
-                    <span className="font-semibold">{opt.label}</span>
+          {/* 行 2：复杂度要求 */}
+          <div className="px-6 py-5 grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+            <div className="lg:col-span-4 space-y-1">
+              <div className="font-semibold text-slate-900">
+                复杂度要求 <span className="text-red-500">*</span>
+              </div>
+              <p className="text-[11px] text-slate-500 leading-relaxed">
+                勾选允许并参与校验的字符类型，并设置至少需满足的种类数量。
+              </p>
+            </div>
+            <div className="lg:col-span-8 space-y-3">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                {[
+                  { key: 'requireUppercase' as const, label: '大写字母（A-Z）' },
+                  { key: 'requireLowercase' as const, label: '小写字母（a-z）' },
+                  { key: 'requireDigit' as const, label: '数字（0-9）' },
+                  { key: 'requireSpecial' as const, label: '特殊字符（!@# 等）' },
+                ].map((opt) => {
+                  const checked = pwdDraft[opt.key];
+                  return (
+                    <label
+                      key={opt.key}
+                      className={`flex items-center gap-2 px-3 py-2 rounded-lg border transition-colors ${
+                        !isEditing
+                          ? checked
+                            ? 'bg-slate-50 border-slate-200 text-slate-800 cursor-not-allowed'
+                            : 'bg-slate-50/50 border-slate-200 text-slate-400 cursor-not-allowed'
+                          : checked
+                          ? 'bg-sky-50 border-[#0284C7] text-[#0369A1] cursor-pointer'
+                          : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50 cursor-pointer'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        disabled={!isEditing}
+                        onChange={() => handleToggleCategory(opt.key)}
+                        className="rounded border-slate-300 accent-[#0284C7] cursor-pointer disabled:cursor-not-allowed"
+                      />
+                      <span className="font-medium truncate">{opt.label}</span>
+                    </label>
+                  );
+                })}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span className="text-slate-600 font-medium">至少满足：</span>
+                <select
+                  disabled={!isEditing || checkedCount === 0}
+                  value={Math.min(pwdDraft.minCategoryCount, Math.max(1, checkedCount))}
+                  onChange={(e) => {
+                    updatePasswordDraft((p) => ({
+                      ...p,
+                      minCategoryCount: Number(e.target.value),
+                    }));
+                    setErrorMsg(null);
+                  }}
+                  className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white disabled:bg-slate-50 disabled:border-slate-200 disabled:text-slate-600 font-semibold text-slate-800 focus:border-[#0284C7] focus:outline-none cursor-pointer disabled:cursor-not-allowed"
+                >
+                  {[1, 2, 3, 4]
+                    .filter((n) => n <= Math.max(1, checkedCount))
+                    .map((n) => (
+                      <option key={n} value={n}>
+                        至少满足 {n} 类
+                      </option>
+                    ))}
+                </select>
+                <span className="text-slate-400">（默认至少 3 类）</span>
+              </div>
+            </div>
+          </div>
+
+          {/* 行 3：有效期与到期提醒 */}
+          <div className="px-6 py-5 grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+            <div className="lg:col-span-4 space-y-1">
+              <div className="font-semibold text-slate-900">
+                有效期与到期提醒 <span className="text-red-500">*</span>
+              </div>
+              <p className="text-[11px] text-slate-500 leading-relaxed">
+                配置密码周期性轮换天数及提前提醒窗口。
+              </p>
+            </div>
+            <div className="lg:col-span-8 space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="space-y-1.5">
+                  <label className="block text-[11px] font-semibold text-slate-600">
+                    密码有效期 <span className="text-red-500">*</span>
                   </label>
-                );
-              })}
-            </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="number"
+                      min={1}
+                      max={3650}
+                      disabled={!isEditing}
+                      value={pwdDraft.validityDays}
+                      onChange={(e) => {
+                        updatePasswordDraft((p) => ({
+                          ...p,
+                          validityDays: Number(e.target.value),
+                        }));
+                        setErrorMsg(null);
+                      }}
+                      className="w-28 px-3 py-2 rounded-lg border border-slate-300 bg-white disabled:bg-slate-50 disabled:border-slate-200 disabled:text-slate-600 font-mono tabular-nums font-semibold focus:border-[#0284C7] focus:outline-none"
+                    />
+                    <span className="font-medium text-slate-700">天</span>
+                    <span className="text-slate-400">（默认 90 天）</span>
+                  </div>
+                </div>
 
-            <div className="flex flex-wrap items-center gap-2 pt-1">
-              <span className="text-slate-600 font-semibold">至少满足：</span>
-              <select
-                disabled={!isEditing || checkedCount === 0}
-                value={Math.min(pwdDraft.minCategoryCount, Math.max(1, checkedCount))}
-                onChange={(e) => {
-                  updatePasswordDraft((p) => ({
-                    ...p,
-                    minCategoryCount: Number(e.target.value),
-                  }));
-                  setErrorMsg(null);
-                }}
-                className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white disabled:bg-slate-50 disabled:border-slate-200 disabled:text-slate-600 font-bold text-slate-800 focus:border-[#0284C7] focus:outline-none cursor-pointer disabled:cursor-not-allowed"
-              >
-                {[1, 2, 3, 4]
-                  .filter((n) => n <= Math.max(1, checkedCount))
-                  .map((n) => (
-                    <option key={n} value={n}>
-                      至少满足 {n} 类
-                    </option>
-                  ))}
-              </select>
-              <span className="text-slate-400">（默认至少 3 类）</span>
-            </div>
-          </div>
-
-          {/* 有效期与到期提醒 */}
-          <div className="pt-5 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 gap-5">
-            <div className="space-y-1.5">
-              <label className="block font-bold text-slate-700">
-                密码有效期 <span className="text-red-500">*</span>
-              </label>
-              <div className="flex items-center gap-2">
-                <input
-                  type="number"
-                  min={1}
-                  max={3650}
-                  disabled={!isEditing}
-                  value={pwdDraft.validityDays}
-                  onChange={(e) => {
-                    updatePasswordDraft((p) => ({
-                      ...p,
-                      validityDays: Number(e.target.value),
-                    }));
-                    setErrorMsg(null);
-                  }}
-                  className="w-32 px-3 py-2 rounded-xl border border-slate-300 disabled:bg-slate-50 disabled:border-slate-200 disabled:text-slate-600 font-mono tabular-nums font-bold focus:border-[#0284C7] focus:outline-none"
-                />
-                <span className="font-bold text-slate-700">天</span>
-                <span className="text-slate-400">（默认 90 天）</span>
+                <div className="space-y-1.5">
+                  <label className="block text-[11px] font-semibold text-slate-600">
+                    到期前提醒天数 <span className="text-red-500">*</span>
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="number"
+                      min={0}
+                      max={Math.max(0, pwdDraft.validityDays - 1)}
+                      disabled={!isEditing}
+                      value={pwdDraft.remindBeforeDays}
+                      onChange={(e) => {
+                        updatePasswordDraft((p) => ({
+                          ...p,
+                          remindBeforeDays: Number(e.target.value),
+                        }));
+                        setErrorMsg(null);
+                      }}
+                      className="w-28 px-3 py-2 rounded-lg border border-slate-300 bg-white disabled:bg-slate-50 disabled:border-slate-200 disabled:text-slate-600 font-mono tabular-nums font-semibold focus:border-[#0284C7] focus:outline-none"
+                    />
+                    <span className="font-medium text-slate-700">天</span>
+                    <span className="text-slate-400">（默认 7 天）</span>
+                  </div>
+                </div>
               </div>
-            </div>
 
-            <div className="space-y-1.5">
-              <label className="block font-bold text-slate-700">
-                到期前提醒天数 <span className="text-red-500">*</span>
-              </label>
-              <div className="flex items-center gap-2">
-                <input
-                  type="number"
-                  min={0}
-                  max={Math.max(0, pwdDraft.validityDays - 1)}
-                  disabled={!isEditing}
-                  value={pwdDraft.remindBeforeDays}
-                  onChange={(e) => {
-                    updatePasswordDraft((p) => ({
-                      ...p,
-                      remindBeforeDays: Number(e.target.value),
-                    }));
-                    setErrorMsg(null);
-                  }}
-                  className="w-32 px-3 py-2 rounded-xl border border-slate-300 disabled:bg-slate-50 disabled:border-slate-200 disabled:text-slate-600 font-mono tabular-nums font-bold focus:border-[#0284C7] focus:outline-none"
-                />
-                <span className="font-bold text-slate-700">天</span>
-                <span className="text-slate-400">（默认 7 天）</span>
+              <div className="px-3.5 py-2.5 rounded-lg bg-sky-50/70 border border-sky-200/80 flex items-start gap-2 text-slate-700">
+                <Info className="w-4 h-4 text-[#0284C7] shrink-0 mt-0.5" />
+                <div className="leading-relaxed">
+                  <span className="font-semibold text-slate-900">到期处理规则：</span>
+                  密码到期后持续提示用户修改密码；若用户一直未修改，每次登录及进入系统时将持续弹窗提醒，直至完成修改。
+                </div>
               </div>
             </div>
           </div>
 
-          {/* 到期处理说明 */}
-          <div className="p-3.5 rounded-xl bg-sky-50/70 border border-sky-200/80 flex items-start gap-2.5 text-slate-700">
-            <Info className="w-4 h-4 text-[#0284C7] shrink-0 mt-0.5" />
-            <div>
-              <span className="font-extrabold text-slate-900">到期处理规则：</span>
-              密码到期后持续提示用户修改密码；若用户一直未修改，每次登录及进入系统时将持续弹窗提醒，直至完成修改。
-            </div>
-          </div>
-
-          {/* 历史密码不可重复开关 */}
-          <div className="pt-5 border-t border-slate-100 flex items-center justify-between gap-4">
-            <div>
-              <div className="font-bold text-slate-800">历史密码不可重复</div>
-              <p className="text-[11px] text-slate-500 mt-0.5">
+          {/* 行 4：历史密码不可重复 */}
+          <div className="px-6 py-4 grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
+            <div className="lg:col-span-4 space-y-0.5">
+              <div className="font-semibold text-slate-900">历史密码不可重复</div>
+              <p className="text-[11px] text-slate-500">
                 开启后，用户修改密码时不得与历史使用过的密码相同。
               </p>
             </div>
-            <div className="flex items-center gap-2.5 shrink-0">
+            <div className="lg:col-span-8 flex items-center gap-3">
               <button
                 type="button"
                 disabled={!isEditing}
@@ -604,7 +638,7 @@ export const AdminSecurityPolicy: React.FC<AdminSecurityPolicyProps> = ({
                 />
               </button>
               <span
-                className={`font-bold text-xs w-10 ${
+                className={`font-semibold text-xs ${
                   pwdDraft.disallowHistoryReuse ? 'text-emerald-600' : 'text-slate-500'
                 }`}
               >
@@ -613,47 +647,39 @@ export const AdminSecurityPolicy: React.FC<AdminSecurityPolicyProps> = ({
             </div>
           </div>
         </div>
-      </div>
+      </section>
 
       {/* 第二栏：预览策略（含水印管理） */}
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
-        <div className="px-6 py-4 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+      <section className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+        <div className="px-6 py-3.5 bg-slate-50/80 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Eye className="w-4 h-4 text-[#0284C7]" />
-            <h3 className="text-sm font-extrabold text-slate-900">预览策略</h3>
-            <span
-              className={`px-2 py-0.5 rounded text-[11px] font-bold border ${
-                isEditing
-                  ? 'bg-amber-50 text-amber-700 border-amber-200'
-                  : 'bg-slate-100 text-slate-600 border-slate-200'
-              }`}
-            >
-              {isEditing ? '编辑中' : '只读查看'}
-            </span>
+            <h3 className="text-sm font-bold text-slate-900">预览策略</h3>
           </div>
-          <span className="text-[11px] text-slate-400">
-            应用于评审工作台附件在线预览动态防泄密水印
+          <span className="text-[11px] text-slate-500">
+            应用于评审工作台及后台作品附件在线预览动态防泄密水印
           </span>
         </div>
 
-        <div className="p-6 space-y-5 text-xs">
-          {/* 水印管理 */}
-          <div className="space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Stamp className="w-4 h-4 text-[#0284C7]" />
-                <span className="font-extrabold text-slate-900 text-sm">水印管理</span>
+        <div className="divide-y divide-slate-100 text-xs">
+          {/* 行 1：水印管理规则配置 */}
+          <div className="px-6 py-5 grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+            <div className="lg:col-span-4 space-y-1">
+              <div className="font-semibold text-slate-900 flex items-center gap-1.5">
+                <Stamp className="w-3.5 h-3.5 text-[#0284C7]" />
+                <span>水印管理</span>
               </div>
-              <span className="text-[11px] font-semibold text-slate-500">
-                默认全选：账号、预览时间、作品编号
-              </span>
+              <p className="text-[11px] text-slate-500 leading-relaxed">
+                配置专家及管理员在在线预览图片、PDF 等作品附件时展示的动态水印组成规则（默认全选：账号、预览时间、作品编号）。
+              </p>
             </div>
-            <p className="text-slate-500 leading-relaxed">
-              配置专家及管理员在在线预览图片、PDF 等作品附件时展示的动态水印组成规则（勾选字段将按顺序组合渲染至预览水印层及顶部防泄密提示栏）。
-            </p>
-
-            <div className="space-y-2 pt-1">
-              <label className="block font-bold text-slate-700">水印规则配置项</label>
+            <div className="lg:col-span-8 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold text-slate-600">水印规则配置项</span>
+                <span className="text-[11px] text-slate-400 font-mono tabular-nums">
+                  已选 {watermarkCheckedItems.length} / 3 项
+                </span>
+              </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 {[
                   {
@@ -676,9 +702,11 @@ export const AdminSecurityPolicy: React.FC<AdminSecurityPolicyProps> = ({
                   return (
                     <label
                       key={opt.key}
-                      className={`flex items-start gap-2.5 px-4 py-3 rounded-xl border transition-colors ${
+                      className={`flex items-start gap-2.5 px-3.5 py-3 rounded-lg border transition-colors ${
                         !isEditing
-                          ? 'bg-slate-50 border-slate-200 text-slate-600 cursor-not-allowed'
+                          ? checked
+                            ? 'bg-slate-50 border-slate-200 text-slate-800 cursor-not-allowed'
+                            : 'bg-slate-50/50 border-slate-200 text-slate-400 cursor-not-allowed'
                           : checked
                           ? 'bg-sky-50 border-[#0284C7] text-[#0369A1] cursor-pointer'
                           : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50 cursor-pointer'
@@ -692,8 +720,8 @@ export const AdminSecurityPolicy: React.FC<AdminSecurityPolicyProps> = ({
                         className="mt-0.5 rounded border-slate-300 accent-[#0284C7] cursor-pointer disabled:cursor-not-allowed"
                       />
                       <div className="min-w-0">
-                        <div className="font-bold">{opt.label}</div>
-                        <div className="text-[11px] text-slate-500 mt-0.5">{opt.hint}</div>
+                        <div className="font-semibold">{opt.label}</div>
+                        <div className="text-[11px] text-slate-500 mt-0.5 leading-snug">{opt.hint}</div>
                       </div>
                     </label>
                   );
@@ -702,29 +730,44 @@ export const AdminSecurityPolicy: React.FC<AdminSecurityPolicyProps> = ({
             </div>
           </div>
 
-          {/* 实时水印预览效果 */}
-          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/90 space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="font-bold text-slate-700">当前水印输出示例</span>
-              <span className="text-[11px] text-slate-500 font-mono tabular-nums">
-                已勾选 {watermarkCheckedItems.length} / 3 项
-              </span>
+          {/* 行 2：当前水印输出示例 */}
+          <div className="px-6 py-5 grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+            <div className="lg:col-span-4 space-y-1">
+              <div className="font-semibold text-slate-900">当前水印输出示例</div>
+              <p className="text-[11px] text-slate-500 leading-relaxed">
+                实时模拟动态平铺水印文本与防泄密提示栏显示效果。
+              </p>
             </div>
-            {sampleWatermarkParts.length > 0 ? (
-              <div className="px-3.5 py-2.5 rounded-lg bg-white border border-slate-200 font-mono text-xs font-bold text-slate-700 tracking-wide">
-                {sampleWatermarkParts.map((p) => p.value).join(' · ')}
-              </div>
-            ) : (
-              <div className="px-3.5 py-2.5 rounded-lg bg-amber-50 border border-amber-200 text-xs font-semibold text-amber-800">
-                当前未勾选任何水印字段，评审预览页将不叠加动态水印内容。
-              </div>
-            )}
+            <div className="lg:col-span-8">
+              {sampleWatermarkParts.length > 0 ? (
+                <div className="relative rounded-lg border border-slate-200 bg-slate-50 overflow-hidden">
+                  <div className="px-4 py-5 flex items-center justify-around overflow-hidden select-none opacity-45 pointer-events-none">
+                    <span className="-rotate-12 font-mono text-[11px] font-semibold text-slate-600 tracking-wide whitespace-nowrap">
+                      {sampleWatermarkParts.map((p) => p.value).join(' · ')}
+                    </span>
+                    <span className="-rotate-12 font-mono text-[11px] font-semibold text-slate-600 tracking-wide whitespace-nowrap hidden sm:inline">
+                      {sampleWatermarkParts.map((p) => p.value).join(' · ')}
+                    </span>
+                  </div>
+                  <div className="px-3.5 py-2 bg-white border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] text-slate-500">组合输出文本：</span>
+                    <span className="font-mono tabular-nums text-xs font-semibold text-slate-800">
+                      {sampleWatermarkParts.map((p) => p.value).join(' · ')}
+                    </span>
+                  </div>
+                </div>
+              ) : (
+                <div className="px-3.5 py-2.5 rounded-lg bg-amber-50 border border-amber-200 text-xs font-medium text-amber-800">
+                  当前未勾选任何水印字段，评审预览页将不叠加动态水印内容。
+                </div>
+              )}
+            </div>
           </div>
         </div>
-      </div>
+      </section>
 
       {/* 安全策略整页底部操作栏：默认【编辑】，点击编辑后变为【恢复默认】【取消】【保存】 */}
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs px-6 py-4 flex flex-wrap items-center justify-between gap-3">
+      <div className="bg-white rounded-xl border border-slate-200 px-6 py-4 flex flex-wrap items-center justify-between gap-3">
         <span className="text-xs text-slate-500">
           {isEditing
             ? '当前处于整页编辑状态，可修改密码策略与预览策略全部配置项，点击【保存】后统一生效。'
@@ -739,7 +782,7 @@ export const AdminSecurityPolicy: React.FC<AdminSecurityPolicyProps> = ({
                 setErrorMsg(null);
                 setIsEditing(true);
               }}
-              className="px-5 py-2 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-xs cursor-pointer whitespace-nowrap"
+              className="px-5 py-2 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors"
             >
               <Edit3 className="w-3.5 h-3.5" />
               <span>编辑</span>
@@ -749,7 +792,7 @@ export const AdminSecurityPolicy: React.FC<AdminSecurityPolicyProps> = ({
               <button
                 type="button"
                 onClick={handleRestoreDefault}
-                className="px-4 py-2 rounded-xl border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-700 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                className="px-4 py-2 rounded-lg border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-700 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
                 <span>恢复默认</span>
@@ -757,7 +800,7 @@ export const AdminSecurityPolicy: React.FC<AdminSecurityPolicyProps> = ({
               <button
                 type="button"
                 onClick={handleCancel}
-                className="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                className="px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors"
               >
                 <X className="w-3.5 h-3.5" />
                 <span>取消</span>
@@ -765,7 +808,7 @@ export const AdminSecurityPolicy: React.FC<AdminSecurityPolicyProps> = ({
               <button
                 type="button"
                 onClick={handleSave}
-                className="px-5 py-2 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-xs cursor-pointer whitespace-nowrap"
+                className="px-5 py-2 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors"
               >
                 <Save className="w-3.5 h-3.5" />
                 <span>保存</span>

@@ -1774,38 +1774,40 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
           </div>
 
           {/* 顶部操作栏：【批量下载】、【批量下载清单】、【下载记录】 */}
-          <div className="flex flex-wrap items-center gap-2.5">
-            <button
-              type="button"
-              onClick={handleOpenBatchConfirmModal}
-              aria-disabled={selectedTeamIds.length === 0}
-              title={
-                selectedTeamIds.length === 0
-                  ? '请先勾选作品'
-                  : `已勾选 ${selectedTeamIds.length} 件作品，点击生成批量下载清单`
-              }
-              className={`px-4 py-2 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors whitespace-nowrap ${
-                selectedTeamIds.length === 0
-                  ? 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
-                  : 'bg-[#0284C7] hover:bg-[#0369A1] text-white shadow-xs cursor-pointer'
-              }`}
-            >
-              <FolderDown className="w-3.5 h-3.5" />
-              <span>
-                {selectedTeamIds.length > 0
-                  ? `批量下载（已选 ${selectedTeamIds.length} 件）`
-                  : '批量下载'}
-              </span>
-            </button>
-            {selectedTeamIds.length === 0 && (
-              <span className="text-[11px] font-semibold text-slate-400 whitespace-nowrap">
-                请先勾选作品
-              </span>
-            )}
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleOpenBatchConfirmModal}
+                aria-disabled={selectedTeamIds.length === 0}
+                title={
+                  selectedTeamIds.length === 0
+                    ? '请先勾选作品'
+                    : `已勾选 ${selectedTeamIds.length} 件作品，点击生成批量下载清单`
+                }
+                className={`px-3.5 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+                  selectedTeamIds.length === 0
+                    ? 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
+                    : 'bg-[#0284C7] hover:bg-[#0369A1] text-white cursor-pointer'
+                }`}
+              >
+                <FolderDown className="w-3.5 h-3.5" />
+                <span>
+                  {selectedTeamIds.length > 0
+                    ? `批量下载（已选 ${selectedTeamIds.length} 件）`
+                    : '批量下载'}
+                </span>
+              </button>
+              {selectedTeamIds.length === 0 && (
+                <span className="text-[11px] font-medium text-slate-400 whitespace-nowrap">
+                  请先勾选作品
+                </span>
+              )}
+            </div>
             <button
               type="button"
               onClick={() => setBatchHistoryModalOpen(true)}
-              className="px-3.5 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              className="px-3.5 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
             >
               <FileCheck2 className="w-3.5 h-3.5 text-[#0284C7]" />
               <span>批量下载清单（{batches.length}）</span>
@@ -1816,7 +1818,7 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
                 setLedgerBatchIdFilter('');
                 setLedgerModalOpen(true);
               }}
-              className="px-3.5 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              className="px-3.5 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
             >
               <Clock className="w-3.5 h-3.5 text-[#0284C7]" />
               <span>下载记录（{ledgerRecords.length}）</span>
@@ -2151,42 +2153,42 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
                       </button>
                     </div>
 
-                    <div className="rounded-xl bg-sky-50/70 border border-sky-200 px-4 py-3 grid grid-cols-1 sm:grid-cols-4 gap-2.5 text-[11px]">
+                    <div className="rounded-xl bg-sky-50/60 border border-sky-200/80 px-4 py-3 grid grid-cols-2 sm:grid-cols-4 gap-3 text-[11px]">
                       <div>
                         <span className="text-slate-500 block">当前版本</span>
-                        <span className="font-mono-num font-extrabold text-[#0369A1]">
+                        <span className="font-mono tabular-nums font-bold text-[#0369A1] mt-0.5 inline-block">
                           {latestVer?.version || 'V1.0'}
                         </span>
                       </div>
                       <div>
                         <span className="text-slate-500 block">作品编号</span>
-                        <span className="font-mono-num font-bold text-slate-900 break-all">
+                        <span className="font-mono tabular-nums font-semibold text-slate-900 break-all mt-0.5 inline-block">
                           {getWorksWorkCode(detailTeam)}
                         </span>
                       </div>
                       <div>
                         <span className="text-slate-500 block">最新提交时间戳</span>
-                        <span className="font-mono-num font-bold text-slate-800">
+                        <span className="font-mono tabular-nums font-semibold text-slate-800 mt-0.5 inline-block">
                           {latestVer?.submittedAt || detailTeam.submittedAt || '—'}
                         </span>
                       </div>
                       <div>
                         <span className="text-slate-500 block">电子回执编号</span>
-                        <span className="font-mono-num font-bold text-emerald-700 break-all">
+                        <span className="font-mono tabular-nums font-semibold text-emerald-700 break-all mt-0.5 inline-block">
                           {latestVer?.receiptNo || '—'}
                         </span>
                       </div>
                     </div>
 
-                    <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-3">
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="rounded-xl border border-slate-200 divide-y divide-slate-100 bg-white">
+                      <div className="px-4 py-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
                           <span className="text-slate-500">所选赛道：</span>
-                          <span className="font-bold text-[#0284C7]">{detailTeam.trackType}</span>
+                          <span className="font-semibold text-[#0284C7]">{detailTeam.trackType}</span>
                         </div>
                         <div>
                           <span className="text-slate-500">作品方向：</span>
-                          <span className="font-bold text-slate-900">
+                          <span className="font-semibold text-slate-900">
                             {detailTeam.trackType === '自由作品赛'
                               ? '自由作品赛（自主选题）'
                               : detailTeam.propositionDirection || '—'}
@@ -2195,21 +2197,21 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
                         {detailTeam.trackType === '自由作品赛' && detailTeam.freeTrackKeyword?.primary && (
                           <div className="sm:col-span-2">
                             <span className="text-slate-500">技术领域关键词：</span>
-                            <span className="font-bold text-purple-700">
+                            <span className="font-semibold text-purple-700">
                               {detailTeam.freeTrackKeyword.primary} / {detailTeam.freeTrackKeyword.secondary}
                             </span>
                           </div>
                         )}
                       </div>
-                      <div>
-                        <div className="text-slate-500 mb-1">作品简介：</div>
-                        <div className="p-3 rounded-lg bg-white border border-slate-200 text-slate-700 leading-relaxed whitespace-pre-line">
+                      <div className="px-4 py-3 space-y-1.5">
+                        <div className="text-[11px] font-semibold text-slate-500">作品简介</div>
+                        <div className="text-slate-700 leading-relaxed whitespace-pre-line">
                           {detailTeam.workSummary}
                         </div>
                       </div>
-                      <div>
-                        <div className="text-slate-500 mb-1">核心创新点：</div>
-                        <div className="p-3 rounded-lg bg-white border border-slate-200 text-slate-700 leading-relaxed whitespace-pre-line">
+                      <div className="px-4 py-3 space-y-1.5">
+                        <div className="text-[11px] font-semibold text-slate-500">核心创新点</div>
+                        <div className="text-slate-700 leading-relaxed whitespace-pre-line">
                           {detailTeam.workInnovation}
                         </div>
                       </div>

@@ -36,6 +36,7 @@ import {
   CreditCard,
   Landmark,
   Check,
+  Eye,
 } from 'lucide-react';
 import {
   BANNER_SLIDES,
@@ -84,6 +85,10 @@ import {
 import {
   FrontendCertificateVerifyPage,
 } from './components/CertificateVerificationPortal';
+import {
+  UniversalCertificatePreviewModal,
+  type UniversalCertificatePreviewData,
+} from './components/UniversalCertificateModal';
 import {
   TrackCoverIllustration,
   FeaturedNewsIllustration,
@@ -894,6 +899,8 @@ export default function App() {
     message?: string;
     records: ManagedCertificateRecord[];
   } | null>(null);
+  const [previewCertModalData, setPreviewCertModalData] =
+    useState<UniversalCertificatePreviewData | null>(null);
 
   // --- Active Modals State ---
   const [allUniversitiesModalOpen, setAllUniversitiesModalOpen] = useState(false);
@@ -4635,6 +4642,35 @@ export default function App() {
                             </div>
                           )}
                         </div>
+
+                        <div className="flex justify-end pt-1">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPreviewCertModalData({
+                                certNo: liveCert.certNo,
+                                competitionTitle: liveCert.competitionTitle,
+                                competitionCategory: liveCert.competitionCategory,
+                                awardName: liveCert.awardName,
+                                recipientType: liveCert.recipientType,
+                                recipientName: liveCert.recipientName,
+                                university: liveCert.university,
+                                teamName: liveCert.teamName,
+                                captainName: liveCert.captainName,
+                                membersSummary: liveCert.membersSummary,
+                                issueDate: liveCert.issueDate,
+                                status: liveCert.status,
+                                voidReason: liveCert.voidReason,
+                                voidedAt: liveCert.voidedAt,
+                                reissueNewCertNo: liveCert.reissueNewCertNo,
+                              })
+                            }
+                            className="px-4 py-2 rounded-lg bg-[#165CCC] hover:bg-[#134B91] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>预览证书</span>
+                          </button>
+                        </div>
                       </div>
                     );
                   })}
@@ -4644,6 +4680,11 @@ export default function App() {
           </div>
         </div>
       )}
+
+      <UniversalCertificatePreviewModal
+        data={previewCertModalData}
+        onClose={() => setPreviewCertModalData(null)}
+      />
 
       {allUniversitiesModalOpen && (
         <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">

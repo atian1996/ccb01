@@ -1,12 +1,30 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ShieldCheck } from 'lucide-react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  ExternalLink,
+  FileText,
+  Image as ImageIcon,
+  RotateCcw,
+  ShieldCheck,
+  Video,
+  X,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
 import {
   buildWatermarkPartsFromConfig,
   loadSecurityPolicy,
   type PreviewWatermarkConfig,
 } from './AdminSecurityPolicy';
 import { formatDateTimeNow } from '../data/worksReviewDownloadData';
-import type { DocumentWatermarkContext } from '../utils/attachmentPreview';
+import {
+  openDocumentPreviewInNewWindow,
+  resolveAttachmentExt,
+  type DocumentWatermarkContext,
+  type PreviewableAttachmentMeta,
+} from '../utils/attachmentPreview';
 
 export interface UseDynamicWatermarkParams {
   userAccount: string;
@@ -254,25 +272,6 @@ export function buildWorksPdfPages(params: {
     },
   ];
 }
-
-import {
-  ChevronLeft,
-  ChevronRight,
-  Download,
-  ExternalLink,
-  FileText,
-  Image as ImageIcon,
-  RotateCcw,
-  Video,
-  X,
-  ZoomIn,
-  ZoomOut,
-} from 'lucide-react';
-import {
-  openDocumentPreviewInNewWindow,
-  resolveAttachmentExt,
-  type PreviewableAttachmentMeta,
-} from '../utils/attachmentPreview';
 
 export interface WorksAdminAttachmentPreviewModalProps {
   kind: 'image' | 'video' | 'document';
@@ -590,7 +589,7 @@ export const WorksAdminAttachmentPreviewModal: React.FC<
                   )}
                 </div>
               ) : (
-                <div className="relative p-8 min-h-[380px] bg-white overflow-hidden">
+                <div className="relative p-6 sm:p-8 min-h-[380px] bg-slate-50/70 overflow-hidden">
                   {isWorkAttachment && (
                     <DynamicWatermarkOverlay
                       watermarkText={watermarkText}
@@ -600,24 +599,24 @@ export const WorksAdminAttachmentPreviewModal: React.FC<
                       darkSurface={false}
                     />
                   )}
-                  <div className="relative z-10 max-w-2xl mx-auto border border-slate-200 rounded-xl p-6 bg-white/90 shadow-2xs space-y-4">
+                  <div className="relative z-10 max-w-2xl mx-auto border border-slate-200 rounded-xl p-6 bg-white/95 shadow-xs space-y-4">
                     <div className="flex items-center justify-between border-b border-slate-200 pb-3">
                       <div>
-                        <div className="text-[11px] font-bold text-[#0284C7]">
+                        <div className="text-[11px] font-semibold text-[#0284C7]">
                           {extUpper} · {currentPdfPageObj.chapter}
                         </div>
-                        <h4 className="text-base font-extrabold text-slate-900 mt-0.5">
+                        <h4 className="text-base font-bold text-slate-900 mt-0.5">
                           {currentPdfPageObj.title}
                         </h4>
                       </div>
-                      <span className="font-mono text-xs font-bold text-slate-400">
+                      <span className="font-mono tabular-nums text-xs font-semibold text-slate-400">
                         P.{pdfPage} / {WORKS_PDF_TOTAL_PAGES}
                       </span>
                     </div>
                     <div className="text-xs text-slate-700 leading-7 whitespace-pre-line min-h-[210px]">
                       {currentPdfPageObj.body}
                     </div>
-                    <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-400">
+                    <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-400 font-mono tabular-nums">
                       <span>作品编号：{workCode}</span>
                       <span>版本：{workVersion}</span>
                     </div>

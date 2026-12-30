@@ -178,22 +178,22 @@ export const WorksBatchCreateConfirmModal: React.FC<WorksBatchCreateConfirmModal
         </div>
 
         {/* 汇总 KPI 条 */}
-        <div className="px-6 py-4 bg-white border-b border-slate-100 grid grid-cols-1 sm:grid-cols-3 gap-3 shrink-0">
-          <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
-            <div className="text-[11px] font-semibold text-slate-500">已选作品数</div>
-            <div className="text-xl font-extrabold font-mono text-slate-900 tabular-nums mt-0.5">
-              {draft.workCount} <span className="text-xs font-bold text-slate-500">件</span>
+        <div className="px-6 py-3.5 bg-white border-b border-slate-100 grid grid-cols-1 sm:grid-cols-3 gap-3 shrink-0">
+          <div className="px-4 py-3 rounded-lg bg-slate-50/80 border border-slate-200">
+            <div className="text-[11px] font-medium text-slate-500">已选作品数</div>
+            <div className="text-lg font-bold font-mono text-slate-900 tabular-nums mt-0.5">
+              {draft.workCount} <span className="text-xs font-semibold text-slate-500">件</span>
             </div>
           </div>
-          <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
-            <div className="text-[11px] font-semibold text-slate-500">附件总数（含分卷共 {draft.rows.length} 项）</div>
-            <div className="text-xl font-extrabold font-mono text-[#0284C7] tabular-nums mt-0.5">
-              {draft.attachmentCount} <span className="text-xs font-bold text-slate-500">个附件</span>
+          <div className="px-4 py-3 rounded-lg bg-slate-50/80 border border-slate-200">
+            <div className="text-[11px] font-medium text-slate-500">附件总数（含分卷共 {draft.rows.length} 项）</div>
+            <div className="text-lg font-bold font-mono text-[#0284C7] tabular-nums mt-0.5">
+              {draft.attachmentCount} <span className="text-xs font-semibold text-slate-500">个附件</span>
             </div>
           </div>
-          <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
-            <div className="text-[11px] font-semibold text-slate-500">总大小</div>
-            <div className="text-xl font-extrabold font-mono text-slate-900 tabular-nums mt-0.5">
+          <div className="px-4 py-3 rounded-lg bg-slate-50/80 border border-slate-200">
+            <div className="text-[11px] font-medium text-slate-500">总大小</div>
+            <div className="text-lg font-bold font-mono text-slate-900 tabular-nums mt-0.5">
               {draft.totalSizeLabel}
             </div>
           </div>
