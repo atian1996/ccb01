@@ -4244,15 +4244,6 @@ export const AdminWorksRegistrationManagement: React.FC<AdminWorksRegistrationMa
                     ) : (
                       <div className="text-slate-500">尚未正式提交审核，暂无版本记录。</div>
                     )}
-                    {activeViewingWorkTeam.versions.length > 0 && (
-                      <WorksVersionHistoryView
-                        versions={activeViewingWorkTeam.versions}
-                        fallbackRejectReason={
-                          activeViewingWorkTeam.rejectReason ||
-                          activeViewingWorkTeam.secretariatRejectReason
-                        }
-                      />
-                    )}
                   </div>
                 );
               })()}

@@ -11853,42 +11853,6 @@ export const AdminHomeConfigManagement: React.FC<AdminHomeConfigManagementProps>
                         />
                       </div>
                     </div>
-
-                    <div className="flex flex-wrap items-center gap-3 pt-1">
-                      <span className="font-bold text-slate-700">发布方式：</span>
-                      <div className="inline-flex rounded-lg border border-slate-200 overflow-hidden bg-white">
-                        <button
-                          type="button"
-                          onClick={() => setReviewPublishMode('immediate')}
-                          className={`px-3 py-1.5 font-bold cursor-pointer ${
-                            reviewPublishMode === 'immediate'
-                              ? 'bg-sky-50 text-[#0284C7]'
-                              : 'text-slate-600 hover:bg-slate-50'
-                          }`}
-                        >
-                          立即发布
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setReviewPublishMode('scheduled')}
-                          className={`px-3 py-1.5 font-bold border-l border-slate-200 cursor-pointer ${
-                            reviewPublishMode === 'scheduled'
-                              ? 'bg-amber-50 text-amber-700'
-                              : 'text-slate-600 hover:bg-slate-50'
-                          }`}
-                        >
-                          定时发布
-                        </button>
-                      </div>
-                      {reviewPublishMode === 'scheduled' && (
-                        <input
-                          type="datetime-local"
-                          value={reviewScheduleTime}
-                          onChange={(e) => setReviewScheduleTime(e.target.value)}
-                          className="px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs font-mono"
-                        />
-                      )}
-                    </div>
                   </div>
                 </div>
 

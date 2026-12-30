@@ -609,6 +609,7 @@ export const INITIAL_MANAGED_CERTIFICATES: ManagedCertificateRecord[] = (() => {
     voidReason?: string;
     reissueNewCertNo?: string;
     rosterType: 'defense_final' | 'works_finalist' | 'external';
+    recipientType?: CertRecipientType;
   }): ManagedCertificateRecord => {
     const tpl = getTpl(params.tplId);
     const alg: CertVerifyAlgorithm =
@@ -621,7 +622,7 @@ export const INITIAL_MANAGED_CERTIFICATES: ManagedCertificateRecord[] = (() => {
       competitionId: params.competitionId,
       competitionTitle: params.competitionTitle,
       awardName: tpl.awardName,
-      recipientType: tpl.recipientType,
+      recipientType: params.recipientType ?? tpl.recipientType,
       recipientName: params.recipientName,
       university: params.university,
       teamName: params.teamName,
@@ -770,6 +771,45 @@ export const INITIAL_MANAGED_CERTIFICATES: ManagedCertificateRecord[] = (() => {
       createdBy: '组委会超级管理员',
       status: 'pending_send',
       rosterType: 'works_finalist',
+    }),
+    // —— 参赛学生示例证书（覆盖作品赛与防护赛、已发送与待发放状态） ——
+    buildSampleCert({
+      id: 'cert-rec-stu-wrk-1',
+      certNo: 'CERT-2026-WRK-000107',
+      tplId: 'cert-tpl-wrk-1st',
+      recipientType: '参赛学生',
+      competitionId: 'comp-2026-openharmony-sec',
+      competitionTitle: wrkComp1,
+      recipientName: '林远航',
+      university: '北京航空航天大学',
+      teamName: '北航灵盾智护创新队',
+      phone: '13810246921',
+      idCard: '11010820030516421X',
+      issueDate: '2026-10-28',
+      createdAt: '2026-10-28 11:05:00',
+      createdBy: '王秘书（秘书处管理员）',
+      status: 'sent',
+      sentAt: '2026-10-28 14:30:00',
+      sendChannel: '站内信+邮件',
+      rosterType: 'works_finalist',
+    }),
+    buildSampleCert({
+      id: 'cert-rec-stu-def-1',
+      certNo: 'XXCUP-2026-DEF-00990',
+      tplId: 'cert-tpl-def-1st',
+      recipientType: '参赛学生',
+      competitionId: 'comp-2026-main',
+      competitionTitle: defComp1,
+      recipientName: '周予安',
+      university: '北京航空航天大学',
+      teamName: '北航智盾先锋队',
+      phone: '13610887732',
+      idCard: '110108200402091528',
+      issueDate: '2026-10-27',
+      createdAt: '2026-10-27 10:15:00',
+      createdBy: '组委会超级管理员',
+      status: 'pending_send',
+      rosterType: 'defense_final',
     }),
     // —— 防护赛示例证书（覆盖全部 7 个预置奖项） ——
     buildSampleCert({

@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
-  CheckSquare,
   Clock,
   Download,
   FileCheck2,
@@ -13,7 +12,6 @@ import {
   Search,
   ShieldAlert,
   ShieldCheck,
-  Square,
   X,
 } from 'lucide-react';
 import {
@@ -317,11 +315,9 @@ export const WorksBatchDetailModal: React.FC<WorksBatchDetailModalProps> = ({
   onDownloadAllDownloadable,
   onExecuteRetrySelected,
 }) => {
-  const [selectedItemIds, setSelectedItemIds] = useState<string[]>([]);
   const [retryConfirmIds, setRetryConfirmIds] = useState<string[] | null>(null);
 
   useEffect(() => {
-    setSelectedItemIds([]);
     setRetryConfirmIds(null);
   }, [batch?.batchId]);
 
@@ -341,44 +337,10 @@ export const WorksBatchDetailModal: React.FC<WorksBatchDetailModalProps> = ({
     ).length;
   }, [batch]);
 
-  const selectedRetryableIds = useMemo(() => {
-    if (!batch) return [];
-    return selectedItemIds.filter((id) => {
-      const target = batch.items.find((it) => it.id === id);
-      return (
-        target &&
-        !target.permissionRevoked &&
-        (target.transferStatus === 'failed' || target.transferStatus === 'unconfirmed')
-      );
-    });
-  }, [batch, selectedItemIds]);
-
   if (!batch) return null;
 
-  const selectableItems = batch.items.filter((it) => !it.permissionRevoked);
-  const allSelected =
-    selectableItems.length > 0 &&
-    selectableItems.every((it) => selectedItemIds.includes(it.id));
-
-  const toggleSelectAll = () => {
-    if (allSelected) {
-      setSelectedItemIds([]);
-    } else {
-      setSelectedItemIds(selectableItems.map((it) => it.id));
-    }
-  };
-
-  const toggleSelectOne = (id: string) => {
-    setSelectedItemIds((prev) =>
-      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
-    );
-  };
-
   const handleTriggerBulkRetry = () => {
-    const targets =
-      selectedRetryableIds.length > 0
-        ? selectedRetryableIds
-        : retryableItems.map((it) => it.id);
+    const targets = retryableItems.map((it) => it.id);
     if (targets.length === 0) return;
     setRetryConfirmIds(targets);
   };
@@ -442,11 +404,7 @@ export const WorksBatchDetailModal: React.FC<WorksBatchDetailModalProps> = ({
                 className="px-3.5 py-2 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 disabled:bg-slate-100 disabled:border-slate-200 disabled:text-slate-400 text-amber-900 text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:cursor-not-allowed"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
-                <span>
-                  {selectedRetryableIds.length > 0
-                    ? `仅重试失败/未完成项（已选 ${selectedRetryableIds.length}）`
-                    : `仅重试失败/未完成项（${retryableItems.length}）`}
-                </span>
+                <span>{`仅重试失败/未完成项（${retryableItems.length}）`}</span>
               </button>
 
               <button
@@ -473,20 +431,6 @@ export const WorksBatchDetailModal: React.FC<WorksBatchDetailModalProps> = ({
               <table className="w-full text-left border-collapse min-w-[1160px]">
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
-                    <th className="py-3 px-3 w-10">
-                      <button
-                        type="button"
-                        onClick={toggleSelectAll}
-                        className="text-slate-500 hover:text-[#0284C7] cursor-pointer flex items-center"
-                        title="全选 / 取消全选"
-                      >
-                        {allSelected ? (
-                          <CheckSquare className="w-4 h-4 text-[#0284C7]" />
-                        ) : (
-                          <Square className="w-4 h-4" />
-                        )}
-                      </button>
-                    </th>
                     <th className="py-3 px-3 whitespace-nowrap">作品编号</th>
                     <th className="py-3 px-3">作品名称</th>
                     <th className="py-3 px-3">附件名称</th>
@@ -500,7 +444,6 @@ export const WorksBatchDetailModal: React.FC<WorksBatchDetailModalProps> = ({
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs">
                   {batch.items.map((item) => {
-                    const isChecked = selectedItemIds.includes(item.id);
                     const isRevoked = Boolean(item.permissionRevoked);
                     return (
                       <tr
@@ -508,25 +451,9 @@ export const WorksBatchDetailModal: React.FC<WorksBatchDetailModalProps> = ({
                         className={
                           isRevoked
                             ? 'bg-slate-100/80 text-slate-400'
-                            : isChecked
-                            ? 'bg-sky-50/45'
                             : 'hover:bg-sky-50/25'
                         }
                       >
-                        <td className="py-3.5 px-3 align-top">
-                          <button
-                            type="button"
-                            disabled={isRevoked}
-                            onClick={() => toggleSelectOne(item.id)}
-                            className="text-slate-400 hover:text-[#0284C7] disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed mt-0.5"
-                          >
-                            {isChecked ? (
-                              <CheckSquare className="w-4 h-4 text-[#0284C7]" />
-                            ) : (
-                              <Square className="w-4 h-4" />
-                            )}
-                          </button>
-                        </td>
                         <td className="py-3.5 px-3 font-mono font-bold whitespace-nowrap align-top">
                           <span className={isRevoked ? 'text-slate-400' : 'text-[#0369A1]'}>
                             {item.workCode}
@@ -749,7 +676,6 @@ interface WorksBatchHistoryModalProps {
   onOpenBatchDetail: (batchId: string) => void;
   onContinueDownloadBatch: (batchId: string) => void;
   onRetryFailedInBatch: (batchId: string) => void;
-  onOpenLedgerForBatch: (batchId: string) => void;
 }
 
 export const WorksBatchHistoryModal: React.FC<WorksBatchHistoryModalProps> = ({
@@ -760,7 +686,6 @@ export const WorksBatchHistoryModal: React.FC<WorksBatchHistoryModalProps> = ({
   onOpenBatchDetail,
   onContinueDownloadBatch,
   onRetryFailedInBatch,
-  onOpenLedgerForBatch,
 }) => {
   const [kw, setKw] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | BatchAggregateStatus>('all');
@@ -917,20 +842,6 @@ export const WorksBatchHistoryModal: React.FC<WorksBatchHistoryModalProps> = ({
                                 className="px-2.5 py-1.5 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 disabled:bg-slate-100 disabled:border-slate-200 disabled:text-slate-400 text-amber-900 text-[11px] font-bold whitespace-nowrap cursor-pointer disabled:cursor-not-allowed"
                               >
                                 仅重试失败项
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => exportBatchManifestCsv(batch)}
-                                className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-[11px] font-bold whitespace-nowrap cursor-pointer"
-                              >
-                                导出清单
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => onOpenLedgerForBatch(batch.batchId)}
-                                className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 text-[11px] font-bold whitespace-nowrap cursor-pointer"
-                              >
-                                流水
                               </button>
                             </div>
                           </td>

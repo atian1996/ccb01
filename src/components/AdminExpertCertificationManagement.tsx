@@ -11,7 +11,6 @@ import {
   FileText,
   FileSpreadsheet,
   ChevronDown,
-  ArrowRight,
   X,
   ShieldCheck,
   Tag,
@@ -2088,98 +2087,6 @@ export const AdminExpertCertificationManagement: React.FC<
                   </div>
                 )}
               </div>
-
-              {/* -------------------------------------------------------------
-                  区块二：变更差异对比（当待审核记录附带历史变更对照数据时展示）
-                 ------------------------------------------------------------- */}
-              {inspectingRecord.status === 'pending' &&
-                inspectingRecord.pendingChangeData && (
-                  <div className="space-y-3">
-                    <div className="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
-                      <span className="w-1.5 h-4 rounded-full bg-orange-500" />
-                      <span>资料变更差异对比（旧资料 → 新申请资料）</span>
-                    </div>
-
-                    <div className="rounded-xl border border-orange-200 bg-orange-50/35 overflow-hidden">
-                      <div className="grid grid-cols-12 bg-orange-100/70 px-4 py-2 text-[11px] font-bold text-orange-900 border-b border-orange-200">
-                        <div className="col-span-2">变更字段</div>
-                        <div className="col-span-5">变更前（原档案）</div>
-                        <div className="col-span-5">变更后（本次申请）</div>
-                      </div>
-                      <div className="divide-y divide-orange-200/60 text-xs">
-                        {[
-                          {
-                            label: '所属院校',
-                            oldVal: inspectingRecord.schoolOption,
-                            newVal: inspectingRecord.pendingChangeData.schoolOption,
-                          },
-                          {
-                            label: '所在单位',
-                            oldVal: inspectingRecord.organization,
-                            newVal: inspectingRecord.pendingChangeData.organization,
-                          },
-                          {
-                            label: '职位',
-                            oldVal: inspectingRecord.position,
-                            newVal: inspectingRecord.pendingChangeData.position,
-                          },
-                          {
-                            label: '专业领域',
-                            oldVal: inspectingRecord.specialty,
-                            newVal: inspectingRecord.pendingChangeData.specialty,
-                          },
-                          {
-                            label: '专家简介',
-                            oldVal: inspectingRecord.bio,
-                            newVal: inspectingRecord.pendingChangeData.bio,
-                          },
-                        ].map((row) => {
-                          const isChanged = row.oldVal.trim() !== row.newVal.trim();
-                          return (
-                            <div
-                              key={row.label}
-                              className={`grid grid-cols-12 px-4 py-3 gap-3 items-start ${
-                                isChanged ? 'bg-amber-50/70' : 'bg-white/70'
-                              }`}
-                            >
-                              <div className="col-span-2 font-bold text-slate-700 flex items-center gap-1.5">
-                                <span>{row.label}</span>
-                                {isChanged && (
-                                  <span className="px-1.5 py-0.5 rounded bg-orange-500 text-white text-[10px]">
-                                    变更
-                                  </span>
-                                )}
-                              </div>
-                              <div
-                                className={`col-span-5 leading-relaxed ${
-                                  isChanged
-                                    ? 'text-slate-500 line-through decoration-red-400'
-                                    : 'text-slate-600'
-                                }`}
-                              >
-                                {row.oldVal || '—'}
-                              </div>
-                              <div className="col-span-5 flex items-start gap-1.5 leading-relaxed">
-                                {isChanged && (
-                                  <ArrowRight className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
-                                )}
-                                <span
-                                  className={
-                                    isChanged
-                                      ? 'font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200'
-                                      : 'text-slate-600'
-                                  }
-                                >
-                                  {row.newVal || '—'}
-                                </span>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  </div>
-                )}
 
               {/* -------------------------------------------------------------
                   区块一：基础认证信息（键值对 + 赛事关键词 + 证明材料在线预览）

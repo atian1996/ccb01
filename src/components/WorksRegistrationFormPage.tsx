@@ -604,6 +604,7 @@ export const WorksRegistrationFormPage: React.FC<WorksRegistrationFormPageProps>
     submitBlockReasons.push('存在病毒扫描发现风险的附件，请删除后重新上传');
   }
 
+  const isAttachmentSecurityBlocked = !attSecuritySummary.canSubmit;
   const canOfficialSubmit = submitBlockReasons.length === 0;
 
   const buildRecord = (
@@ -796,6 +797,24 @@ export const WorksRegistrationFormPage: React.FC<WorksRegistrationFormPageProps>
 
   // 【正式提交审核】：二次确认后生成 V1.0 / V2.0 并流转至阶段3「已提交（待高校审核）」
   const handleConfirmOfficialSubmit = () => {
+    const latestSecurity = summarizeAttachmentsSecurity(attachments);
+    if (!latestSecurity.canSubmit) {
+      setShowSubmitConfirmModal(false);
+      setFormFeedback({
+        type: 'error',
+        text: `暂不满足提交审核条件：${
+          latestSecurity.busyCount > 0
+            ? '仍有附件正在执行完整性校验或病毒扫描，请稍候'
+            : latestSecurity.failedIntegrityCount > 0 && latestSecurity.infectedCount > 0
+            ? '存在完整性校验未通过及病毒扫描发现风险的附件，请删除后重新上传'
+            : latestSecurity.failedIntegrityCount > 0
+            ? '存在完整性校验未通过的附件，请删除后重新上传'
+            : '存在病毒扫描发现风险的附件，请删除后重新上传'
+        }。`,
+      });
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
     setShowSubmitConfirmModal(false);
     const rec = buildRecord('pending_review', true);
     onSubmitOfficial(rec);
@@ -2019,11 +2038,21 @@ export const WorksRegistrationFormPage: React.FC<WorksRegistrationFormPageProps>
 
                 <button
                   type="button"
+                  disabled={isAttachmentSecurityBlocked}
                   onClick={handleClickOfficialSubmit}
-                  className={`px-5 py-2 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 transition-all cursor-pointer ${
-                    canOfficialSubmit
-                      ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm'
-                      : 'bg-emerald-600/85 hover:bg-emerald-700 text-white'
+                  title={
+                    isAttachmentSecurityBlocked
+                      ? attSecuritySummary.busyCount > 0
+                        ? '附件正在执行完整性校验或病毒扫描，请稍候'
+                        : '存在完整性校验失败或病毒扫描发现风险的附件，不允许提交报名'
+                      : undefined
+                  }
+                  className={`px-5 py-2 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 transition-all ${
+                    isAttachmentSecurityBlocked
+                      ? 'bg-slate-200 text-slate-400 cursor-not-allowed'
+                      : canOfficialSubmit
+                      ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm cursor-pointer'
+                      : 'bg-emerald-600/85 hover:bg-emerald-700 text-white cursor-pointer'
                   }`}
                 >
                   <Lock className="w-3.5 h-3.5" />
@@ -2142,8 +2171,13 @@ export const WorksRegistrationFormPage: React.FC<WorksRegistrationFormPageProps>
                 </button>
                 <button
                   type="button"
+                  disabled={isAttachmentSecurityBlocked}
                   onClick={handleConfirmOfficialSubmit}
-                  className="px-5 py-2 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold cursor-pointer"
+                  className={`px-5 py-2 rounded-lg text-xs font-bold ${
+                    isAttachmentSecurityBlocked
+                      ? 'bg-slate-200 text-slate-400 cursor-not-allowed'
+                      : 'bg-[#0284C7] hover:bg-[#0369A1] text-white cursor-pointer'
+                  }`}
                 >
                   确认提交并锁定
                 </button>

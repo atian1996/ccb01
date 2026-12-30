@@ -381,12 +381,6 @@ export const AdminSecurityPolicy: React.FC<AdminSecurityPolicyProps> = ({
             配置全平台账号密码安全规范与作品预览防泄密水印规则，保存后统一生效。
           </p>
         </div>
-        {savedPolicy.updatedAt && (
-          <div className="text-right text-[11px] text-slate-500 font-mono tabular-nums">
-            <div>最近更新：{savedPolicy.updatedAt}</div>
-            <div className="text-slate-400">操作人：{savedPolicy.updatedBy || '系统管理员'}</div>
-          </div>
-        )}
       </div>
 
       {errorMsg && (
@@ -403,9 +397,6 @@ export const AdminSecurityPolicy: React.FC<AdminSecurityPolicyProps> = ({
             <Lock className="w-4 h-4 text-[#0284C7]" />
             <h3 className="text-sm font-bold text-slate-900">密码策略</h3>
           </div>
-          <span className="text-[11px] text-slate-500">
-            覆盖账号注册、重置及密码修改校验
-          </span>
         </div>
 
         <div className="divide-y divide-slate-100 text-xs">
@@ -656,9 +647,6 @@ export const AdminSecurityPolicy: React.FC<AdminSecurityPolicyProps> = ({
             <Eye className="w-4 h-4 text-[#0284C7]" />
             <h3 className="text-sm font-bold text-slate-900">预览策略</h3>
           </div>
-          <span className="text-[11px] text-slate-500">
-            应用于评审工作台及后台作品附件在线预览动态防泄密水印
-          </span>
         </div>
 
         <div className="divide-y divide-slate-100 text-xs">
@@ -767,12 +755,7 @@ export const AdminSecurityPolicy: React.FC<AdminSecurityPolicyProps> = ({
       </section>
 
       {/* 安全策略整页底部操作栏：默认【编辑】，点击编辑后变为【恢复默认】【取消】【保存】 */}
-      <div className="bg-white rounded-xl border border-slate-200 px-6 py-4 flex flex-wrap items-center justify-between gap-3">
-        <span className="text-xs text-slate-500">
-          {isEditing
-            ? '当前处于整页编辑状态，可修改密码策略与预览策略全部配置项，点击【保存】后统一生效。'
-            : '当前为只读查看模式，点击右侧【编辑】可对安全策略整页配置项进行修改。'}
-        </span>
+      <div className="bg-white rounded-xl border border-slate-200 px-6 py-4 flex flex-wrap items-center justify-end gap-3">
         <div className="flex flex-wrap items-center justify-end gap-2.5 shrink-0">
           {!isEditing ? (
             <button

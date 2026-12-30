@@ -510,6 +510,20 @@ export const WorksMyRegistrationsPanel: React.FC<WorksMyRegistrationsPanelProps>
       setSuppError(`已超过作品修改截止时间（${deadline}），无法提交修改。`);
       return;
     }
+    const secCheck = summarizeAttachmentsSecurity(suppAttachments);
+    if (!secCheck.canSubmit) {
+      setSuppConfirmOpen(false);
+      if (secCheck.busyCount > 0) {
+        setSuppError('仍有附件正在进行完整性校验或病毒扫描，请等待检测完成后再提交。');
+      } else if (secCheck.failedIntegrityCount > 0 && secCheck.infectedCount > 0) {
+        setSuppError('存在完整性校验失败及病毒扫描发现风险的附件，请删除异常附件并重新上传后再提交。');
+      } else if (secCheck.failedIntegrityCount > 0) {
+        setSuppError('存在完整性校验未通过的附件，请删除异常附件并重新上传后再提交。');
+      } else {
+        setSuppError('存在病毒扫描发现风险的附件，请删除风险附件并重新上传后再提交。');
+      }
+      return;
+    }
 
     const ts = getWorksCurrentDateTimeString();
     const trackLabel = formatWorksTrackLabel(currentTeam);
@@ -1034,14 +1048,32 @@ export const WorksMyRegistrationsPanel: React.FC<WorksMyRegistrationsPanelProps>
                     >
                       取消
                     </button>
-                    <button
-                      type="button"
-                      onClick={handleRequestSubmitFinalModify}
-                      className="px-5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
-                    >
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                      <span>确认修改并提交</span>
-                    </button>
+                    {(() => {
+                      const suppSec = summarizeAttachmentsSecurity(suppAttachments);
+                      const suppBlocked = !suppSec.canSubmit;
+                      return (
+                        <button
+                          type="button"
+                          disabled={suppBlocked}
+                          onClick={handleRequestSubmitFinalModify}
+                          title={
+                            suppBlocked
+                              ? suppSec.busyCount > 0
+                                ? '附件正在执行完整性校验或病毒扫描，请稍候'
+                                : '存在完整性校验失败或病毒扫描发现风险的附件，不允许提交'
+                              : undefined
+                          }
+                          className={`px-5 py-2 rounded-lg text-xs font-extrabold inline-flex items-center gap-1.5 transition-colors ${
+                            suppBlocked
+                              ? 'bg-slate-200 text-slate-400 cursor-not-allowed'
+                              : 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs cursor-pointer'
+                          }`}
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>确认修改并提交</span>
+                        </button>
+                      );
+                    })()}
                   </div>
                 </div>
               </div>

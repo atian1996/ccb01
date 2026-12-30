@@ -481,7 +481,7 @@ interface WorksReviewDryRunPanelProps {
   onRerun: () => void;
 }
 
-type TestScenario = 'balanced' | 'upper_bound' | 'lower_bound' | 'overflow_diff';
+type TestScenario = 'balanced' | 'upper_bound' | 'lower_bound';
 
 function buildScenarioMatrix(
   dims: WorksScoringDimension[],
@@ -493,13 +493,6 @@ function buildScenarioMatrix(
   }
   if (scenario === 'lower_bound') {
     return [0, 1, 2].map(() => dims.map(() => 0));
-  }
-  if (scenario === 'overflow_diff') {
-    return [
-      dims.map((d, i) => (i === 0 ? d.maxScore + 3 : Math.round(d.maxScore * 0.94))),
-      dims.map((d, i) => (i === 1 ? -1 : Math.round(d.maxScore * 0.58))),
-      dims.map((d) => Math.round(d.maxScore * 0.8)),
-    ];
   }
   // balanced
   return [
@@ -997,7 +990,6 @@ export const WorksReviewDryRunPanel: React.FC<WorksReviewDryRunPanelProps> = ({
                 { key: 'balanced', label: '标准均衡' },
                 { key: 'upper_bound', label: '满分上界' },
                 { key: 'lower_bound', label: '零分下界' },
-                { key: 'overflow_diff', label: '越界与高分差' },
               ] as const
             ).map((sc) => (
               <button

@@ -1692,10 +1692,6 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
               .map((i) => i.id);
             handleExecuteRetryBatchItems(batchId, retryIds);
           }}
-          onOpenLedgerForBatch={(batchId) => {
-            setLedgerBatchIdFilter(batchId);
-            setLedgerModalOpen(true);
-          }}
         />
         <WorksBatchDetailModal
           batch={activeBatchDetail}
@@ -2651,10 +2647,6 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
             )
             .map((i) => i.id);
           handleExecuteRetryBatchItems(batchId, retryIds);
-        }}
-        onOpenLedgerForBatch={(batchId) => {
-          setLedgerBatchIdFilter(batchId);
-          setLedgerModalOpen(true);
         }}
       />
       <WorksDownloadLedgerModal
