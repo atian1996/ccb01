@@ -25,6 +25,7 @@ import {
   History,
   FileCheck2,
   FolderDown,
+  BookmarkCheck,
 } from 'lucide-react';
 import {
   computeCompetitionStatus,
@@ -46,20 +47,24 @@ import {
 import {
   appendDownloadLedgerRecords,
   buildPreviewManifestRows,
+  buildReviewLastImageKey,
   buildSignedDownloadLink,
   computeBatchAggregateStatus,
   ensureAndLoadReviewDownloadsForAccount,
   formatDateTimeNow,
   generateNextBatchId,
+  loadAllReviewLastViewedImages,
   upsertBatchDownloadBatch,
   verifyBatchItemRetryPermission,
   type DownloadLedgerResult,
   type DownloadLedgerType,
   type PreviewBatchManifestDraftRow,
+  type ReviewLastViewedImageRecord,
   type WorksBatchDownloadBatch,
   type WorksBatchDownloadItem,
   type WorksDownloadLedgerRecord,
 } from '../data/worksReviewDownloadData';
+import { getAttachmentPreviewCategory } from '../utils/attachmentPreview';
 import { WorksReviewAttachmentViewerModal } from './WorksReviewAttachmentViewerModal';
 import {
   WorksBatchCreateConfirmModal,
@@ -308,6 +313,11 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
     file: WorksAttachmentItem;
     team: WorksTeamRecord;
   } | null>(null);
+
+  // 最近一次查看的图片附件标记映射（按账号 + 作品 + 版本）
+  const [lastViewedImageMap, setLastViewedImageMap] = useState<
+    Record<string, ReviewLastViewedImageRecord>
+  >(() => loadAllReviewLastViewedImages());
 
   // 评分弹窗（核心交互）
   const [scoringModalTarget, setScoringModalTarget] = useState<{
@@ -2224,63 +2234,94 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
                 </div>
 
                 <div className="space-y-3">
-                  {groupAttachmentsByCategory(detailTeam.attachments).map((group) => {
-                    const Icon = group.icon;
-                    if (group.items.length === 0) return null;
-                    return (
-                      <div
-                        key={group.key}
-                        className="rounded-xl border border-slate-200 overflow-hidden"
-                      >
-                        <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 font-bold text-slate-700 flex items-center gap-2">
-                          <Icon className="w-4 h-4 text-[#0284C7]" />
-                          <span>{group.title}</span>
-                          <span className="text-[11px] font-mono text-slate-400">
-                            ({group.items.length})
-                          </span>
-                        </div>
-                        <div className="divide-y divide-slate-100 bg-white">
-                          {group.items.map((att) => (
-                            <div
-                              key={att.id}
-                              className="px-4 py-3 flex flex-wrap items-center justify-between gap-3"
-                            >
-                              <div className="min-w-0">
-                                <div className="font-bold text-slate-900">{att.name}</div>
-                                <div className="text-[11px] text-slate-400 mt-0.5">
-                                  格式：{att.ext.toUpperCase()} · 大小：{att.sizeLabel} · 上传时间：
-                                  {att.uploadedAt}
-                                </div>
-                              </div>
-                              <div className="flex items-center gap-2 shrink-0">
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setPreviewFileModal({
-                                      file: att,
-                                      team: detailTeam,
-                                    })
-                                  }
-                                  className="px-3 py-1.5 rounded-lg bg-sky-50 hover:bg-sky-100 text-[#0284C7] border border-sky-200 font-bold inline-flex items-center gap-1 cursor-pointer"
-                                >
-                                  <Eye className="w-3.5 h-3.5" />
-                                  <span>预览</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleDownloadSingleFile(att, detailTeam)}
-                                  className="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 font-bold inline-flex items-center gap-1 cursor-pointer"
-                                >
-                                  <Download className="w-3.5 h-3.5" />
-                                  <span>受控下载</span>
-                                </button>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
+                  {(() => {
+                    const hasImageAttachment = detailTeam.attachments.some(
+                      (a) => getAttachmentPreviewCategory(a.name, a.ext) === 'image'
                     );
-                  })}
+                    const detailVersion = getLatestWorksVersion(detailTeam)?.version || 'V1.0';
+                    const lastViewedImg = hasImageAttachment
+                      ? lastViewedImageMap[
+                          buildReviewLastImageKey(effectiveAccount, detailTeam.id, detailVersion)
+                        ] || null
+                      : null;
+
+                    return groupAttachmentsByCategory(detailTeam.attachments).map((group) => {
+                      const Icon = group.icon;
+                      if (group.items.length === 0) return null;
+                      return (
+                        <div
+                          key={group.key}
+                          className="rounded-xl border border-slate-200 overflow-hidden"
+                        >
+                          <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 font-bold text-slate-700 flex items-center gap-2">
+                            <Icon className="w-4 h-4 text-[#0284C7]" />
+                            <span>{group.title}</span>
+                            <span className="text-[11px] font-mono text-slate-400">
+                              ({group.items.length})
+                            </span>
+                          </div>
+                          <div className="divide-y divide-slate-100 bg-white">
+                            {group.items.map((att) => {
+                              const isLastViewedImage = Boolean(
+                                hasImageAttachment &&
+                                  lastViewedImg &&
+                                  lastViewedImg.attachmentId === att.id &&
+                                  getAttachmentPreviewCategory(att.name, att.ext) === 'image'
+                              );
+                              return (
+                                <div
+                                  key={att.id}
+                                  className="px-4 py-3 flex flex-wrap items-center justify-between gap-3"
+                                >
+                                  <div className="min-w-0">
+                                    <div className="font-bold text-slate-900 flex items-center gap-1.5 flex-wrap">
+                                      <span>{att.name}</span>
+                                      {isLastViewedImage && lastViewedImg && (
+                                        <span
+                                          className="w-5 h-5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-600 inline-flex items-center justify-center shrink-0"
+                                          title={`最近一次查看的图片（${lastViewedImg.viewedAt}）`}
+                                          aria-label={`最近一次查看的图片（${lastViewedImg.viewedAt}）`}
+                                        >
+                                          <BookmarkCheck className="w-3.5 h-3.5" />
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="text-[11px] text-slate-400 mt-0.5">
+                                      格式：{att.ext.toUpperCase()} · 大小：{att.sizeLabel} · 上传时间：
+                                      {att.uploadedAt}
+                                    </div>
+                                  </div>
+                                  <div className="flex items-center gap-2 shrink-0">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setPreviewFileModal({
+                                          file: att,
+                                          team: detailTeam,
+                                        })
+                                      }
+                                      className="px-3 py-1.5 rounded-lg bg-sky-50 hover:bg-sky-100 text-[#0284C7] border border-sky-200 font-bold inline-flex items-center gap-1 cursor-pointer"
+                                    >
+                                      <Eye className="w-3.5 h-3.5" />
+                                      <span>预览</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDownloadSingleFile(att, detailTeam)}
+                                      className="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 font-bold inline-flex items-center gap-1 cursor-pointer"
+                                    >
+                                      <Download className="w-3.5 h-3.5" />
+                                      <span>受控下载</span>
+                                    </button>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      );
+                    });
+                  })()}
                 </div>
               </div>
             </div>
@@ -2371,6 +2412,12 @@ export const AdminWorksReviewManagement: React.FC<AdminWorksReviewManagementProp
           isBlindReview={Boolean(activeEventRow?.config.enableBlindReview)}
           onClose={() => setPreviewFileModal(null)}
           onDownloadFile={(file, team) => handleDownloadSingleFile(file, team)}
+          onImageViewed={(record) =>
+            setLastViewedImageMap((prev) => ({
+              ...prev,
+              [record.key]: record,
+            }))
+          }
         />
       )}
 

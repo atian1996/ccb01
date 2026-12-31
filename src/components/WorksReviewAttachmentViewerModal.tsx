@@ -23,7 +23,9 @@ import {
 import {
   formatMediaClock,
   getReviewMediaProgress,
+  saveReviewLastViewedImage,
   saveReviewMediaProgress,
+  type ReviewLastViewedImageRecord,
 } from '../data/worksReviewDownloadData';
 import {
   buildMockPreviewImageDataUrl,
@@ -47,6 +49,7 @@ interface WorksReviewAttachmentViewerModalProps {
   isBlindReview: boolean;
   onClose: () => void;
   onDownloadFile: (file: WorksAttachmentItem, team: WorksTeamRecord) => void;
+  onImageViewed?: (record: ReviewLastViewedImageRecord) => void;
 }
 
 const PDF_TOTAL_PAGES = WORKS_PDF_TOTAL_PAGES;
@@ -63,7 +66,10 @@ export const WorksReviewAttachmentViewerModal: React.FC<
   isBlindReview,
   onClose,
   onDownloadFile,
+  onImageViewed,
 }) => {
+  const onImageViewedRef = useRef(onImageViewed);
+  onImageViewedRef.current = onImageViewed;
   const workCode = getWorksWorkCode(team);
   const latestVer = getLatestWorksVersion(team);
   const workVersion = latestVer?.version || 'V1.0';
@@ -115,8 +121,17 @@ export const WorksReviewAttachmentViewerModal: React.FC<
         setResumedVideoSeconds(null);
       }
       setIsVideoPlaying(false);
+    } else if (isImage) {
+      const savedImg = saveReviewLastViewedImage({
+        userAccount,
+        workId: team.id,
+        workVersion,
+        attachmentId: file.id,
+        attachmentName: file.name,
+      });
+      onImageViewedRef.current?.(savedImg);
     }
-  }, [userAccount, team.id, workVersion, file.id, isPdfOrDoc, isVideo]);
+  }, [userAccount, team.id, workVersion, file.id, file.name, isPdfOrDoc, isVideo, isImage]);
 
   // 演示视频模拟播放计时器（无真实视频流时按秒递增并持久化进度）
   useEffect(() => {

@@ -14,7 +14,6 @@ import {
   RotateCcw,
   Search,
   ShieldCheck,
-  Trash2,
 } from 'lucide-react';
 import type { AuditBehaviorType, AuditLogEntry } from './AuthAndUserCenter';
 import type { BackendAdminRoleType } from './AdminRegistrationManagement';
@@ -178,29 +177,6 @@ export function AdminStorageReconciliationManagement({
     () => (lastFinishedBatch ? deriveBatchStats(lastFinishedBatch) : null),
     [lastFinishedBatch]
   );
-
-  // KPI overview across all completed batches
-  const overviewStats = useMemo(() => {
-    let totalBatches = batches.length;
-    let pendingAnomalies = 0;
-    let excludedTotal = 0;
-    let cleanupTotal = 0;
-    let flowTotal = 0;
-    for (const b of batches) {
-      const st = deriveBatchStats(b);
-      pendingAnomalies += st.pendingAnomalies;
-      excludedTotal += st.excludedCount;
-      cleanupTotal += st.cleanupCount;
-      flowTotal += st.migrationCount + st.tieringCount + st.backupCount;
-    }
-    return {
-      totalBatches,
-      pendingAnomalies,
-      excludedTotal,
-      cleanupTotal,
-      flowTotal,
-    };
-  }, [batches]);
 
   // Filtered list
   const filteredBatches = useMemo(() => {
@@ -846,49 +822,7 @@ export function AdminStorageReconciliationManagement({
         )}
       </div>
 
-      {/* 3. 数据概览卡片 */}
-      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3.5">
-        <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-2xs">
-          <div className="text-xs text-slate-500">累计对账批次</div>
-          <div className="text-2xl font-extrabold font-mono-num text-slate-900 mt-1">
-            {overviewStats.totalBatches}
-          </div>
-          <div className="text-[11px] text-slate-400 mt-1">保留策略：{scheduleConfig.retentionMode === 'days' ? `最近${scheduleConfig.retentionDays}天` : `最近${scheduleConfig.retentionCount}次`}</div>
-        </div>
-        <div className="bg-white rounded-xl border border-red-200/80 p-4 shadow-2xs">
-          <div className="text-xs text-red-700 font-medium">待核实异常总数</div>
-          <div className="text-2xl font-extrabold font-mono-num text-red-600 mt-1">
-            {overviewStats.pendingAnomalies}
-          </div>
-          <div className="text-[11px] text-slate-400 mt-1">需人工核实处置并留痕</div>
-        </div>
-        <div className="bg-white rounded-xl border border-sky-200/80 p-4 shadow-2xs">
-          <div className="text-xs text-[#0369A1] font-medium">正常处理中已排除</div>
-          <div className="text-2xl font-extrabold font-mono-num text-[#0284C7] mt-1">
-            {overviewStats.excludedTotal}
-          </div>
-          <div className="text-[11px] text-slate-400 mt-1">上传/转码/迁移/归档中不误报</div>
-        </div>
-        <div className="bg-white rounded-xl border border-violet-200/80 p-4 shadow-2xs">
-          <div className="text-xs text-violet-700 font-medium">关联存储流转数</div>
-          <div className="text-2xl font-extrabold font-mono-num text-violet-700 mt-1">
-            {overviewStats.flowTotal}
-          </div>
-          <div className="text-[11px] text-slate-400 mt-1">迁移 / 分层归档 / 备份校验</div>
-        </div>
-        <div className="bg-white rounded-xl border border-orange-200/80 p-4 shadow-2xs col-span-2 lg:col-span-1">
-          <div className="text-xs text-orange-800 font-medium flex items-center gap-1">
-            <Trash2 className="w-3.5 h-3.5" />
-            <span>人工确认清理数</span>
-          </div>
-          <div className="text-2xl font-extrabold font-mono-num text-orange-700 mt-1">
-            {overviewStats.cleanupTotal}
-          </div>
-          <div className="text-[11px] text-orange-700/80 font-semibold mt-1">绝不自动删除无引用对象</div>
-        </div>
-      </div>
-
-      {/* 4. 筛选查询区 */}
+      {/* 3. 筛选查询区 */}
       <form
         onSubmit={handleSearch}
         className="bg-white rounded-xl border border-slate-200 p-4 shadow-2xs space-y-3 text-xs"

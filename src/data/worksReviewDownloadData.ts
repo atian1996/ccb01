@@ -97,6 +97,72 @@ export function formatDateTimeNow(date: Date = new Date()): string {
 }
 
 // ============================================================================
+// 1.1 最近一次查看的图片附件记录（按账号 + 作品 + 版本持久化）
+// ============================================================================
+
+export interface ReviewLastViewedImageRecord {
+  key: string;
+  userAccount: string;
+  workId: string;
+  workVersion: string;
+  attachmentId: string;
+  attachmentName: string;
+  viewedAt: string;
+}
+
+export const REVIEW_LAST_IMAGE_STORAGE_KEY = 'greatwall_review_last_viewed_image_v1';
+
+export function buildReviewLastImageKey(
+  userAccount: string,
+  workId: string,
+  workVersion: string
+): string {
+  const cleanAccount = (userAccount || 'guest').trim().toLowerCase();
+  const cleanVer = (workVersion || 'V1.0').trim();
+  return `${cleanAccount}::${workId}::${cleanVer}`;
+}
+
+export function loadAllReviewLastViewedImages(): Record<string, ReviewLastViewedImageRecord> {
+  try {
+    const raw = window.localStorage.getItem(REVIEW_LAST_IMAGE_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function getReviewLastViewedImage(
+  userAccount: string,
+  workId: string,
+  workVersion: string
+): ReviewLastViewedImageRecord | null {
+  const all = loadAllReviewLastViewedImages();
+  const key = buildReviewLastImageKey(userAccount, workId, workVersion);
+  return all[key] || null;
+}
+
+export function saveReviewLastViewedImage(
+  record: Omit<ReviewLastViewedImageRecord, 'key' | 'viewedAt'>
+): ReviewLastViewedImageRecord {
+  const key = buildReviewLastImageKey(record.userAccount, record.workId, record.workVersion);
+  const fullRecord: ReviewLastViewedImageRecord = {
+    ...record,
+    key,
+    viewedAt: formatDateTimeNow(),
+  };
+  try {
+    const all = loadAllReviewLastViewedImages();
+    all[key] = fullRecord;
+    window.localStorage.setItem(REVIEW_LAST_IMAGE_STORAGE_KEY, JSON.stringify(all));
+  } catch {
+    // 忽略 localStorage 满容或受限异常
+  }
+  return fullRecord;
+}
+
+// ============================================================================
 // 2. 批量下载清单（5种行级传输状态 + 4种批次聚合状态 + 短时效签名链接 + 鉴权校验）
 // ============================================================================
 
